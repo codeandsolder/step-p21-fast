@@ -1,6 +1,6 @@
 use step_p11::{ast::SyntaxTree, codegen::rust::*, ir::IR};
 
-const EXPRESS: &str = r#"
+const EXPRESS: &str = r"
 SCHEMA test_schema;
   ENTITY loop;
     a: REAL;
@@ -18,7 +18,7 @@ SCHEMA test_schema;
     loop: b;
   END_ENTITY;
 END_SCHEMA;
-"#;
+";
 
 #[test]
 fn reserved_keyword() {

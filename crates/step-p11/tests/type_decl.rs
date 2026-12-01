@@ -1,6 +1,6 @@
 use step_p11::{ast::SyntaxTree, codegen::rust::*, ir::IR};
 
-const EXPRESS: &str = r#"
+const EXPRESS: &str = r"
 SCHEMA test_schema;
   TYPE a = STRING;
   END_TYPE;
@@ -25,7 +25,7 @@ SCHEMA test_schema;
     d: d;
   END_ENTITY;
 END_SCHEMA;
-"#;
+";
 
 #[test]
 fn type_decl() {

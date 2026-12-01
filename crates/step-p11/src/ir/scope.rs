@@ -202,16 +202,16 @@ mod tests {
     #[test]
     fn scope() {
         let root = Scope::root();
-        assert_eq!(format!("{}", root), "");
+        assert_eq!(format!("{root}"), "");
 
         let schema = root.pushed(ScopeType::Schema, "schema1");
-        assert_eq!(format!("{}", schema), "schema1");
-        assert_eq!(format!("{:?}", schema), "Scope(schema1[Schema])");
+        assert_eq!(format!("{schema}"), "schema1");
+        assert_eq!(format!("{schema:?}"), "Scope(schema1[Schema])");
 
         let entity = schema.pushed(ScopeType::Entity, "entity1");
-        assert_eq!(format!("{}", entity), "schema1.entity1");
+        assert_eq!(format!("{entity}"), "schema1.entity1");
         assert_eq!(
-            format!("{:?}", entity),
+            format!("{entity:?}"),
             "Scope(schema1[Schema].entity1[Entity])"
         );
     }

@@ -48,10 +48,10 @@ mod tests {
     #[test]
     fn unique_clause() {
         let (residual, (c, _remarks)) = super::unique_clause(
-            r#"
+            r"
             UNIQUE
               ur1 : revision_identifier, drawing_identifier;
-            "#
+            "
             .trim(),
         )
         .finish()
@@ -63,12 +63,12 @@ mod tests {
     #[test]
     fn unique_clause_termination() {
         let (residual, (c, _remarks)) = super::unique_clause(
-            r#"
+            r"
             UNIQUE
               ur1 : revision_identifier1, drawing_identifier1;
               ur2 : revision_identifier2, drawing_identifier2;
             END_ENTITY;
-            "#
+            "
             .trim(),
         )
         .finish()

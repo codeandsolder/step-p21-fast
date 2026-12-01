@@ -51,10 +51,10 @@ mod tests {
     #[test]
     fn derive_clause() {
         let (residual, (c, _remarks)) = super::derive_clause(
-            r#"
+            r"
             DERIVE
               SELF\named_unit.dimensions : dimensional_exponents := dimensions_for_si_unit(SELF.name);
-            "#
+            "
             .trim(),
         )
         .finish()

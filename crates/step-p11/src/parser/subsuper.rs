@@ -290,12 +290,12 @@ mod tests {
 
     #[test]
     fn subtype_constraint_oneof() {
-        let exp_str = r#"
+        let exp_str = r"
         SUBTYPE_CONSTRAINT separate_species FOR pet;
           ABSTRACT SUPERTYPE;
           ONEOF(cat, rabbit, dog);
         END_SUBTYPE_CONSTRAINT;
-        "#
+        "
         .trim();
 
         let (residual, (_entity, _remark)) =
