@@ -1,0 +1,101 @@
+---
+source: crates/step-p11/tests/type_decl.rs
+expression: tt
+---
+pub mod test_schema {
+    use std::collections::HashMap;
+    use step_p21::{
+        as_holder,
+        derive_more::{AsMut, AsRef, Deref, DerefMut, From, Into},
+        primitive::*,
+        Holder, TableInit,
+    };
+    #[derive(Debug, Clone, PartialEq, Default, TableInit)]
+    pub struct Tables {
+        e: HashMap<u64, as_holder!(E)>,
+        a: HashMap<u64, as_holder!(A)>,
+        c: HashMap<u64, as_holder!(C)>,
+        d: HashMap<u64, as_holder!(D)>,
+    }
+    impl Tables {
+        pub fn e_holders(&self) -> &HashMap<u64, as_holder!(E)> {
+            &self.e
+        }
+
+        pub fn a_holders(&self) -> &HashMap<u64, as_holder!(A)> {
+            &self.a
+        }
+
+        pub fn c_holders(&self) -> &HashMap<u64, as_holder!(C)> {
+            &self.c
+        }
+
+        pub fn d_holders(&self) -> &HashMap<u64, as_holder!(D)> {
+            &self.d
+        }
+    }
+    #[derive(
+        Clone,
+        Debug,
+        PartialEq,
+        AsRef,
+        Deref,
+        DerefMut,
+        Into,
+        From,
+        :: step_p21_derive :: Holder,
+    )]
+    # [holder (table = Tables)]
+    # [holder (field = a)]
+    #[holder(generate_deserialize)]
+    pub struct A(pub String);
+    #[derive(Debug, Clone, PartialEq, :: serde :: Deserialize)]
+    pub enum B {
+        Are,
+        Sore,
+        Dore,
+    }
+    #[derive(
+        Clone,
+        Debug,
+        PartialEq,
+        AsRef,
+        Deref,
+        DerefMut,
+        Into,
+        From,
+        :: step_p21_derive :: Holder,
+    )]
+    # [holder (table = Tables)]
+    # [holder (field = c)]
+    #[holder(generate_deserialize)]
+    pub struct C(#[holder(use_place_holder)] pub A);
+    #[derive(
+        Clone,
+        Debug,
+        PartialEq,
+        AsRef,
+        Deref,
+        DerefMut,
+        Into,
+        From,
+        :: step_p21_derive :: Holder,
+    )]
+    # [holder (table = Tables)]
+    # [holder (field = d)]
+    #[holder(generate_deserialize)]
+    pub struct D(pub B);
+    #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder)]
+    # [holder (table = Tables)]
+    # [holder (field = e)]
+    #[holder(generate_deserialize)]
+    pub struct E {
+        #[holder(use_place_holder)]
+        pub a: A,
+        pub b: B,
+        #[holder(use_place_holder)]
+        pub c: C,
+        #[holder(use_place_holder)]
+        pub d: D,
+    }
+}

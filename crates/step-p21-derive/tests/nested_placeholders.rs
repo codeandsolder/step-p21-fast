@@ -10,24 +10,31 @@ pub struct Table {
     positional: HashMap<u64, as_holder!(Positional)>,
 }
 
-#[derive(Debug, Clone, PartialEq, Holder)]
+#[derive(Debug, Clone, PartialEq, Eq, Holder)]
 #[holder(table = Table)]
+#[holder(eq)]
 #[holder(field = leaf)]
 pub struct Leaf {
     value: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Holder)]
+#[derive(Debug, Clone, PartialEq, Eq, Holder)]
 #[holder(table = Table)]
+#[holder(eq)]
 #[holder(field = nested)]
 pub struct Nested {
     #[holder(use_place_holder)]
     entries: Vec<Option<Box<Leaf>>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Holder)]
+#[derive(Debug, Clone, PartialEq, Eq, Holder)]
 #[holder(table = Table)]
+#[holder(eq)]
 #[holder(field = positional)]
+#[expect(
+    clippy::vec_box,
+    reason = "The positional regression deliberately tests preservation of nested Option/Vec/Box holder shapes"
+)]
 pub struct Positional(#[holder(use_place_holder)] Option<Vec<Box<Leaf>>>);
 
 #[test]
