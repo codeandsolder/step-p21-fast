@@ -1,6 +1,6 @@
 use step_p11::{ast::SyntaxTree, codegen::rust::*, ir::IR};
 
-const EXPRESS: &str = r#"
+const EXPRESS: &str = r"
 SCHEMA test_schema;
   ENTITY a;
     x: REAL;
@@ -12,7 +12,7 @@ SCHEMA test_schema;
     a: a;
   END_ENTITY;
 END_SCHEMA;
-"#;
+";
 
 #[test]
 fn entity() {

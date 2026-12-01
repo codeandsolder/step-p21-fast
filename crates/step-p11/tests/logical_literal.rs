@@ -1,6 +1,6 @@
 use step_p11::{ast::SyntaxTree, codegen::rust::*, ir::IR};
 
-const EXPRESS: &str = r#"
+const EXPRESS: &str = r"
 SCHEMA IFC4X3_DEV_6a23ae8;
 ENTITY IfcGeometricRepresentationContext;
 	TrueNorth : OPTIONAL BOOLEAN;
@@ -9,7 +9,7 @@ ENTITY IfcGeometricRepresentationContext;
 END_ENTITY;
 
 END_SCHEMA;
-"#;
+";
 
 #[test]
 fn logical_literal() {
