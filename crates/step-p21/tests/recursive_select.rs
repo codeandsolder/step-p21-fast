@@ -27,13 +27,13 @@ step_p11_derive::inline_express!(
 
 use test_schema::*;
 
-const EXAMPLE: &str = r#"
+const EXAMPLE: &str = r"
 DATA;
   #1 = A(3.34);
   #2 = B(57);
   #3 = C('hoge');
 ENDSEC;
-"#;
+";
 
 #[test]
 fn get_owned_sup() {
@@ -55,4 +55,21 @@ fn get_owned_supsup() {
     assert_eq!(supsup2, SupSup::Sup(Box::new(sup2)));
     let supsup3 = EntityTable::<SupSupHolder>::get_owned(&table, 3).unwrap();
     assert_eq!(supsup3, SupSup::C(Box::new(C { z: "hoge".into() })));
+}
+
+#[test]
+fn integer_and_string_entities_and_holders_implement_eq() {
+    fn equal<T: Eq>(left: &T, right: &T) -> bool {
+        left == right
+    }
+    let table = Tables::from_str(EXAMPLE).unwrap();
+    let b = EntityTable::<BHolder>::get_owned(&table, 2).unwrap();
+    let c = EntityTable::<CHolder>::get_owned(&table, 3).unwrap();
+    assert!(equal(&b, &B { y: 57 }));
+    assert!(equal(&c, &C { z: "hoge".into() }));
+    let b_holder = table.b_holders().get(&2).unwrap();
+    let c_holder = table.c_holders().get(&3).unwrap();
+    assert!(equal(b_holder, b_holder));
+    assert!(equal(c_holder, c_holder));
+    // Sup and SupSup include A's REAL field, so their equality remains partial.
 }
