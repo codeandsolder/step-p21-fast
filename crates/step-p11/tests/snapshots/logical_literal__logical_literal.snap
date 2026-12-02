@@ -1,0 +1,34 @@
+---
+source: crates/step-p11/tests/logical_literal.rs
+expression: tt
+---
+pub mod IFC4X3_DEV_6a23ae8 {
+    use std::collections::HashMap;
+    use step_p21::{
+        as_holder,
+        derive_more::{AsMut, AsRef, Deref, DerefMut, From, Into},
+        primitive::*,
+        Holder, TableInit,
+    };
+    #[derive(Debug, Clone, PartialEq, Default, TableInit, Eq)]
+    pub struct Tables {
+        IfcGeometricRepresentationContext:
+            HashMap<u64, as_holder!(IfcGeometricRepresentationContext)>,
+    }
+    impl Tables {
+        pub fn IfcGeometricRepresentationContext_holders(
+            &self,
+        ) -> &HashMap<u64, as_holder!(IfcGeometricRepresentationContext)>
+        {
+            &self.IfcGeometricRepresentationContext
+        }
+    }
+    #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder, Eq)]
+    #[holder(eq)]
+    # [holder (table = Tables)]
+    # [holder (field = IfcGeometricRepresentationContext)]
+    #[holder(generate_deserialize)]
+    pub struct IfcGeometricRepresentationContext {
+        pub TrueNorth: Option<bool>,
+    }
+}

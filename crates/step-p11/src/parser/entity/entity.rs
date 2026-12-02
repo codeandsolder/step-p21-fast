@@ -241,12 +241,12 @@ mod tests {
 
     #[test]
     fn entity_decl() {
-        let exp_str = r#"
+        let exp_str = r"
         ENTITY fiRst;
           m_Ref : second;
           fattr : REAL;
         END_ENTITY;
-        "#
+        "
         .trim();
 
         let (residual, (entity, _remark)) =
@@ -269,14 +269,14 @@ mod tests {
 
     #[test]
     fn entity_subtype() {
-        let exp_str = r#"
+        let exp_str = r"
         ENTITY camera_model_d2 SUBTYPE OF (camera_model);
             view_window          : planar_box;
             view_window_clipping : BOOLEAN;
           WHERE
             wr1: SELF\geometric_representation_item.dim = 2;
         END_ENTITY;
-        "#
+        "
         .trim();
 
         let (residual, (entity, _remark)) =
@@ -290,7 +290,7 @@ mod tests {
 
     #[test]
     fn entity_unique() {
-        let exp_str = r#"
+        let exp_str = r"
         ENTITY drawing_revision SUBTYPE OF (presentation_set);
           revision_identifier : identifier;
           drawing_identifier  : drawing_definition;
@@ -298,7 +298,7 @@ mod tests {
         UNIQUE
           ur1 : revision_identifier, drawing_identifier;
         END_ENTITY;
-        "#
+        "
         .trim();
 
         let (residual, (entity, _remark)) =
@@ -312,14 +312,14 @@ mod tests {
 
     #[test]
     fn entity_derive() {
-        let exp_str = r#"
+        let exp_str = r"
         ENTITY si_unit SUBTYPE OF (named_unit);
           prefix : OPTIONAL si_prefix;
           name   : si_unit_name;
         DERIVE
           SELF\named_unit.dimensions : dimensional_exponents := dimensions_for_si_unit(SELF.name);
         END_ENTITY;
-        "#
+        "
         .trim();
 
         let (residual, (entity, _remark)) =
@@ -334,7 +334,7 @@ mod tests {
     #[test]
     fn entity_ap203_axis2_placement_3d() {
         // From AP203
-        let exp_str = r#"
+        let exp_str = r"
         ENTITY axis2_placement_3d SUBTYPE OF (placement);
             axis          : OPTIONAL direction;
             ref_direction : OPTIONAL direction;
@@ -346,7 +346,7 @@ mod tests {
             wr3: ((NOT EXISTS(ref_direction)) OR (ref_direction.dim = 3));
             wr4: ((NOT EXISTS(axis)) OR (NOT EXISTS(ref_direction)) OR (cross_product(axis,ref_direction).magnitude > 0));
         END_ENTITY;
-        "#
+        "
         .trim();
 
         let (residual, (_entity, _remark)) =
@@ -357,7 +357,7 @@ mod tests {
     #[test]
     fn b_spline_curve() {
         // from AP201
-        let input = r#"
+        let input = r"
         ENTITY b_spline_curve
           SUPERTYPE OF (ONEOF (uniform_curve,b_spline_curve_with_knots,
               quasi_uniform_curve,bezier_curve) ANDOR rational_b_spline_curve)
@@ -382,7 +382,7 @@ mod tests {
                      'EXPLICIT_DRAUGHTING.B_SPLINE_CURVE_WITH_KNOTS' IN TYPEOF(
                      SELF));
         END_ENTITY;
-        "#
+        "
         .trim();
 
         let (residual, (_entity, _remark)) =
@@ -393,7 +393,7 @@ mod tests {
     #[test]
     fn draughting_presented_item() {
         // from AP201
-        let input = r#"
+        let input = r"
         ENTITY draughting_presented_item
           SUBTYPE OF (presented_item);
             items : SET [1:?] OF draughting_presented_item_select;
@@ -412,7 +412,7 @@ mod tests {
                 )
               ) = 0;
         END_ENTITY;
-        "#
+        "
         .trim();
 
         let (residual, (_entity, _remark)) =

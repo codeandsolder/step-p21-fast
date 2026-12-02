@@ -144,7 +144,7 @@ mod tests {
     #[test]
     fn ns_init() {
         let st = SyntaxTree::parse(
-            r#"
+            r"
             SCHEMA one;
               ENTITY first;
                 m_ref : second;
@@ -160,7 +160,7 @@ mod tests {
                 x, y, z: REAL;
               END_ENTITY;
             END_SCHEMA;
-            "#
+            "
             .trim(),
         )
         .unwrap();
@@ -181,7 +181,7 @@ mod tests {
     #[test]
     fn namespace_debug() {
         let st = ast::SyntaxTree::parse(
-            r#"
+            r"
             SCHEMA test_schema;
               ENTITY base SUPERTYPE OF (ONEOF (sub1, sub2));
                 x: REAL;
@@ -195,135 +195,14 @@ mod tests {
                 y2: REAL;
               END_ENTITY;
             END_SCHEMA;
-            "#,
+            ",
         )
         .unwrap();
         let ns = Namespace::new(&st);
 
-        insta::assert_snapshot!(format!("{:#?}", ns), @r###"
-        Namespace {
-            names: {
-                Scope(test_schema[Schema]): [
-                    (
-                        Entity,
-                        "base",
-                        0,
-                    ),
-                    (
-                        Entity,
-                        "sub1",
-                        1,
-                    ),
-                    (
-                        Entity,
-                        "sub2",
-                        2,
-                    ),
-                ],
-            },
-            ast: [
-                (
-                    Scope(test_schema[Schema]).base[Entity],
-                    Entity(
-                        Entity {
-                            name: "base",
-                            attributes: [
-                                EntityAttribute {
-                                    name: Reference(
-                                        "x",
-                                    ),
-                                    ty: Simple(
-                                        Real,
-                                    ),
-                                    optional: false,
-                                },
-                            ],
-                            constraint: Some(
-                                SuperTypeRule(
-                                    OneOf {
-                                        exprs: [
-                                            Reference(
-                                                "sub1",
-                                            ),
-                                            Reference(
-                                                "sub2",
-                                            ),
-                                        ],
-                                    },
-                                ),
-                            ),
-                            subtype_of: None,
-                            derive_clause: None,
-                            inverse_clause: None,
-                            unique_clause: None,
-                            where_clause: None,
-                        },
-                    ),
-                ),
-                (
-                    Scope(test_schema[Schema]).sub1[Entity],
-                    Entity(
-                        Entity {
-                            name: "sub1",
-                            attributes: [
-                                EntityAttribute {
-                                    name: Reference(
-                                        "y1",
-                                    ),
-                                    ty: Simple(
-                                        Real,
-                                    ),
-                                    optional: false,
-                                },
-                            ],
-                            constraint: None,
-                            subtype_of: Some(
-                                SubTypeDecl {
-                                    entity_references: [
-                                        "base",
-                                    ],
-                                },
-                            ),
-                            derive_clause: None,
-                            inverse_clause: None,
-                            unique_clause: None,
-                            where_clause: None,
-                        },
-                    ),
-                ),
-                (
-                    Scope(test_schema[Schema]).sub2[Entity],
-                    Entity(
-                        Entity {
-                            name: "sub2",
-                            attributes: [
-                                EntityAttribute {
-                                    name: Reference(
-                                        "y2",
-                                    ),
-                                    ty: Simple(
-                                        Real,
-                                    ),
-                                    optional: false,
-                                },
-                            ],
-                            constraint: None,
-                            subtype_of: Some(
-                                SubTypeDecl {
-                                    entity_references: [
-                                        "base",
-                                    ],
-                                },
-                            ),
-                            derive_clause: None,
-                            inverse_clause: None,
-                            unique_clause: None,
-                            where_clause: None,
-                        },
-                    ),
-                ),
-            ],
-        }
-        "###);
+        assert_eq!(
+            format!("{ns:#?}"),
+            include_str!("fixtures/namespace_debug.txt").trim_end()
+        );
     }
 }

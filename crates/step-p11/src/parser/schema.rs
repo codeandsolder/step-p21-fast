@@ -519,7 +519,7 @@ mod tests {
 
     #[test]
     fn schema() {
-        let exp_str = r#"
+        let exp_str = r"
         SCHEMA my_first_schema;
           ENTITY first;
             m_ref : second;
@@ -530,7 +530,7 @@ mod tests {
             sattr : STRING;
           END_ENTITY;
         END_SCHEMA;
-        "#
+        "
         .trim();
 
         let (residual, (schema, _remark)) =
@@ -540,12 +540,12 @@ mod tests {
         assert_eq!(
             schema.entities[0],
             entity_decl(
-                r#"
+                r"
                 ENTITY first;
                   m_ref : second;
                   fattr : STRING;
                 END_ENTITY;
-                "#
+                "
                 .trim()
             )
             .finish()
@@ -556,11 +556,11 @@ mod tests {
         assert_eq!(
             schema.entities[1],
             entity_decl(
-                r#"
+                r"
                 ENTITY second;
                   sattr : STRING;
                 END_ENTITY;
-                "#
+                "
                 .trim()
             )
             .finish()
@@ -573,12 +573,12 @@ mod tests {
 
     #[test]
     fn constant() {
-        let exp_str = r#"
+        let exp_str = r"
         CONSTANT
             dummy_gri : geometric_representation_item := representation_item('') || geometric_representation_item();
             dummy_tri : topological_representation_item := representation_item('') || topological_representation_item();
         END_CONSTANT;
-        "#
+        "
         .trim();
         let (residual, (_local, _remark)) =
             super::constant_decl(exp_str).finish().unwrap();
@@ -588,12 +588,12 @@ mod tests {
     #[test]
     fn local1() {
         // From ISO-10303-11 p.72
-        let exp_str = r#"
+        let exp_str = r"
         LOCAL
             r_result : REAL := 0.0;
             i_result : INTEGER;
         END_LOCAL;
-        "#
+        "
         .trim();
         let (residual, (_local, _remark)) =
             super::local_decl(exp_str).finish().unwrap();
@@ -603,12 +603,12 @@ mod tests {
     #[test]
     fn local2() {
         // Part of rule1
-        let exp_str = r#"
+        let exp_str = r"
         LOCAL
             first_oct ,
             seventh_oct : SET OF point := []; -- empty set of point (see 12.9)
         END_LOCAL;
-        "#
+        "
         .trim();
         let (residual, (_local, _remark)) =
             super::local_decl(exp_str).finish().unwrap();
@@ -618,7 +618,7 @@ mod tests {
     #[test]
     fn rule1() {
         // From ISO-10303-11 p.73
-        let exp_str = r#"
+        let exp_str = r"
         RULE point_match FOR (point);
         LOCAL
             first_oct ,
@@ -633,7 +633,7 @@ mod tests {
         WHERE
             SIZEOF(first_oct) = SIZEOF(seventh_oct);
         END_RULE;
-        "#
+        "
         .trim();
         let (residual, (_rule, _remark)) =
             super::rule_decl(exp_str).finish().unwrap();
@@ -643,7 +643,7 @@ mod tests {
     #[test]
     fn rule2() {
         // From ISO-10303-11 p.73
-        let exp_str = r#"
+        let exp_str = r"
         RULE vu FOR (b);
             ENTITY temp;
                 a1 : c;
@@ -658,7 +658,7 @@ mod tests {
         WHERE
             wr1 : VALUE_UNIQUE(s);
         END_RULE;
-        "#
+        "
         .trim();
         let (residual, (_rule, _remark)) =
             super::rule_decl(exp_str).finish().unwrap();
@@ -686,7 +686,7 @@ mod tests {
     #[test]
     fn function_aggregate() {
         // From ISO-10303-11 p.66-67
-        let exp_str = r#"
+        let exp_str = r"
         FUNCTION scale(input : AGGREGATE:intype OF REAL; scalar: REAL): AGGREGATE:intype OF REAL;
             LOCAL
                 result : AGGREGATE:intype OF REAL := input;
@@ -703,7 +703,7 @@ mod tests {
             END_IF;
             RETURN(result);
         END_FUNCTION;
-        "#
+        "
         .trim();
         let (residual, (_rule, _remark)) =
             super::function_decl(exp_str).finish().unwrap();
@@ -742,13 +742,13 @@ mod tests {
     #[test]
     fn function_generic_entity() {
         // From ISO-10303-11 p.68
-        let exp_str = r#"
+        let exp_str = r"
         FUNCTION check_relating (type1 : instance_of_type_1;
                                  type2 : instance_of_type_2;
                                  sample : GENERIC_ENTITY): BOOLEAN;
             RETURN ((type1 IN USEDIN(sample, '')) AND (type2 IN USEDIN(sample, '')));
         END_FUNCTION;
-        "#
+        "
         .trim();
         let (residual, (_rule, _remark)) =
             super::function_decl(exp_str).finish().unwrap();
@@ -758,7 +758,7 @@ mod tests {
     #[test]
     fn function_ap201_bag_to_set() {
         // From AP201
-        let exp_str = r#"
+        let exp_str = r"
         FUNCTION bag_to_set (the_bag : BAG OF GENERIC : intype) : SET OF GENERIC : intype;
             LOCAL
                 the_set: SET OF GENERIC : intype := [];
@@ -771,7 +771,7 @@ mod tests {
             END_IF;
             RETURN (the_set);
         END_FUNCTION;
-        "#
+        "
         .trim();
         let (residual, (_rule, _remark)) =
             super::function_decl(exp_str).finish().unwrap();
@@ -781,7 +781,7 @@ mod tests {
     #[test]
     fn function_ap201_valid_calendar_date() {
         // From AP201
-        let exp_str = r#"
+        let exp_str = r"
         FUNCTION valid_calendar_date (date : calendar_date) : LOGICAL;
             IF NOT ({1 <= date.day_component <= 31}) THEN
                 RETURN(FALSE);
@@ -802,7 +802,7 @@ mod tests {
                 OTHERWISE : RETURN(TRUE);
             END_CASE;
         END_FUNCTION;
-        "#
+        "
         .trim();
         let (residual, (_rule, _remark)) =
             super::function_decl(exp_str).finish().unwrap();

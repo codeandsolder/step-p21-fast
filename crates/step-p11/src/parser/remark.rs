@@ -157,10 +157,10 @@ mod tests {
 
     #[test]
     fn begin() {
-        let (res, _) = super::begin("(*").finish().unwrap();
+        let (res, ()) = super::begin("(*").finish().unwrap();
         assert_eq!(res, "");
 
-        let (res, _) = super::begin("(**").finish().unwrap();
+        let (res, ()) = super::begin("(**").finish().unwrap();
         assert_eq!(res, "*");
     }
 
@@ -287,13 +287,13 @@ mod tests {
     fn spaces_or_remarks() {
         let (res, remarks) = super::spaces_or_remarks("").finish().unwrap();
         assert_eq!(res, "");
-        assert!(remarks.is_empty());
+        assert_eq!(remarks, [] as [crate::ast::Remark; 0]);
 
         let (res, remarks) = super::spaces_or_remarks(
-            r#"
+            r"
             -- some comment
             (* embedded comment *)
-            "#,
+            ",
         )
         .finish()
         .unwrap();

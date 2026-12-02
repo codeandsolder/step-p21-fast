@@ -105,7 +105,7 @@ impl SyntaxTree {
     #[cfg(test)]
     pub(crate) fn example() -> Self {
         Self::parse(
-            r#"
+            r"
             SCHEMA one;
               ENTITY first;
                 m_ref : second;
@@ -121,7 +121,7 @@ impl SyntaxTree {
                 x, y, z: REAL;
               END_ENTITY;
             END_SCHEMA;
-            "#
+            "
             .trim(),
         )
         .unwrap()
@@ -134,7 +134,7 @@ mod tests {
     #[test]
     fn parse_remarks() {
         let st = super::SyntaxTree::parse(
-            r#"
+            r"
             SCHEMA one;
               ENTITY first;
                 m_ref : second;
@@ -153,7 +153,7 @@ mod tests {
                 x, (* y, *) z: REAL; -- skip y
               END_ENTITY;
             END_SCHEMA;
-            "#,
+            ",
         )
         .unwrap();
         assert_eq!(st.remarks.len(), 6);

@@ -1,3 +1,4 @@
+use super::equality::{Declaration, Equality};
 use crate::ir::{IR, Schema, TypeDecl};
 
 use check_keyword::CheckKeyword;
@@ -37,8 +38,30 @@ impl Schema {
     #[must_use = "the generated schema tokens must be emitted"]
     pub fn to_token_stream(&self, prefix: CratePrefix) -> TokenStream {
         let name = format_ident!("{}", self.name);
-        let types = &self.types;
+        let equality = Equality::new(self);
         let entities = &self.entities;
+        let mut declarations = TokenStream::new();
+        for ty in &self.types {
+            ty.emit(
+                &mut declarations,
+                equality.supports(Declaration::Type(ty.id())),
+            );
+        }
+        for entity in entities {
+            entity.emit(
+                &mut declarations,
+                equality.supports(Declaration::Entity(&entity.name)),
+                equality.supports(Declaration::Any(&entity.name)),
+            );
+        }
+        let table_eq = (entities
+            .iter()
+            .all(|e| equality.supports(Declaration::Entity(&e.name)))
+            && self
+                .types
+                .iter()
+                .all(|t| equality.supports(Declaration::Type(t.id()))))
+        .then(|| quote! { #[derive(Eq)] });
         let type_decls = self
             .types
             .iter()
@@ -75,6 +98,7 @@ impl Schema {
                 use std::collections::HashMap;
 
                 #[derive(Debug, Clone, PartialEq, Default, TableInit)]
+                #table_eq
                 pub struct Tables {
                     #(
                     #holder_name: HashMap<u64, as_holder!(#entity_types)>,
@@ -89,8 +113,7 @@ impl Schema {
                     )*
                 }
 
-                #(#types)*
-                #(#entities)*
+                #declarations
             }
         }
     }

@@ -1,0 +1,123 @@
+Namespace {
+    names: {
+        Scope(test_schema[Schema]): [
+            (
+                Entity,
+                "base",
+                0,
+            ),
+            (
+                Entity,
+                "sub1",
+                1,
+            ),
+            (
+                Entity,
+                "sub2",
+                2,
+            ),
+        ],
+    },
+    ast: [
+        (
+            Scope(test_schema[Schema]).base[Entity],
+            Entity(
+                Entity {
+                    name: "base",
+                    attributes: [
+                        EntityAttribute {
+                            name: Reference(
+                                "x",
+                            ),
+                            ty: Simple(
+                                Real,
+                            ),
+                            optional: false,
+                        },
+                    ],
+                    constraint: Some(
+                        SuperTypeRule(
+                            OneOf {
+                                exprs: [
+                                    Reference(
+                                        "sub1",
+                                    ),
+                                    Reference(
+                                        "sub2",
+                                    ),
+                                ],
+                            },
+                        ),
+                    ),
+                    subtype_of: None,
+                    derive_clause: None,
+                    inverse_clause: None,
+                    unique_clause: None,
+                    where_clause: None,
+                },
+            ),
+        ),
+        (
+            Scope(test_schema[Schema]).sub1[Entity],
+            Entity(
+                Entity {
+                    name: "sub1",
+                    attributes: [
+                        EntityAttribute {
+                            name: Reference(
+                                "y1",
+                            ),
+                            ty: Simple(
+                                Real,
+                            ),
+                            optional: false,
+                        },
+                    ],
+                    constraint: None,
+                    subtype_of: Some(
+                        SubTypeDecl {
+                            entity_references: [
+                                "base",
+                            ],
+                        },
+                    ),
+                    derive_clause: None,
+                    inverse_clause: None,
+                    unique_clause: None,
+                    where_clause: None,
+                },
+            ),
+        ),
+        (
+            Scope(test_schema[Schema]).sub2[Entity],
+            Entity(
+                Entity {
+                    name: "sub2",
+                    attributes: [
+                        EntityAttribute {
+                            name: Reference(
+                                "y2",
+                            ),
+                            ty: Simple(
+                                Real,
+                            ),
+                            optional: false,
+                        },
+                    ],
+                    constraint: None,
+                    subtype_of: Some(
+                        SubTypeDecl {
+                            entity_references: [
+                                "base",
+                            ],
+                        },
+                    ),
+                    derive_clause: None,
+                    inverse_clause: None,
+                    unique_clause: None,
+                    where_clause: None,
+                },
+            ),
+        ),
+    ],
+}

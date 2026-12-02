@@ -407,13 +407,13 @@ mod tests {
     #[test]
     fn alias() {
         // From ISO-10303-11 p.112
-        let exp_str = r#"
+        let exp_str = r"
         ALIAS s FOR the_line.start_point;
             ALIAS e FOR the_line.end_point;
                 RETURN (SQRT((s.x - e.x)**2 + (s.y - e.y)**2 + (s.z - e.z)**2));
             END_ALIAS;
         END_ALIAS;
-        "#
+        "
         .trim();
         let (residual, (_result, _remark)) =
             super::alias_stmt(exp_str).finish().unwrap();
@@ -422,13 +422,13 @@ mod tests {
 
     #[test]
     fn if_then() {
-        let exp_str = r#"
+        let exp_str = r"
         IF SIZEOF (the_bag) > 0 THEN
             REPEAT i := 1 TO HIINDEX (the_bag);
                 the_set := the_set + the_bag [i];
             END_REPEAT;
         END_IF;
-        "#
+        "
         .trim();
         let (residual, (_result, _remark)) =
             super::if_stmt(exp_str).finish().unwrap();
@@ -438,13 +438,13 @@ mod tests {
     #[test]
     fn if_then_else() {
         // From ISO-10303-11 p.128
-        let exp_str = r#"
+        let exp_str = r"
         IF a < 10 THEN
             c := c + 1;
         ELSE
             c := c - 1;
         END_IF;
-        "#
+        "
         .trim();
         let (residual, (_result, _remark)) =
             super::if_stmt(exp_str).finish().unwrap();
@@ -454,9 +454,9 @@ mod tests {
     #[test]
     fn procedure_call() {
         // From ISO-10303-11 p.128
-        let exp_str = r#"
+        let exp_str = r"
         INSERT (point_list, this_point, here );
-        "#
+        "
         .trim();
         let (residual, (_result, _remark)) =
             super::procedure_call_stmt(exp_str).finish().unwrap();
@@ -466,9 +466,9 @@ mod tests {
     #[test]
     fn return_expr1() {
         // From ISO-10303-11 p.122, part of alias_stmt
-        let exp_str = r#"
+        let exp_str = r"
         RETURN (SQRT((s.x - e.x)**2 + (s.y - e.y)**2 + (s.z - e.z)**2));
-        "#
+        "
         .trim();
         let (residual, (_result, _remark)) =
             super::return_stmt(exp_str).finish().unwrap();
@@ -478,9 +478,9 @@ mod tests {
     #[test]
     fn return_expr2() {
         // From AP201
-        let exp_str = r#"
+        let exp_str = r"
         RETURN ((type1 IN USEDIN(sample, '')) AND (type2 IN USEDIN(sample, '')));
-        "#
+        "
         .trim();
         let (residual, (_result, _remark)) =
             super::return_stmt(exp_str).finish().unwrap();
@@ -490,9 +490,9 @@ mod tests {
     #[test]
     fn return_none() {
         // From ISO-10303-11 p.131
-        let exp_str = r#"
+        let exp_str = r"
         RETURN;
-        "#
+        "
         .trim();
         let (residual, (_result, _remark)) =
             super::return_stmt(exp_str).finish().unwrap();
@@ -502,9 +502,9 @@ mod tests {
     #[test]
     fn skip() {
         // From ISO-10303-11 p.131
-        let exp_str = r#"
+        let exp_str = r"
         SKIP;
-        "#
+        "
         .trim();
         let (residual, (_result, _remark)) =
             super::skip_stmt(exp_str).finish().unwrap();
@@ -514,13 +514,13 @@ mod tests {
     #[test]
     fn repeat_until() {
         // From ISO-10303-11 p.131
-        let exp_str = r#"
+        let exp_str = r"
         REPEAT UNTIL (a=1);
             IF (a < 0) THEN
                 SKIP;
             END_IF;
         END_REPEAT;
-        "#
+        "
         .trim();
         let (residual, (_result, _remark)) =
             super::repeat_stmt(exp_str).finish().unwrap();
@@ -530,11 +530,11 @@ mod tests {
     #[test]
     fn repeat_increment() {
         // From AP201
-        let exp_str = r#"
+        let exp_str = r"
         REPEAT i := 1 TO HIINDEX (the_bag);
             the_set := the_set + the_bag [i];
         END_REPEAT;
-        "#
+        "
         .trim();
         let (residual, (_result, _remark)) =
             super::repeat_stmt(exp_str).finish().unwrap();

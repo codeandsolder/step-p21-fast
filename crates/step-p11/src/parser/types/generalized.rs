@@ -201,7 +201,7 @@ mod tests {
         let (res, (set, _remarks)) =
             super::parameter_type("STRING").finish().unwrap();
         assert_eq!(res, "");
-        assert_eq!(set, Type::Simple(SimpleType::String_ { width_spec: None }),)
+        assert_eq!(set, Type::Simple(SimpleType::String_ { width_spec: None }),);
     }
 
     #[test]
@@ -233,6 +233,6 @@ mod tests {
                     lower: Expression::real(1.0),
                 })
             }
-        )
+        );
     }
 }
