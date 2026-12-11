@@ -43,104 +43,89 @@ fn deserialize_base() {
 
 #[test]
 fn deserialize_sub1() {
-    test(
-        "SUB_1(BASE((1.0)), 2.0)",
-        Sub1Holder {
-            base: BaseHolder { x: 1.0 }.into(),
-            y1: 2.0,
-        },
-    );
-    test(
-        "SUB_1(#3, 2.0)",
-        Sub1Holder {
-            base: Name::Entity(3).into(),
-            y1: 2.0,
-        },
-    );
-
-    fn test(input: &str, answer: Sub1Holder) {
+    fn test(input: &str, answer: &Sub1Holder) {
         let (residual, p): (_, Record) =
             exchange::simple_record(input).finish().unwrap();
         assert_eq!(residual, "");
 
         let a: Sub1Holder = Deserialize::deserialize(&p).unwrap();
-        assert_eq!(a, answer);
+        assert_eq!(&a, answer);
     }
+
+    test(
+        "SUB_1(BASE((1.0)), 2.0)",
+        &Sub1Holder {
+            base: BaseHolder { x: 1.0 }.into(),
+            y1: 2.0,
+        },
+    );
+    test(
+        "SUB_1(#3, 2.0)",
+        &Sub1Holder {
+            base: Name::Entity(3).into(),
+            y1: 2.0,
+        },
+    );
 }
 
 #[test]
 fn deserialize_base_any() {
-    test(
-        "SUB_1(BASE((1.0)), 2.0)",
-        BaseAnyHolder::Sub1(Box::new(Sub1Holder {
-            base: BaseHolder { x: 1.0 }.into(),
-            y1: 2.0,
-        })),
-    );
-    test(
-        "SUB_1(#3, 2.0)",
-        BaseAnyHolder::Sub1(Box::new(Sub1Holder {
-            base: Name::Entity(3).into(),
-            y1: 2.0,
-        })),
-    );
-
-    fn test(input: &str, answer: BaseAnyHolder) {
+    fn test(input: &str, answer: &BaseAnyHolder) {
         let (residual, p): (_, Record) =
             exchange::simple_record(input).finish().unwrap();
         assert_eq!(residual, "");
 
         let a: BaseAnyHolder = Deserialize::deserialize(&p).unwrap();
-        assert_eq!(a, answer);
+        assert_eq!(&a, answer);
     }
+
+    test(
+        "SUB_1(BASE((1.0)), 2.0)",
+        &BaseAnyHolder::Sub1(Box::new(Sub1Holder {
+            base: BaseHolder { x: 1.0 }.into(),
+            y1: 2.0,
+        })),
+    );
+    test(
+        "SUB_1(#3, 2.0)",
+        &BaseAnyHolder::Sub1(Box::new(Sub1Holder {
+            base: Name::Entity(3).into(),
+            y1: 2.0,
+        })),
+    );
 }
 
 #[test]
 fn deserialize_base_any_placeholder() {
-    test(
-        "SUB_1(BASE((1.0)), 2.0)",
-        PlaceHolder::Owned(BaseAnyHolder::Sub1(Box::new(Sub1Holder {
-            base: BaseHolder { x: 1.0 }.into(),
-            y1: 2.0,
-        }))),
-    );
-    test(
-        "SUB_1(#3, 2.0)",
-        PlaceHolder::Owned(BaseAnyHolder::Sub1(Box::new(Sub1Holder {
-            base: Name::Entity(3).into(),
-            y1: 2.0,
-        }))),
-    );
-
-    fn test(input: &str, answer: PlaceHolder<BaseAnyHolder>) {
+    fn test(input: &str, answer: &PlaceHolder<BaseAnyHolder>) {
         let (residual, p): (_, Record) =
             exchange::simple_record(input).finish().unwrap();
         assert_eq!(residual, "");
 
         let a: PlaceHolder<BaseAnyHolder> =
             Deserialize::deserialize(&p).unwrap();
-        assert_eq!(a, answer);
+        assert_eq!(&a, answer);
     }
+
+    test(
+        "SUB_1(BASE((1.0)), 2.0)",
+        &PlaceHolder::Owned(BaseAnyHolder::Sub1(Box::new(Sub1Holder {
+            base: BaseHolder { x: 1.0 }.into(),
+            y1: 2.0,
+        }))),
+    );
+    test(
+        "SUB_1(#3, 2.0)",
+        &PlaceHolder::Owned(BaseAnyHolder::Sub1(Box::new(Sub1Holder {
+            base: Name::Entity(3).into(),
+            y1: 2.0,
+        }))),
+    );
 }
 
 #[test]
 fn into_base_any() {
-    test(
-        "SUB_1(BASE((1.0)), 2.0)",
-        BaseAny::Sub1(Box::new(Sub1 {
-            base: Base { x: 1.0 },
-            y1: 2.0,
-        })),
-    );
-    test(
-        "SUB_1(#1, 2.0)",
-        BaseAny::Sub1(Box::new(Sub1 {
-            base: Base { x: 1.0 },
-            y1: 2.0,
-        })),
-    );
-
-    fn test(input: &str, answer: BaseAny) {
+    fn test(input: &str, answer: &BaseAny) {
         let table = Tables::from_str(EXAMPLE).unwrap();
 
         let (residual, p): (_, Record) =
@@ -150,39 +135,54 @@ fn into_base_any() {
         let holder = PlaceHolder::<BaseAnyHolder>::deserialize(&p).unwrap();
 
         let owned = holder.into_owned(&table).unwrap();
-        assert_eq!(owned, answer);
+        assert_eq!(&owned, answer);
     }
-}
 
-#[test]
-fn lookup_base_any() {
     test(
-        Parameter::Ref(Name::Entity(1)),
-        BaseAny::Base(Box::new(Base { x: 1.0 })),
-    );
-    test(
-        Parameter::Ref(Name::Entity(2)),
-        BaseAny::Sub1(Box::new(Sub1 {
+        "SUB_1(BASE((1.0)), 2.0)",
+        &BaseAny::Sub1(Box::new(Sub1 {
             base: Base { x: 1.0 },
             y1: 2.0,
         })),
     );
     test(
-        Parameter::Ref(Name::Entity(3)),
-        BaseAny::Sub2(Box::new(Sub2 {
+        "SUB_1(#1, 2.0)",
+        &BaseAny::Sub1(Box::new(Sub1 {
+            base: Base { x: 1.0 },
+            y1: 2.0,
+        })),
+    );
+}
+
+#[test]
+fn lookup_base_any() {
+    fn test(p: &Parameter, answer: &BaseAny) {
+        let table = Tables::from_str(EXAMPLE).unwrap();
+
+        let holder = PlaceHolder::<BaseAnyHolder>::deserialize(p).unwrap();
+
+        let owned = holder.into_owned(&table).unwrap();
+        assert_eq!(&owned, answer);
+    }
+
+    test(
+        &Parameter::Ref(Name::Entity(1)),
+        &BaseAny::Base(Box::new(Base { x: 1.0 })),
+    );
+    test(
+        &Parameter::Ref(Name::Entity(2)),
+        &BaseAny::Sub1(Box::new(Sub1 {
+            base: Base { x: 1.0 },
+            y1: 2.0,
+        })),
+    );
+    test(
+        &Parameter::Ref(Name::Entity(3)),
+        &BaseAny::Sub2(Box::new(Sub2 {
             base: Base { x: 1.0 },
             y2: 4.0,
         })),
     );
-
-    fn test(p: Parameter, answer: BaseAny) {
-        let table = Tables::from_str(EXAMPLE).unwrap();
-
-        let holder = PlaceHolder::<BaseAnyHolder>::deserialize(&p).unwrap();
-
-        let owned = holder.into_owned(&table).unwrap();
-        assert_eq!(owned, answer);
-    }
 }
 
 #[test]

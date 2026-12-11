@@ -9,8 +9,9 @@ use std::{
 use step_p21::{ast::Record, error::Error, tables::EntityTable};
 use step_p21_derive::{Holder, TableInit};
 
-#[derive(Debug, Clone, PartialEq, Holder)]
+#[derive(Debug, Clone, PartialEq, Eq, Holder)]
 #[holder(table = PositionalTable)]
+#[holder(eq)]
 #[holder(field = 0)]
 #[holder(generate_deserialize)]
 pub struct Alpha {

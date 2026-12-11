@@ -36,34 +36,43 @@ fn deserialize_base() {
 
 #[test]
 fn deserialize_sub() {
+    fn test(input: &str, answer: &SubHolder) {
+        let (residual, p): (_, Record) =
+            exchange::simple_record(input).finish().unwrap();
+        assert_eq!(residual, "");
+        let a: SubHolder = Deserialize::deserialize(&p).unwrap();
+        assert_eq!(&a, answer);
+    }
+
     test(
         "SUB(BASE((1.0)), 2.0)",
-        SubHolder {
+        &SubHolder {
             base: BaseHolder { x: 1.0 }.into(),
             y: 2.0,
         },
     );
     test(
         "SUB(#3, 2.0)",
-        SubHolder {
+        &SubHolder {
             base: Name::Entity(3).into(),
             y: 2.0,
         },
     );
-    fn test(input: &str, answer: SubHolder) {
-        let (residual, p): (_, Record) =
-            exchange::simple_record(input).finish().unwrap();
-        assert_eq!(residual, "");
-        let a: SubHolder = Deserialize::deserialize(&p).unwrap();
-        assert_eq!(a, answer);
-    }
 }
 
 #[test]
 fn deserialize_subsub() {
+    fn test(input: &str, answer: &SubsubHolder) {
+        let (residual, p): (_, Record) =
+            exchange::simple_record(input).finish().unwrap();
+        assert_eq!(residual, "");
+        let a: SubsubHolder = Deserialize::deserialize(&p).unwrap();
+        assert_eq!(&a, answer);
+    }
+
     test(
         "SUBSUB(SUB((BASE((1.0)), 2.0)), 3.0)",
-        SubsubHolder {
+        &SubsubHolder {
             sub: SubHolder {
                 base: BaseHolder { x: 1.0 }.into(),
                 y: 2.0,
@@ -72,13 +81,6 @@ fn deserialize_subsub() {
             z: 3.0,
         },
     );
-    fn test(input: &str, answer: SubsubHolder) {
-        let (residual, p): (_, Record) =
-            exchange::simple_record(input).finish().unwrap();
-        assert_eq!(residual, "");
-        let a: SubsubHolder = Deserialize::deserialize(&p).unwrap();
-        assert_eq!(a, answer);
-    }
 }
 
 const EXAMPLE: &str = r"
