@@ -531,7 +531,7 @@ mod tests {
     #[test]
     fn resolving_an_out_of_range_index_returns_a_semantic_error() {
         let namespace = Namespace {
-            names: Default::default(),
+            names: std::collections::HashMap::default(),
             ast: Vec::new(),
         };
         assert!(matches!(
@@ -545,7 +545,7 @@ mod tests {
         let a = Instantiables::single(1);
         let b = Instantiables::single(2);
         let c = Instantiables::single(3);
-        let actual = Instantiables::andor(&[a.clone(), b.clone(), c.clone()]);
+        let actual = Instantiables::andor(&[a, b, c]);
         let expected: &[&[usize]] =
             &[&[1], &[2], &[3], &[1, 2], &[1, 3], &[2, 3], &[1, 2, 3]];
         let actual_indices: Vec<_> = actual
@@ -554,7 +554,13 @@ mod tests {
             .map(|part| part.indices.as_slice())
             .collect();
         assert_eq!(actual_indices, expected);
-        assert!(Instantiables::andor(&[]).parts.is_empty());
-        assert!(Instantiables::and(Vec::new()).parts.is_empty());
+        assert_eq!(
+            Instantiables::andor(&[]).parts,
+            [] as [PartialComplexEntity; 0]
+        );
+        assert_eq!(
+            Instantiables::and(Vec::new()).parts,
+            [] as [PartialComplexEntity; 0]
+        );
     }
 }

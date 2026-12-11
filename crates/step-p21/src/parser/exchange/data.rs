@@ -177,7 +177,7 @@ mod tests {
                     | (Err(nom::Err::Failure(_)), Err(nom::Err::Failure(_))) => {
                     }
                     (actual, expected) => {
-                        assert_eq!(actual, expected, "{input:?}")
+                        assert_eq!(actual, expected, "{input:?}");
                     }
                 }
             }

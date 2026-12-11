@@ -10,7 +10,7 @@ pub mod IFC4X3_DEV_6a23ae8 {
         primitive::*,
         Holder, TableInit,
     };
-    #[derive(Debug, Clone, PartialEq, Default, TableInit)]
+    #[derive(Debug, Clone, PartialEq, Default, TableInit, Eq)]
     pub struct Tables {
         IfcGeometricRepresentationContext:
             HashMap<u64, as_holder!(IfcGeometricRepresentationContext)>,
@@ -23,7 +23,8 @@ pub mod IFC4X3_DEV_6a23ae8 {
             &self.IfcGeometricRepresentationContext
         }
     }
-    #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder)]
+    #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder, Eq)]
+    #[holder(eq)]
     # [holder (table = Tables)]
     # [holder (field = IfcGeometricRepresentationContext)]
     #[holder(generate_deserialize)]

@@ -49,10 +49,10 @@ mod tests {
     #[test]
     fn where_clause() {
         let (residual, (w, _remarks)) = super::where_clause(
-            r#"
+            r"
             WHERE
                 notnegative : SELF > 0;
-            "#
+            "
             .trim(),
         )
         .finish()
@@ -65,10 +65,10 @@ mod tests {
     #[test]
     fn where_clause_complex() {
         let (residual, (w, _remarks)) = super::where_clause(
-            r#"
+            r"
             WHERE
                 wr1: (1 <= SELF) AND (SELF <= 12);
-            "#
+            "
             .trim(),
         )
         .finish()
@@ -81,10 +81,10 @@ mod tests {
     #[test]
     fn where_clause3() {
         let (residual, (_w, _remarks)) = super::where_clause(
-            r#"
+            r"
             WHERE
                 wr1 : VALUE_UNIQUE(s);
-            "#
+            "
             .trim(),
         )
         .finish()

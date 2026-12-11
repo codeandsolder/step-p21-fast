@@ -294,11 +294,11 @@ mod tests {
         let b = ConstraintExpr::Reference(Path::entity(&root, "b"));
         let c = ConstraintExpr::Reference(Path::entity(&root, "c"));
         let ab = a.clone().andor(b.clone());
-        assert_eq!(ab.andor(c.clone()), ConstraintExpr::AndOr(vec![a, b, c]))
+        assert_eq!(ab.andor(c.clone()), ConstraintExpr::AndOr(vec![a, b, c]));
     }
 
     /// Based on `ONEOF` example in ISO-10303-11
-    const PET: &str = r#"
+    const PET: &str = r"
     SCHEMA test_schema;
       ENTITY pet;
         name : pet_name;
@@ -318,10 +318,10 @@ mod tests {
       ENTITY dog SUBTYPE OF (pet);
       END_ENTITY;
     END_SCHEMA;
-    "#;
+    ";
 
     /// Based on `ANDOR` example in ISO-10303-11
-    const PERSON_ANDOR: &str = r#"
+    const PERSON_ANDOR: &str = r"
     SCHEMA test_schema;
       ENTITY person SUPERTYPE OF (employee ANDOR student);
       END_ENTITY;
@@ -332,10 +332,10 @@ mod tests {
       ENTITY student SUBTYPE OF (person);
       END_ENTITY;
     END_SCHEMA;
-    "#;
+    ";
 
     /// Based on `AND` example in ISO-10303-11
-    const PERSON_AND: &str = r#"
+    const PERSON_AND: &str = r"
     SCHEMA test_schema;
       ENTITY person
         SUPERTYPE OF (
@@ -355,10 +355,10 @@ mod tests {
       ENTITY alien SUBTYPE OF (person);
       END_ENTITY;
     END_SCHEMA;
-    "#;
+    ";
 
     /// Based on `AND` example in ISO-10303-11
-    const PERSON_AND_SEPARATE: &str = r#"
+    const PERSON_AND_SEPARATE: &str = r"
     SCHEMA test_schema;
       ENTITY person;
       END_ENTITY;
@@ -379,10 +379,10 @@ mod tests {
         ONEOF(male, female) AND ONEOF(citizen, alien);
       END_SUBTYPE_CONSTRAINT;
     END_SCHEMA;
-    "#;
+    ";
 
     /// Based on default constraint example in ISO-10303-11
-    const PERSON_DEFAULT: &str = r#"
+    const PERSON_DEFAULT: &str = r"
     SCHEMA test_schema;
       ENTITY person;
       END_ENTITY;
@@ -393,10 +393,10 @@ mod tests {
       ENTITY student SUBTYPE OF (person);
       END_ENTITY;
     END_SCHEMA;
-    "#;
+    ";
 
     /// Based on default constraint example in ISO-10303-11
-    const PERSON_ANDOR_SEPARATE: &str = r#"
+    const PERSON_ANDOR_SEPARATE: &str = r"
     SCHEMA test_schema;
       ENTITY person;
       END_ENTITY;
@@ -411,10 +411,10 @@ mod tests {
         employee ANDOR student;
       END_SUBTYPE_CONSTRAINT;
     END_SCHEMA;
-    "#;
+    ";
 
     /// Example for using `SUPERTYPE OF` declaration
-    const SUPERTYPE_OF: &str = r#"
+    const SUPERTYPE_OF: &str = r"
     SCHEMA test_schema;
       ENTITY base SUPERTYPE OF (ONEOF (sub1, sub2));
         x: REAL;
@@ -428,7 +428,7 @@ mod tests {
         y2: REAL;
       END_ENTITY;
     END_SCHEMA;
-    "#;
+    ";
 
     #[test]
     fn gather_constraint_expr_pet() {

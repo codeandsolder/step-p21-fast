@@ -10,7 +10,7 @@ pub mod test_schema {
         primitive::*,
         Holder, TableInit,
     };
-    #[derive(Debug, Clone, PartialEq, Default, TableInit)]
+    #[derive(Debug, Clone, PartialEq, Default, TableInit, Eq)]
     pub struct Tables {
         e: HashMap<u64, as_holder!(E)>,
         a: HashMap<u64, as_holder!(A)>,
@@ -48,8 +48,10 @@ pub mod test_schema {
     # [holder (table = Tables)]
     # [holder (field = a)]
     #[holder(generate_deserialize)]
+    #[derive(Eq)]
+    #[holder(eq)]
     pub struct A(pub String);
-    #[derive(Debug, Clone, PartialEq, :: serde :: Deserialize)]
+    #[derive(Debug, Clone, PartialEq, :: serde :: Deserialize, Eq)]
     pub enum B {
         Are,
         Sore,
@@ -69,6 +71,8 @@ pub mod test_schema {
     # [holder (table = Tables)]
     # [holder (field = c)]
     #[holder(generate_deserialize)]
+    #[derive(Eq)]
+    #[holder(eq)]
     pub struct C(#[holder(use_place_holder)] pub A);
     #[derive(
         Clone,
@@ -84,8 +88,11 @@ pub mod test_schema {
     # [holder (table = Tables)]
     # [holder (field = d)]
     #[holder(generate_deserialize)]
+    #[derive(Eq)]
+    #[holder(eq)]
     pub struct D(pub B);
-    #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder)]
+    #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder, Eq)]
+    #[holder(eq)]
     # [holder (table = Tables)]
     # [holder (field = e)]
     #[holder(generate_deserialize)]
