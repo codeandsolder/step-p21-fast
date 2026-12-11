@@ -7,9 +7,9 @@ Please copy following template and fill EXPRESS schema and test name:
 ```
 use step-p11::{ast::SyntaxTree, codegen::rust::*, ir::IR};
 
-const EXPRESS: &str = r#"
+const EXPRESS: &str = r"
 {{ Add EXPRESS schema you want to test }}
-"#;
+";
 
 #[test]
 fn {{ test name }}() {
@@ -17,9 +17,9 @@ fn {{ test name }}() {
     let ir = IR::from_syntax_tree(&st).unwrap();
     let tt = ir.to_token_stream(CratePrefix::External).to_string();
 
-    let tt = rustfmt(tt);
+    let tt = rustfmt(tt).expect("format generated Rust");
 
-    insta::assert_snapshot!(tt, @"");
+    insta::assert_snapshot!(tt);
 }
 ```
 
