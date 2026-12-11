@@ -1,6 +1,6 @@
 use step_p11::{ast::SyntaxTree, codegen::rust::*, ir::IR};
 
-const EXPRESS: &str = r#"
+const EXPRESS: &str = r"
 SCHEMA test_schema;
   ENTITY loop;
     a: REAL;
@@ -18,7 +18,7 @@ SCHEMA test_schema;
     loop: b;
   END_ENTITY;
 END_SCHEMA;
-"#;
+";
 
 #[test]
 fn reserved_keyword() {
@@ -28,78 +28,5 @@ fn reserved_keyword() {
 
     let tt = rustfmt(tt).expect("format generated Rust");
 
-    insta::assert_snapshot!(tt, @"
-    pub mod test_schema {
-        use std::collections::HashMap;
-        use step_p21::{
-            as_holder,
-            derive_more::{AsMut, AsRef, Deref, DerefMut, From, Into},
-            primitive::*,
-            Holder, TableInit,
-        };
-        #[derive(Debug, Clone, PartialEq, Default, TableInit)]
-        pub struct Tables {
-            r#loop: HashMap<u64, as_holder!(Loop)>,
-            a: HashMap<u64, as_holder!(A)>,
-            c: HashMap<u64, as_holder!(C)>,
-            b: HashMap<u64, as_holder!(B)>,
-        }
-        impl Tables {
-            pub fn loop_holders(&self) -> &HashMap<u64, as_holder!(Loop)> {
-                &self.r#loop
-            }
-
-            pub fn a_holders(&self) -> &HashMap<u64, as_holder!(A)> {
-                &self.a
-            }
-
-            pub fn c_holders(&self) -> &HashMap<u64, as_holder!(C)> {
-                &self.c
-            }
-
-            pub fn b_holders(&self) -> &HashMap<u64, as_holder!(B)> {
-                &self.b
-            }
-        }
-        #[derive(
-            Clone,
-            Debug,
-            PartialEq,
-            AsRef,
-            Deref,
-            DerefMut,
-            Into,
-            From,
-            :: step_p21_derive :: Holder,
-        )]
-        # [holder (table = Tables)]
-        # [holder (field = b)]
-        #[holder(generate_deserialize)]
-        pub struct B(#[holder(use_place_holder)] pub Loop);
-        #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder)]
-        # [holder (table = Tables)]
-        # [holder (field = r#loop)]
-        #[holder(generate_deserialize)]
-        pub struct Loop {
-            pub a: f64,
-        }
-        #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder)]
-        # [holder (table = Tables)]
-        # [holder (field = a)]
-        #[holder(generate_deserialize)]
-        pub struct A {
-            pub z: f64,
-            #[holder(use_place_holder)]
-            pub a_loop: Loop,
-        }
-        #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder)]
-        # [holder (table = Tables)]
-        # [holder (field = c)]
-        #[holder(generate_deserialize)]
-        pub struct C {
-            #[holder(use_place_holder)]
-            pub r#loop: B,
-        }
-    }
-    ");
+    insta::assert_snapshot!(tt);
 }
