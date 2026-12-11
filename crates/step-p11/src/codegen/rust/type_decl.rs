@@ -1,35 +1,38 @@
 use inflector::Inflector;
 use proc_macro2::TokenStream;
-use quote::{ToTokens, TokenStreamExt, format_ident, quote};
+use quote::{TokenStreamExt, format_ident, quote};
 
 use crate::ir::{Enumeration, Rename, Select, Simple, TypeDecl, TypeRef};
 
-impl ToTokens for TypeDecl {
-    fn to_tokens(&self, tokens: &mut TokenStream) {
+impl TypeDecl {
+    pub(super) fn emit(&self, tokens: &mut TokenStream, supports_eq: bool) {
         match self {
-            Self::Simple(simple) => simple.to_tokens(tokens),
-            Self::Rename(rename) => rename.to_tokens(tokens),
-            Self::Enumeration(e) => e.to_tokens(tokens),
-            Self::Select(select) => select.to_tokens(tokens),
+            Self::Simple(simple) => simple.emit(tokens, supports_eq),
+            Self::Rename(rename) => rename.emit(tokens, supports_eq),
+            Self::Enumeration(e) => e.emit(tokens, supports_eq),
+            Self::Select(select) => select.emit(tokens, supports_eq),
         }
     }
 }
 
-impl ToTokens for Simple {
-    fn to_tokens(&self, tokens: &mut TokenStream) {
+impl Simple {
+    fn emit(&self, tokens: &mut TokenStream, supports_eq: bool) {
+        let eq = supports_eq.then(|| quote! { #[derive(Eq)] #[holder(eq)] });
         let field_name = format_ident!("{}", &self.id.to_snake_case());
         let id = format_ident!("{}", &self.id.to_pascal_case());
         let ty = &self.ty;
         let (derive, _) = simple_meta(&field_name);
         tokens.append_all(quote! {
             #derive
+            #eq
             pub struct #id(pub #ty);
         });
     }
 }
 
-impl ToTokens for Rename {
-    fn to_tokens(&self, tokens: &mut TokenStream) {
+impl Rename {
+    fn emit(&self, tokens: &mut TokenStream, supports_eq: bool) {
+        let eq = supports_eq.then(|| quote! { #[derive(Eq)] #[holder(eq)] });
         let field_name = format_ident!("{}", &self.id.to_snake_case());
         let id = format_ident!("{}", &self.id.to_pascal_case());
         let ty = &self.ty;
@@ -48,6 +51,7 @@ impl ToTokens for Rename {
 
         tokens.append_all(quote! {
             #derive
+            #eq
             pub struct #id(#use_place_holder pub #ty);
         });
     }
@@ -77,8 +81,9 @@ fn rename_meta(field_name: &syn::Ident) -> (TokenStream, TokenStream) {
     )
 }
 
-impl ToTokens for Enumeration {
-    fn to_tokens(&self, tokens: &mut TokenStream) {
+impl Enumeration {
+    fn emit(&self, tokens: &mut TokenStream, supports_eq: bool) {
+        let eq = supports_eq.then(|| quote! { #[derive(Eq)] });
         let id = format_ident!("{}", &self.id.to_pascal_case());
         let items: Vec<_> = self
             .items
@@ -87,6 +92,7 @@ impl ToTokens for Enumeration {
             .collect();
         tokens.append_all(quote! {
             #[derive(Debug, Clone, PartialEq, ::serde::Deserialize)]
+            #eq
             pub enum #id {
                 #( #items ),*
             }
@@ -94,8 +100,9 @@ impl ToTokens for Enumeration {
     }
 }
 
-impl ToTokens for Select {
-    fn to_tokens(&self, tokens: &mut TokenStream) {
+impl Select {
+    fn emit(&self, tokens: &mut TokenStream, supports_eq: bool) {
+        let eq = supports_eq.then(|| quote! { #[derive(Eq)] #[holder(eq)] });
         let id = format_ident!("{}", &self.id.to_pascal_case());
         let mut entries = Vec::new();
         let mut entry_types = Vec::new();
@@ -138,6 +145,7 @@ impl ToTokens for Select {
         }
         tokens.append_all(quote! {
             #[derive(Debug, Clone, PartialEq, Holder)]
+            #eq
             #[holder(table = Tables)]
             #[holder(generate_deserialize)]
             pub enum #id {

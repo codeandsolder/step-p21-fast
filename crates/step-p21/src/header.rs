@@ -135,13 +135,13 @@ mod tests {
     #[test]
     fn header() {
         // From ABC dataset example
-        let header = r#"
+        let header = r"
         HEADER;
             FILE_DESCRIPTION( ( '' ), ' ' );
             FILE_NAME( '/vol/tmp/translate-2747021839723325609/5ae2de121ced560fc658f4c5.step', '2018-04-27T08:23:47', ( '' ), ( '' ), ' ', ' ', ' ' );
             FILE_SCHEMA( ( 'AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }' ) );
         ENDSEC;
-        "#.trim();
+        ".trim();
         let (_residual, records) =
             crate::parser::exchange::header_section(header)
                 .finish()

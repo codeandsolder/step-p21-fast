@@ -392,7 +392,7 @@ mod tests {
                 match (actual, expected) {
                     (Err(nom::Err::Error(_)), Err(nom::Err::Error(_))) => {}
                     (actual, expected) => {
-                        assert_eq!(actual, expected, "{input:?}")
+                        assert_eq!(actual, expected, "{input:?}");
                     }
                 }
             }
@@ -529,7 +529,7 @@ mod tests {
         // match to empty
         let (res, digits) = many0_digit("").finish().unwrap();
         assert_eq!(res, "");
-        assert!(digits.is_empty());
+        assert_eq!(digits, [] as [char; 0]);
 
         let (res, digits) = many1_digit("1").finish().unwrap();
         assert_eq!(res, "");
@@ -543,7 +543,7 @@ mod tests {
         // does not match to head space
         let (res, digits) = many0_digit(" 1 /* comment */ 2").finish().unwrap();
         assert_eq!(res, " 1 /* comment */ 2"); // match to nothing
-        assert!(digits.is_empty());
+        assert_eq!(digits, [] as [char; 0]);
     }
 
     fn many1_digit(input: &str) -> ParseResult<'_, Vec<char>> {

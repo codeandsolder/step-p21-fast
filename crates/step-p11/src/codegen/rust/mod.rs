@@ -1,6 +1,7 @@
 //! Generate Rust code using proc-macro utility crates
 
 mod entity;
+mod equality;
 mod format;
 mod schema;
 mod simple_type;

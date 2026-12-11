@@ -87,7 +87,8 @@ impl Entity {
     }
 
     /// Generate declaration of `XxxAny` enum
-    fn generate_any_enum(&self, tokens: &mut TokenStream) {
+    fn generate_any_enum(&self, tokens: &mut TokenStream, supports_eq: bool) {
+        let eq = supports_eq.then(|| quote! { #[derive(Eq)] #[holder(eq)] });
         let any = self.any_ident();
 
         let mut variants =
@@ -117,6 +118,7 @@ impl Entity {
 
         tokens.append_all(quote! {
             #[derive(Debug, Clone, PartialEq, Holder)]
+            #eq
             #[holder(table = Tables)]
             #[holder(generate_deserialize)]
             pub enum #any {
@@ -259,8 +261,14 @@ impl Entity {
     }
 }
 
-impl ToTokens for Entity {
-    fn to_tokens(&self, tokens: &mut TokenStream) {
+impl Entity {
+    pub(super) fn emit(
+        &self,
+        tokens: &mut TokenStream,
+        supports_eq: bool,
+        any_eq: bool,
+    ) {
+        let eq = supports_eq.then(|| quote! { #[derive(Eq)] #[holder(eq)] });
         let name = self.name_ident();
         let field_name = self.field_ident();
 
@@ -279,6 +287,7 @@ impl ToTokens for Entity {
 
         tokens.append_all(quote! {
             #( #[derive(#derive)] )*
+            #eq
             #[holder(table = Tables)]
             #[holder(field = #field_name)]
             #[holder(generate_deserialize)]
@@ -290,7 +299,7 @@ impl ToTokens for Entity {
 
         // Generate `Any` enum if this entity is a supertype of other entities
         if !self.constraints.is_empty() {
-            self.generate_any_enum(tokens);
+            self.generate_any_enum(tokens, any_eq);
             // Generate `impl Into<XxxAny> for Yyy` for self and all constraints
             self.generate_into_any(tokens);
             self.generate_asref_from_any(tokens);

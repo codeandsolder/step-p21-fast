@@ -258,7 +258,7 @@ mod tests {
                             );
                         }
                         (Ok(actual), Ok(expected)) => {
-                            assert_eq!(actual, expected, "{input:?}")
+                            assert_eq!(actual, expected, "{input:?}");
                         }
                         (Err(nom::Err::Error(_)), Err(nom::Err::Error(_)))
                         | (
@@ -266,7 +266,7 @@ mod tests {
                             Err(nom::Err::Failure(_)),
                         ) => {}
                         (actual, expected) => {
-                            assert_eq!(actual, expected, "{input:?}")
+                            assert_eq!(actual, expected, "{input:?}");
                         }
                     }
                 }
