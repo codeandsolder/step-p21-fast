@@ -27,13 +27,13 @@ step_p11_derive::inline_express!(
 
 use test_schema::*;
 
-const EXAMPLE: &str = r#"
+const EXAMPLE: &str = r"
 DATA;
   #1 = A(3.34);
   #2 = B(57);
   #3 = C('hoge');
 ENDSEC;
-"#;
+";
 
 #[test]
 fn get_owned_sup() {

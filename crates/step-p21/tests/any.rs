@@ -23,13 +23,13 @@ step_p11_derive::inline_express!(
 
 use test_schema::*;
 
-const EXAMPLE: &str = r#"
+const EXAMPLE: &str = r"
 DATA;
   #1 = BASE(1.0);
   #2 = SUB_1(BASE((1.0)), 2.0);
   #3 = SUB_2(#1, 4.0);
 ENDSEC;
-"#;
+";
 
 #[test]
 fn deserialize_base() {

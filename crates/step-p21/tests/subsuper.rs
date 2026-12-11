@@ -81,13 +81,13 @@ fn deserialize_subsub() {
     }
 }
 
-const EXAMPLE: &str = r#"
+const EXAMPLE: &str = r"
 DATA;
   #1 = BASE(1.0);
   #2 = SUB(BASE((1.0)), 2.0);
   #3 = SUBSUB(#2, 4.0);
 ENDSEC;
-"#;
+";
 
 #[test]
 fn get_owned_base() {

@@ -24,13 +24,13 @@ step_p11_derive::inline_express!(
 
 use test_schema::*;
 
-const EXAMPLE: &str = r#"
+const EXAMPLE: &str = r"
 DATA;
   #1 = A(1.0, 2.0);
   #2 = B(3.0, A((4.0, 5.0)));
   #3 = B(6.0, #1);
 ENDSEC;
-"#;
+";
 
 #[test]
 fn deserialize_a_holder() {

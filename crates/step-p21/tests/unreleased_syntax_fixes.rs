@@ -23,7 +23,7 @@ use step_p21::{
 };
 
 /// A minimal but complete exchange structure carrying both constructs.
-const STEP: &str = r#"ISO-10303-21;
+const STEP: &str = r"ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
 FILE_NAME('1/2'' NPT coupling','2026-08-04T00:00:00',(''),(''),'','','');
@@ -33,7 +33,7 @@ DATA;
 #1 = ADVANCED_FACE('',(),#2,.T.);
 ENDSEC;
 END-ISO-10303-21;
-"#;
+";
 
 /// `''` collapses to one apostrophe, and the string does not end early.
 #[test]

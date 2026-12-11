@@ -34,14 +34,14 @@ step_p11_derive::inline_express!(
 
 use test_schema::*;
 
-const EXAMPLE: &str = r#"
+const EXAMPLE: &str = r"
 DATA;
   #1 = A('KORE');
   #3 = C(#1);
   #4 = D(.DORE.);
   #5 = E(#1, .SORE., #3, #4);
 ENDSEC;
-"#;
+";
 
 #[test]
 fn get_owned() {
