@@ -152,16 +152,11 @@ impl Select {
         let mut use_place_holder = Vec::new();
         for ty in &self.types {
             match ty {
-                TypeRef::Entity {
-                    name, is_supertype, ..
-                } => {
-                    entries.push(format_ident!("{}", name.to_pascal_case()));
+                TypeRef::Entity { name, .. } => {
+                    let concrete = format_ident!("{}", name.to_pascal_case());
+                    entries.push(concrete.clone());
                     wire_names.push(name.to_ascii_uppercase());
-                    if *is_supertype {
-                        entry_types.push(quote! { #ty });
-                    } else {
-                        entry_types.push(quote! { Box<#ty> });
-                    }
+                    entry_types.push(quote! { Box<#concrete> });
                     use_place_holder
                         .push(quote! { #[holder(use_place_holder)] });
                 }
