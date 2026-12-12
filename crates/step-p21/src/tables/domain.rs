@@ -53,6 +53,7 @@ pub enum AggregateKind {
 #[derive(Debug, Clone, Copy)]
 pub enum Domain {
     Unconstrained,
+    Scalar(ScalarDomain),
     Entity,
     RealPrecision(BoundValue),
     String {
@@ -82,6 +83,42 @@ pub enum Domain {
     Select(&'static [Self]),
 }
 
+/// Primitive scalar domains, distinct from an unconstrained manual holder.
+#[derive(Debug, Clone, Copy)]
+pub enum ScalarDomain {
+    Integer,
+    Number,
+    Boolean,
+    Logical,
+}
+
+impl ScalarDomain {
+    fn validate(self, value: &Parameter, narrowed: bool) -> Result<()> {
+        let valid = match (self, value) {
+            (Self::Integer | Self::Number, Parameter::Integer(_)) => true,
+            (Self::Number, Parameter::Real(value)) => value.is_finite(),
+            (Self::Integer, Parameter::Real(value)) => {
+                narrowed && value.is_finite() && value.fract() == 0.0
+            }
+            (Self::Boolean | Self::Logical, Parameter::Enumeration(label)) => {
+                matches!(label.as_str(), "T" | "F")
+                    || (matches!(self, Self::Logical) && label == "U")
+            }
+            _ => false,
+        };
+        if valid {
+            Ok(())
+        } else {
+            Err(Error::DomainShape(match self {
+                Self::Integer => "INTEGER",
+                Self::Number => "NUMBER",
+                Self::Boolean => "BOOLEAN",
+                Self::Logical => "LOGICAL",
+            }))
+        }
+    }
+}
+
 impl Domain {
     /// Check the constraints of an explicitly encoded value.
     ///
@@ -100,6 +137,131 @@ impl Domain {
         self.check(value, false, context).map(drop)
     }
 
+    /// Check a narrower semantic domain against the original wire mapping.
+    ///
+    /// In particular, NUMBER encoded as REAL can denote an INTEGER, and
+    /// a selected defined type keeps the original SELECT's keyword.
+    pub(super) fn validate_restriction(
+        self,
+        original: Self,
+        value: &Parameter,
+        context: &dyn NumericContext,
+    ) -> Result<()> {
+        if let Parameter::Ref(name) = value {
+            // Entity references are resolved by typed graph lookup. Do not
+            // confuse an entity occurrence with a reference to a value.
+            if matches!(name, Name::Entity(_) | Name::ConstantEntity(_))
+                && !self.admits_entity()
+            {
+                return Err(Error::DomainShape(
+                    "entity reference in narrowed domain",
+                ));
+            }
+            return Ok(());
+        }
+        let original = original.fundamental();
+        let narrowed = self.fundamental();
+        if matches!(value, Parameter::NotProvided) {
+            return if matches!(narrowed, Self::Optional(_)) {
+                Ok(())
+            } else {
+                Err(Error::DomainShape(
+                    "required narrowed attribute or element",
+                ))
+            };
+        }
+        match (original, narrowed, value) {
+            (
+                Self::Select(original),
+                _,
+                Parameter::Typed { keyword, parameter },
+            ) => {
+                let wire = select_wire_domain(original, keyword)?;
+                let restricted =
+                    self.selected_domain(keyword).ok_or_else(|| {
+                        Error::UnknownSelectAlternative(keyword.to_string())
+                    })?;
+                restricted.validate_restriction(wire, parameter, context)
+            }
+            (
+                Self::Aggregate {
+                    element: original, ..
+                },
+                Self::Aggregate {
+                    kind,
+                    lower,
+                    upper,
+                    unique,
+                    element,
+                },
+                Parameter::List(values),
+            ) => {
+                check_count(kind, lower, upper, values.len(), Some(context))?;
+                check_restricted_elements(
+                    original, element, unique, values, context,
+                )
+            }
+            (Self::Optional(original), _, _) => {
+                self.validate_restriction(*original, value, context)
+            }
+            (_, Self::Optional(inner), _) => {
+                inner.validate_restriction(original, value, context)
+            }
+            (_, Self::Scalar(scalar), _) => scalar.validate(value, true),
+            _ => narrowed.validate_in(value, Some(context)),
+        }
+    }
+
+    fn fundamental(mut self) -> Self {
+        while let Self::Named { domain, .. } = self {
+            self = domain();
+        }
+        self
+    }
+
+    pub(super) fn requires_integer(self) -> bool {
+        matches!(self.fundamental(), Self::Scalar(ScalarDomain::Integer))
+    }
+
+    fn admits_entity(self) -> bool {
+        match self.fundamental() {
+            Self::Entity => true,
+            Self::Select(alternatives) => alternatives
+                .iter()
+                .any(|alternative| matches!(alternative, Self::Entity)),
+            Self::Optional(inner) => inner.admits_entity(),
+            _ => false,
+        }
+    }
+
+    fn selected_domain(self, wire: &str) -> Option<Self> {
+        // Only direct SELECT declarations flatten. Aliases which are
+        // themselves alternatives keep their keyword, including aliases of
+        // a recursive SELECT.
+        if let Some(selected) = self.named_alternative(wire) {
+            return Some(selected);
+        }
+        let terminal = self.fundamental();
+        if let Self::Select(alternatives) = terminal {
+            alternatives
+                .iter()
+                .find_map(|alternative| alternative.named_alternative(wire))
+        } else {
+            None
+        }
+    }
+
+    fn named_alternative(mut self, wire: &str) -> Option<Self> {
+        while let Self::Named { keyword, domain } = self {
+            let inner = domain();
+            if keyword == wire {
+                return Some(inner);
+            }
+            self = inner;
+        }
+        None
+    }
+
     fn check<'a>(
         self,
         value: &'a Parameter,
@@ -110,6 +272,10 @@ impl Domain {
             return Ok(key.then_some(ValueKey::Reference(name)));
         }
         match self {
+            Self::Scalar(scalar) => {
+                scalar.validate(value, false)?;
+                Ok(if key { ValueKey::untyped(value) } else { None })
+            }
             Self::Binary { width, fixed } => {
                 let Parameter::Binary(binary) = value else {
                     return Err(Error::DomainShape("binary"));
@@ -188,20 +354,8 @@ impl Domain {
                         "typed SELECT value or reference",
                     ));
                 };
-                // The compiler provides a flat set of concrete alternatives.
-                // A named alias may contain a SELECT; its own outer keyword
-                // still has to be present, unlike a direct nested SELECT.
-                for alternative in alternatives {
-                    if let Self::Named {
-                        keyword: candidate,
-                        domain,
-                    } = alternative
-                        && *candidate == keyword.as_ref()
-                    {
-                        return domain().check(parameter, key, context);
-                    }
-                }
-                Err(Error::UnknownSelectAlternative(keyword.to_string()))
+                select_wire_domain(alternatives, keyword)?
+                    .check(parameter, key, context)
             }
             Self::Entity => Ok(None),
             Self::Unconstrained => {
@@ -209,6 +363,22 @@ impl Domain {
             }
         }
     }
+}
+
+fn select_wire_domain(
+    alternatives: &[Domain],
+    keyword: &str,
+) -> Result<Domain> {
+    alternatives
+        .iter()
+        .find_map(|candidate| match candidate {
+            Domain::Named {
+                keyword: name,
+                domain,
+            } if *name == keyword => Some(domain()),
+            _ => None,
+        })
+        .ok_or_else(|| Error::UnknownSelectAlternative(keyword.to_owned()))
 }
 
 #[derive(Clone, Copy)]
@@ -333,6 +503,30 @@ fn check_count(
     Ok(())
 }
 
+fn check_restricted_elements(
+    original: &Domain,
+    narrowed: &Domain,
+    unique: bool,
+    values: &[Parameter],
+    context: &dyn NumericContext,
+) -> Result<()> {
+    let mut seen = if unique {
+        HashSet::with_capacity(values.len())
+    } else {
+        HashSet::new()
+    };
+    for (index, value) in values.iter().enumerate() {
+        narrowed.validate_restriction(*original, value, context)?;
+        if unique
+            && let Some(key) = original.check(value, true, Some(context))?
+            && !seen.insert(key)
+        {
+            return Err(Error::DuplicateAggregateElement(index));
+        }
+    }
+    Ok(())
+}
+
 fn check_elements<'a>(
     kind: AggregateKind,
     element: &Domain,
@@ -401,7 +595,7 @@ impl<'a> ValueKey<'a> {
                 if *value == 0.0 {
                     return Some(Self::Integer(0));
                 }
-                if let Some(integer) = exact_integer(*value)
+                if let Some(integer) = numeric::exact_integer(*value)
                     .and_then(|value| i64::try_from(value).ok())
                 {
                     return Some(Self::Integer(integer));
@@ -421,33 +615,4 @@ impl<'a> ValueKey<'a> {
             Parameter::NotProvided | Parameter::Omitted => None,
         }
     }
-}
-
-/// Convert the binary floating-point representation to an integer only if it
-/// is exactly integral. This avoids aliasing distinct integers above 2^53.
-fn exact_integer(value: f64) -> Option<i128> {
-    let bits = value.to_bits();
-    let exponent = i32::try_from((bits >> 52) & 0x7ff).ok()? - 1023 - 52;
-    let mantissa = (bits & ((1_u64 << 52) - 1)) | (1_u64 << 52);
-    if value == 0.0 {
-        return Some(0);
-    }
-    if !value.is_finite() || !(-52..=63).contains(&exponent) {
-        return None;
-    }
-    let magnitude = if exponent < 0 {
-        let shift = exponent.unsigned_abs();
-        let mask = (1_u64 << shift) - 1;
-        if mantissa & mask != 0 {
-            return None;
-        }
-        i128::from(mantissa >> shift)
-    } else {
-        i128::from(mantissa) << exponent.unsigned_abs()
-    };
-    Some(if value.is_sign_negative() {
-        -magnitude
-    } else {
-        magnitude
-    })
 }

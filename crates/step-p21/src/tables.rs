@@ -119,7 +119,7 @@ use std::{
 
 mod complex_instances;
 mod domain;
-pub use domain::{AggregateKind, BoundValue, Domain};
+pub use domain::{AggregateKind, BoundValue, Domain, ScalarDomain};
 
 mod entity_mapping;
 mod numeric;
@@ -132,8 +132,8 @@ pub use complex_instances::{
     ComplexInstance, ComplexInstances, ComplexPlan, ComplexSlot,
 };
 pub use entity_mapping::{
-    AttributeSlot, EntityHolder, EntityLayout, EntityParts, InstanceLayout,
-    InternalValidation,
+    AttributeRestriction, AttributeSlot, EntityHolder, EntityLayout,
+    EntityParts, InstanceLayout, InternalValidation,
 };
 pub use subtype_constraint::SubtypeConstraint;
 

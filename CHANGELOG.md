@@ -1,5 +1,10 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Validate narrowed explicit attribute domains against the original wire
+  encoding, including numeric specialization, optionality, nested aggregate
+  restrictions, and SELECT identities. Apply every facet restriction to the
+  shared original slot; do not generate duplicate fields.
+
 - Evaluate numeric DERIVE expressions during domain validation, preserving
   original attribute identity and omission markers. Resolve the effective
   declaration across all facets, detect cycles and ambiguous overrides, and

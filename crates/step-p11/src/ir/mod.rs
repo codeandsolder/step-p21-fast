@@ -177,6 +177,7 @@ mod namespace;
 mod numeric_spec;
 mod schema;
 mod scope;
+mod specialization;
 mod type_decl;
 mod type_ref;
 

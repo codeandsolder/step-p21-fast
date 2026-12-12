@@ -27,7 +27,7 @@ pub enum EntityKind {
     Abstract,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct HolderAttr {
     pub table: Option<syn::Path>,
     pub field: Option<syn::Member>,
@@ -37,6 +37,7 @@ pub struct HolderAttr {
     pub total_over: Vec<syn::Expr>,
     pub derived_slots: Vec<syn::Expr>,
     pub numeric_derivations: Vec<syn::Expr>,
+    pub attribute_restrictions: Vec<syn::Expr>,
     pub domain: Option<syn::Expr>,
     pub mapping: FieldMapping,
     pub generate_deserialize: bool,
@@ -45,19 +46,7 @@ pub struct HolderAttr {
 
 impl HolderAttr {
     pub fn parse(attrs: &[syn::Attribute]) -> syn::Result<Self> {
-        let mut table = None;
-        let mut field = None;
-        let mut name = None;
-        let mut entity = EntityKind::None;
-        let mut subtype_constraint = None;
-        let mut total_over = Vec::new();
-        let mut derived_slots = Vec::new();
-        let mut numeric_derivations = Vec::new();
-        let mut domain = None;
-        let mut mapping = FieldMapping::Direct;
-        let mut generate_deserialize = false;
-        let mut derive_eq = false;
-
+        let mut result = Self::default();
         for attr in attrs {
             // Only read `#[holder(...)]`
             if let Some(ident) = attr.meta.path().get_ident() {
@@ -75,34 +64,39 @@ impl HolderAttr {
                 )
             })? {
                 Attr::Table(path) => {
-                    table = Some(path);
+                    result.table = Some(path);
                 }
                 Attr::Field(ident) => {
-                    field = Some(ident);
+                    result.field = Some(ident);
                 }
                 Attr::Name(keyword) => {
-                    if name.replace(keyword.value()).is_some() {
+                    if result.name.replace(keyword.value()).is_some() {
                         return Err(syn::Error::new_spanned(
                             keyword,
                             "duplicate holder name",
                         ));
                     }
                 }
-                Attr::Entity => entity = EntityKind::Concrete,
-                Attr::AbstractEntity => entity = EntityKind::Abstract,
+                Attr::Entity => result.entity = EntityKind::Concrete,
+                Attr::AbstractEntity => result.entity = EntityKind::Abstract,
                 Attr::SubtypeConstraint(expr) => {
-                    if subtype_constraint.replace(expr).is_some() {
+                    if result.subtype_constraint.replace(expr).is_some() {
                         return Err(syn::Error::new_spanned(
                             attr,
                             "duplicate subtype constraint",
                         ));
                     }
                 }
-                Attr::TotalOver(expr) => total_over.push(expr),
-                Attr::DerivedSlot(expr) => derived_slots.push(expr),
-                Attr::NumericDerivation(expr) => numeric_derivations.push(expr),
+                Attr::TotalOver(expr) => result.total_over.push(expr),
+                Attr::DerivedSlot(expr) => result.derived_slots.push(expr),
+                Attr::NumericDerivation(expr) => {
+                    result.numeric_derivations.push(expr);
+                }
+                Attr::AttributeRestriction(expr) => {
+                    result.attribute_restrictions.push(expr);
+                }
                 Attr::Domain(expr) => {
-                    if domain.replace(expr).is_some() {
+                    if result.domain.replace(expr).is_some() {
                         return Err(syn::Error::new_spanned(
                             attr,
                             "duplicate holder domain",
@@ -110,40 +104,27 @@ impl HolderAttr {
                     }
                 }
                 kind @ (Attr::Supertype | Attr::PlaceHolder) => {
-                    if mapping != FieldMapping::Direct {
+                    if result.mapping != FieldMapping::Direct {
                         return Err(syn::Error::new_spanned(
                             attr,
                             "a field can have only one holder mapping",
                         ));
                     }
-                    mapping = if matches!(kind, Attr::Supertype) {
+                    result.mapping = if matches!(kind, Attr::Supertype) {
                         FieldMapping::Supertype
                     } else {
                         FieldMapping::Reference
                     };
                 }
                 Attr::GenerateDeserialize => {
-                    generate_deserialize = true;
+                    result.generate_deserialize = true;
                 }
                 Attr::Eq => {
-                    derive_eq = true;
+                    result.derive_eq = true;
                 }
             }
         }
-        Ok(Self {
-            table,
-            field,
-            name,
-            entity,
-            subtype_constraint,
-            total_over,
-            derived_slots,
-            numeric_derivations,
-            domain,
-            mapping,
-            generate_deserialize,
-            derive_eq,
-        })
+        Ok(result)
     }
 }
 
@@ -158,6 +139,7 @@ enum Attr {
     TotalOver(syn::Expr),
     DerivedSlot(syn::Expr),
     NumericDerivation(syn::Expr),
+    AttributeRestriction(syn::Expr),
     Domain(syn::Expr),
     Supertype,
     PlaceHolder,
@@ -208,6 +190,10 @@ impl syn::parse::Parse for Attr {
             "domain" => {
                 let _: syn::Token![=] = input.parse()?;
                 Ok(Self::Domain(input.parse()?))
+            }
+            "attribute_restriction" => {
+                let _: syn::Token![=] = input.parse()?;
+                Ok(Self::AttributeRestriction(input.parse()?))
             }
             "numeric_derivation" => {
                 let _: syn::Token![=] = input.parse()?;

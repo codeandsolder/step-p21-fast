@@ -1,7 +1,7 @@
 //! Schema-aware internal and external Part 21 entity mapping.
 use super::numeric::{
     self, NumericAttribute, NumericContext, NumericDerivation, NumericProgram,
-    NumericRead, NumericUnary, NumericValue,
+    NumericRead, NumericValue,
 };
 use crate::{
     ast::{Parameter, Record, SubSuperRecord},
@@ -26,6 +26,7 @@ pub struct EntityLayout {
     pub constraint: Option<SubtypeConstraint>,
     pub derived_slots: &'static [AttributeSlot],
     pub numeric_derivations: &'static [NumericDerivation],
+    pub attribute_restrictions: &'static [AttributeRestriction],
     pub total_over: &'static [&'static [&'static str]],
 }
 
@@ -34,6 +35,15 @@ pub struct EntityLayout {
 pub struct AttributeSlot {
     pub entity: &'static str,
     pub index: usize,
+}
+
+/// A redeclaration restricts the value without changing its original encoding.
+#[derive(Debug, Clone, Copy)]
+pub struct AttributeRestriction {
+    pub slot: AttributeSlot,
+    pub original: Domain,
+    pub narrowed: Domain,
+    pub optional: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -176,10 +186,11 @@ impl EntityLayout {
 /// Effective schema metadata for a complete instance.
 ///
 /// Independent projections share this mapping, including all external facets.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct InstanceLayout {
     derived: Vec<AttributeSlot>,
     derivations: Vec<ResolvedDerivation>,
+    restrictions: Vec<AttributeRestriction>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -241,15 +252,35 @@ impl InstanceLayout {
             });
         }
         derivations.sort_unstable_by_key(|derivation| derivation.attribute);
+        let mut restricting = layouts
+            .values()
+            .filter(|layout| !layout.attribute_restrictions.is_empty())
+            .copied()
+            .collect::<Vec<_>>();
+        restricting.sort_unstable_by_key(|layout| layout.name);
+        let mut restrictions: Vec<_> = restricting
+            .iter()
+            .flat_map(|layout| layout.attribute_restrictions.iter().copied())
+            .collect();
+        restrictions.sort_by_key(|restriction| restriction.slot);
         Self {
             derived,
             derivations,
+            restrictions,
         }
     }
 
     #[must_use = "the returned slots determine the legal omitted parameters"]
     pub fn derived_slots(&self) -> &[AttributeSlot] {
         &self.derived
+    }
+
+    fn restrictions(&self, slot: AttributeSlot) -> &[AttributeRestriction] {
+        let start = self
+            .restrictions
+            .partition_point(|restriction| restriction.slot < slot);
+        let rest = &self.restrictions[start..];
+        &rest[..rest.partition_point(|restriction| restriction.slot == slot)]
     }
 
     fn programs(
@@ -449,6 +480,21 @@ impl<'a> EntityParts<'a> {
         let decode = || {
             if !matches!(value, Parameter::Omitted) {
                 domain.validate_in(value, Some(self))?;
+                for restriction in self.mapping.restrictions(AttributeSlot {
+                    entity: layout.name,
+                    index,
+                }) {
+                    if restriction.optional
+                        && matches!(value, Parameter::NotProvided)
+                    {
+                        continue;
+                    }
+                    restriction.narrowed.validate_restriction(
+                        restriction.original,
+                        value,
+                        self,
+                    )?;
+                }
             }
             T::deserialize(value)
         };
@@ -510,13 +556,20 @@ impl NumericContext for EntityParts<'_> {
                     "derived aggregate or string observation unsupported",
                 ));
             }
-            let value = self.derived_value(attribute, programs)?;
-            if read == NumericRead::RealValue {
-                value.unary(NumericUnary::ToReal)
-            } else {
-                Ok(value)
-            }
+            // The derivation program itself coerces its result to the
+            // effective declaration's numeric type.
+            self.derived_value(attribute, programs)
         } else if let NumericAttribute::Explicit(slot) = attribute {
+            let read =
+                if matches!(read, NumericRead::Value | NumericRead::RealValue)
+                    && self.mapping.restrictions(slot).iter().any(
+                        |restriction| restriction.narrowed.requires_integer(),
+                    )
+                {
+                    NumericRead::IntegerValue
+                } else {
+                    read
+                };
             read.read(self.parameter(slot)?)
         } else {
             Err(Error::NumericEvaluation("missing derived declaration"))
