@@ -4,8 +4,9 @@ use std::collections::HashMap;
 use step_p21::{error::Error, tables::EntityTable};
 use step_p21_derive::{Holder, TableInit};
 
-#[derive(Debug, Clone, PartialEq, Holder)]
+#[derive(Debug, Clone, PartialEq, Eq, Holder)]
 #[holder(table = Graph)]
+#[holder(eq)]
 #[holder(field = node)]
 #[holder(generate_deserialize)]
 pub struct Node {
@@ -13,16 +14,18 @@ pub struct Node {
     children: Vec<Choice>,
 }
 
-#[derive(Debug, Clone, PartialEq, Holder)]
+#[derive(Debug, Clone, PartialEq, Eq, Holder)]
 #[holder(table = Graph)]
+#[holder(eq)]
 #[holder(field = leaf)]
 #[holder(generate_deserialize)]
 pub struct Leaf {
     value: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Holder)]
+#[derive(Debug, Clone, PartialEq, Eq, Holder)]
 #[holder(table = Graph)]
+#[holder(eq)]
 #[holder(generate_deserialize)]
 pub enum Choice {
     #[holder(use_place_holder)]
