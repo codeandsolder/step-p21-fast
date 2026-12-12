@@ -312,6 +312,9 @@ pub(super) fn restrictions(
             &original.ty,
         )?;
         let narrowed = TypeRef::legalize(ns, ss, scope, &attr.ty)?;
+        if !super::specialization::compatible(ns, ss, &original, &narrowed)? {
+            return Err(invalid());
+        }
         result.push(AttributeRestriction {
             slot,
             original,
@@ -324,6 +327,7 @@ pub(super) fn restrictions(
 
 pub(super) fn apply(
     ns: &Namespace,
+    ss: &Constraints,
     scope: &Scope,
     schema: &ast::Schema,
     entities: &mut [Entity],
@@ -332,6 +336,7 @@ pub(super) fn apply(
         return Ok(());
     }
     let resolved = ns.attribute_layouts(scope)?;
+    validate_inherited_restrictions(ns, ss, resolved, entities)?;
     let mut derivable = HashSet::new();
     for entity in entities.iter_mut() {
         if let Some(visible) = resolved.get(&entity.name) {
@@ -345,6 +350,58 @@ pub(super) fn apply(
                 entity: entity.name.clone(),
                 index,
             });
+        }
+    }
+    Ok(())
+}
+
+fn validate_inherited_restrictions(
+    ns: &Namespace,
+    ss: &Constraints,
+    resolved: &HashMap<String, Visible>,
+    entities: &[Entity],
+) -> Result<(), SemanticError> {
+    // Only entities declaring restrictions need comparison. Independent
+    // sibling restrictions are intersected at runtime, never ordered.
+    let restricted: Vec<_> = entities
+        .iter()
+        .filter(|entity| !entity.redeclarations.is_empty())
+        .collect();
+    for entity in &restricted {
+        let Some(visible) = resolved.get(&entity.name) else {
+            continue;
+        };
+        for ancestor in restricted
+            .iter()
+            .filter(|parent| visible.has_group(&parent.name))
+        {
+            for narrowed in &entity.redeclarations {
+                for original in ancestor
+                    .redeclarations
+                    .iter()
+                    .filter(|original| original.slot == narrowed.slot)
+                {
+                    if (narrowed.optional && !original.optional)
+                        || !super::specialization::compatible(
+                            ns,
+                            ss,
+                            &original.narrowed,
+                            &narrowed.narrowed,
+                        )?
+                    {
+                        return Err(
+                            SemanticError::InvalidAttributeRedeclaration {
+                                entity: entity.name.clone(),
+                                group: ancestor.name.clone(),
+                                attribute: format!(
+                                    "{}[{}]",
+                                    narrowed.slot.entity, narrowed.slot.index
+                                ),
+                            },
+                        );
+                    }
+                }
+            }
         }
     }
     Ok(())
@@ -372,6 +429,40 @@ mod tests {
                 Err(SemanticError::InvalidAttributeRedeclaration { .. })
             ));
         }
+    }
+
+    #[test]
+    fn incompatible_or_widening_explicit_redeclarations_are_rejected() {
+        for (original, narrowed) in [
+            ("INTEGER", "STRING"),
+            ("BOOLEAN", "LOGICAL"),
+            ("STRING(2)", "STRING(3)"),
+            ("BINARY(2) FIXED", "BINARY(2)"),
+            ("SET [1:3] OF INTEGER", "SET [0:3] OF INTEGER"),
+            ("LIST [1:3] OF UNIQUE INTEGER", "LIST [1:3] OF INTEGER"),
+            ("ARRAY [1:3] OF INTEGER", "ARRAY [0:2] OF INTEGER"),
+            ("LIST [1:3] OF INTEGER", "BAG [1:3] OF INTEGER"),
+        ] {
+            let source = format!(
+                r"SCHEMA s; ENTITY root; data : {original}; END_ENTITY; ENTITY child SUBTYPE OF (root); SELF\root.data : {narrowed}; END_ENTITY; END_SCHEMA;"
+            );
+            let tree = SyntaxTree::parse(&source).unwrap();
+            assert!(
+                matches!(
+                    IR::from_syntax_tree(&tree),
+                    Err(SemanticError::InvalidAttributeRedeclaration { .. })
+                ),
+                "{original} -> {narrowed}"
+            );
+        }
+        let source = r"SCHEMA s; ENTITY root; data : OPTIONAL STRING; END_ENTITY;
+            ENTITY child SUBTYPE OF (root); SELF\root.data : STRING(2); END_ENTITY;
+            ENTITY leaf SUBTYPE OF (child); SELF\root.data : OPTIONAL STRING(3); END_ENTITY; END_SCHEMA;";
+        let tree = SyntaxTree::parse(source).unwrap();
+        assert!(matches!(
+            IR::from_syntax_tree(&tree),
+            Err(SemanticError::InvalidAttributeRedeclaration { .. })
+        ));
     }
 
     #[test]
