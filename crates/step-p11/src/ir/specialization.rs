@@ -229,10 +229,9 @@ fn simple_compatible(original: &SimpleType, narrowed: &SimpleType) -> bool {
     use SimpleType::{Binary, Boolean, Integer, Logical, Number, Real, String};
     match (original, narrowed) {
         (Number, Number | Real { .. } | Integer)
-        | (Real { .. }, Integer)
-        | (Integer, Integer)
-        | (Logical, Logical | Boolean)
-        | (Boolean, Boolean) => true,
+        | (Real { .. } | Integer, Integer)
+        | (Logical, Logical)
+        | (Logical | Boolean, Boolean) => true,
         (
             Real {
                 precision: original,
@@ -255,7 +254,7 @@ fn simple_compatible(original: &SimpleType, narrowed: &SimpleType) -> bool {
     }
 }
 
-fn width_compatible(
+const fn width_compatible(
     original: Option<&Width>,
     narrowed: Option<&Width>,
 ) -> bool {
