@@ -46,6 +46,20 @@ SCHEMA derivations;
         scaled : REAL := factor * 2;
         doubled : INTEGER := n * 2;
     END_ENTITY;
+    ENTITY numeric_root;
+        total : NUMBER;
+        data : LIST [0:total MOD 2] OF INTEGER;
+    END_ENTITY;
+    ENTITY integral_branch SUBTYPE OF (numeric_root);
+        n : INTEGER;
+    DERIVE
+        SELF\numeric_root.total : INTEGER := n;
+    END_ENTITY;
+    ENTITY real_branch SUBTYPE OF (numeric_root);
+        x : REAL;
+    DERIVE
+        SELF\numeric_root.total : REAL := x;
+    END_ENTITY;
     ENTITY cyclic;
         data : LIST [1:a] OF INTEGER;
     DERIVE
@@ -201,4 +215,26 @@ fn chained_derivations_and_errors_preserve_atomic_ingestion() {
         assert!(table.root_holders().is_empty());
         assert_eq!(table.calculations_holders().len(), 1);
     }
+}
+
+#[test]
+fn agreement_is_exact_across_integer_and_real_representations() {
+    let source = "DATA; #1=(NUMERIC_ROOT(*,()) INTEGRAL_BRANCH(9007199254740992) REAL_BRANCH(9007199254740992.)); #2=(REAL_BRANCH(-0.) NUMERIC_ROOT(*,()) INTEGRAL_BRANCH(0)); ENDSEC;";
+    let table: Tables = source.parse().unwrap();
+    assert_eq!(
+        EntityTable::<NumericRootAnyHolder>::matching_holders(&table, 1)
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        EntityTable::<NumericRootAnyHolder>::matching_holders(&table, 2)
+            .unwrap()
+            .len(),
+        2
+    );
+    let error = "DATA; #1=(NUMERIC_ROOT(*,()) INTEGRAL_BRANCH(9007199254740993) REAL_BRANCH(9007199254740992.)); ENDSEC;".parse::<Tables>().err().unwrap();
+    assert!(
+        matches!(error, Error::EntityAttribute { source, .. } if matches!(*source, Error::AmbiguousDerivedAttribute(_)))
+    );
 }

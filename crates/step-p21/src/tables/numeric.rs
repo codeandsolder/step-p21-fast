@@ -82,8 +82,8 @@ impl NumericValue {
         }
     }
 
-    /// Reconcile two results for the same logical attribute. Return the
-    /// integer representation when both denote the same integral value.
+    /// Reconcile results for the same logical attribute, preserving exact
+    /// integer values rather than rounding them through binary64.
     #[must_use = "a missing result signals conflicting derivations"]
     pub(super) fn reconcile(self, other: Self) -> Option<Self> {
         match (self, other) {
@@ -94,10 +94,15 @@ impl NumericValue {
                 (lhs == rhs).then_some(self)
             }
             (Self::Real(lhs), Self::Real(rhs)) => {
-                let lhs = f64::from_bits(lhs);
-                let rhs = f64::from_bits(rhs);
-                (lhs.is_finite() && lhs == rhs)
-                    .then(|| if lhs == 0.0 { Self::Real(0) } else { self })
+                let left = f64::from_bits(lhs);
+                let right = f64::from_bits(rhs);
+                if !left.is_finite() || !right.is_finite() {
+                    None
+                } else if left == 0.0 && right == 0.0 {
+                    Some(Self::Real(0))
+                } else {
+                    (lhs == rhs).then_some(self)
+                }
             }
             (Self::Integer(integer), Self::Real(bits))
             | (Self::Real(bits), Self::Integer(integer)) => {
