@@ -6,6 +6,8 @@
 - Decode defined type scalar and aggregate parameters without conflating them
   with one-field entity records. Validate fixed and maximum string widths.
 - Require whole EXPRESS keyword tokens instead of matching identifier prefixes.
+- Decode STEP string control directives and doubled reverse solidi before
+  checking character widths, including all nine legacy ISO 8859 code pages.
 
 - Resolve redeclared explicit attributes to their original wire slots; derived
   redeclarations require the asterisk marker, distinct from optional unset

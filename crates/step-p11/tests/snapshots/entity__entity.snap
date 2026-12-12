@@ -33,7 +33,9 @@ pub mod test_schema {
     #[holder(name = "A")]
     #[holder(generate_deserialize)]
     pub struct A {
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Unconstrained)]
         pub x: f64,
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Unconstrained)]
         pub y: f64,
     }
     #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder)]
@@ -43,8 +45,10 @@ pub mod test_schema {
     #[holder(name = "B")]
     #[holder(generate_deserialize)]
     pub struct B {
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Unconstrained)]
         pub z: f64,
         #[holder(use_place_holder)]
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Entity)]
         pub a: A,
     }
 }

@@ -194,13 +194,23 @@ fn finite_real(rest: &str, number: f64) -> ParseResult<'_, f64> {
 pub fn string(input: &str) -> ParseResult<'_, String> {
     let (mut rest, _) = match_char(input, '\'')?;
     let mut decoded = String::new();
+    let mut page = 0;
     loop {
-        // Search whole UTF-8 spans instead of building an intermediate
-        // Vec<char> and speculatively parsing an escape at every character.
-        let end = rest.find('\'').unwrap_or(rest.len());
-        let (text, closing) = rest.split_at(end);
-        let (after, _) = match_char(closing, '\'')?;
+        // Copy whole UTF-8 spans; only apostrophes and reverse solidi
+        // require interpretation.
+        let end = rest.find(['\'', '\\']).unwrap_or(rest.len());
+        let (text, special) = rest.split_at(end);
         decoded.push_str(text);
+        if special.starts_with('\\') {
+            let (after, ()) = super::string_encoding::directive(
+                special,
+                &mut decoded,
+                &mut page,
+            )?;
+            rest = after;
+            continue;
+        }
+        let (after, _) = match_char(special, '\'')?;
         if let Some(after_escape) = after.strip_prefix('\'') {
             decoded.push('\'');
             rest = after_escape;
@@ -497,12 +507,43 @@ mod tests {
             ("'';", "", ";"),
             ("'''';", "'", ";"),
             ("'abc''é😀''def'next", "abc'é😀'def", "next"),
-            ("'é\n\\X2\\0000\\X0\\'tail", "é\n\\X2\\0000\\X0\\", "tail"),
+            ("'é\n\\X2\\0000\\X0\\'tail", "é\n\0", "tail"),
         ] {
             assert_eq!(super::string(input), Ok((residual, value.to_owned())));
         }
         for input in ["", "no quote", "'", "'abc", "'abc''", "'''"] {
             assert!(super::string(input).is_err(), "{input:?}");
+        }
+    }
+
+    #[test]
+    fn string_directives_decode_character_values() {
+        for (encoded, expected) in [
+            (r"'\X2\03B103B2\X0\'", "αβ"),
+            (r"'\X4\0001F600\X0\'", "😀"),
+            (r"'\S\D'", "Ä"),
+            (r"'\PB\\S\!'", "Ą"),
+            (r"'\PE\\S\=\S\U\S\b'", "Нет"),
+            (r"'\X\A7'", "§"),
+            (r"'\X\0A'", "\n"),
+            (r"'a\\b''c'", "a\\b'c"),
+        ] {
+            assert_eq!(
+                super::string(encoded).unwrap(),
+                ("", expected.to_owned())
+            );
+        }
+        for malformed in [
+            r"'\X2\\X0\'",
+            r"'\X2\123\X0\'",
+            r"'\X2\D800\X0\'",
+            r"'\X4\00110000\X0\'",
+            r"'\X\GG'",
+            r"'\PJ\'",
+            r"'\S\é'",
+            r"'\'",
+        ] {
+            assert!(super::string(malformed).is_err(), "{malformed}");
         }
     }
 

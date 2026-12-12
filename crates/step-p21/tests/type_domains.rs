@@ -127,3 +127,18 @@ fn unevaluated_dynamic_bounds_are_explicit_errors() {
         matches!(result, Err(Error::EntityAttribute { source, .. }) if matches!(*source, Error::DynamicAggregateBound(_)))
     );
 }
+
+#[test]
+fn string_width_applies_after_control_directive_decoding() {
+    let source = format!(
+        "DATA; #1=NODE(1); #2=NODE(2); #3={}; ENDSEC;",
+        VALID.replace("'ab'", r"'\X2\00E94E2D\X0\'")
+    );
+    let table: Tables = source.parse().unwrap();
+    assert_eq!(
+        EntityTable::<SampleHolder>::get_owned(&table, 3)
+            .unwrap()
+            .text,
+        "é中"
+    );
+}
