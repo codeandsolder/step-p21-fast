@@ -75,7 +75,15 @@ fn integer_expression(
                 UnaryOperator::Not => Err(invalid_bound(expr)),
             }
         }
-        Expression::Binary { op, arg1, arg2 } => {
+        Expression::Binary { op, arg1, arg2 }
+            if matches!(
+                op,
+                BinaryOperator::Add
+                    | BinaryOperator::Sub
+                    | BinaryOperator::Mul
+                    | BinaryOperator::Power
+            ) =>
+        {
             let (Some(lhs), Some(rhs)) =
                 (integer_expression(arg1)?, integer_expression(arg2)?)
             else {

@@ -10,7 +10,8 @@ use crate::ast::{Literal, Logical};
 /// Integer literals retain their exact integer representation. Unary signs
 /// belong to expressions; fractional or exponential reals require a decimal
 /// point.
-////// # Errors
+///
+/// # Errors
 /// Returns a parse error if the input does not satisfy the corresponding
 /// EXPRESS grammar production.
 pub fn literal(input: &str) -> ParseResult<'_, Literal> {
