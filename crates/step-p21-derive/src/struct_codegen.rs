@@ -311,6 +311,43 @@ fn lower_fields(
         .collect::<syn::Result<Vec<_>>>()
 }
 
+fn deserialize_holder(
+    ident: &syn::Ident,
+    holder_ident: &syn::Ident,
+    name: &str,
+    shape: &RecordShape<'_>,
+    bindings: &[syn::Ident],
+    attr: &HolderAttr,
+    paths: &CratePaths,
+) -> syn::Result<TokenStream2> {
+    if !attr.generate_deserialize {
+        return Ok(TokenStream2::new());
+    }
+    if attr.domain.is_some() {
+        if !matches!(shape, RecordShape::Positional(_)) || bindings.len() != 1 {
+            return Err(syn::Error::new_spanned(
+                ident,
+                "defined type domain requires exactly one positional field",
+            ));
+        }
+        Ok(holder_codegen::defined_type_deserialization(
+            ident,
+            holder_ident,
+            name,
+            paths,
+        ))
+    } else {
+        Ok(holder_deserialization(
+            ident,
+            holder_ident,
+            name,
+            shape,
+            bindings,
+            paths,
+        ))
+    }
+}
+
 pub fn derive_holder(
     ident: &syn::Ident,
     st: &syn::DataStruct,
@@ -395,31 +432,15 @@ pub fn derive_holder(
     };
     let impl_entity_table_tt =
         holder_codegen::impl_entity_table(ident, attr, paths)?;
-    let deserialize = if attr.generate_deserialize && attr.domain.is_some() {
-        if !matches!(shape, RecordShape::Positional(_)) || fields.len() != 1 {
-            return Err(syn::Error::new_spanned(
-                ident,
-                "defined type domain requires exactly one positional field",
-            ));
-        }
-        holder_codegen::defined_type_deserialization(
-            ident,
-            &holder_ident,
-            &name,
-            paths,
-        )
-    } else if attr.generate_deserialize {
-        holder_deserialization(
-            ident,
-            &holder_ident,
-            &name,
-            &shape,
-            &bindings,
-            paths,
-        )
-    } else {
-        TokenStream2::new()
-    };
+    let deserialize = deserialize_holder(
+        ident,
+        &holder_ident,
+        &name,
+        &shape,
+        &bindings,
+        attr,
+        paths,
+    )?;
     Ok(quote! {
         #def_holder_tt
         #impl_holder_tt
