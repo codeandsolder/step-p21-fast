@@ -225,7 +225,10 @@ impl Specialization<'_, '_> {
     }
 }
 
-fn simple_compatible(original: &SimpleType, narrowed: &SimpleType) -> bool {
+const fn simple_compatible(
+    original: &SimpleType,
+    narrowed: &SimpleType,
+) -> bool {
     use SimpleType::{Binary, Boolean, Integer, Logical, Number, Real, String};
     match (original, narrowed) {
         (Number, Number | Real { .. } | Integer)
