@@ -62,21 +62,22 @@ impl Binary {
             .and_then(|len| len.checked_sub(padding))
             .ok_or(InvalidBinary)?;
         let mut bytes = Vec::with_capacity(digits.len().div_ceil(2));
-        let mut pairs = digits.chunks_exact(2);
         // An odd number of nibbles has an implicit high zero nibble.
-        if !digits.len().is_multiple_of(2) {
+        let pairs = if digits.len().is_multiple_of(2) {
+            digits.as_chunks::<2>().0
+        } else {
             let (first, rest) = digits.split_first().ok_or(InvalidBinary)?;
             bytes.push(hex(*first)?);
-            pairs = rest.chunks_exact(2);
-        }
-        for pair in pairs {
-            bytes.push((hex(pair[0])? << 4) | hex(pair[1])?);
+            rest.as_chunks::<2>().0
+        };
+        for &[high, low] in pairs {
+            bytes.push((hex(high)? << 4) | hex(low)?);
         }
         Self::new(bit_len, bytes)
     }
 }
 
-fn hex(byte: u8) -> Result<u8, InvalidBinary> {
+const fn hex(byte: u8) -> Result<u8, InvalidBinary> {
     match byte {
         b'0'..=b'9' => Ok(byte - b'0'),
         b'A'..=b'F' => Ok(byte - b'A' + 10),

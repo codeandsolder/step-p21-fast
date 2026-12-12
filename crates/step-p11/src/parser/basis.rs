@@ -76,7 +76,7 @@ pub fn encoded_string_literal(input: &str) -> RawParseResult<'_, String> {
         return Err(invalid_string(input));
     }
     let mut decoded = String::new();
-    for chunk in digits.as_bytes().chunks_exact(8) {
+    for chunk in digits.as_bytes().as_chunks::<8>().0 {
         let chunk =
             std::str::from_utf8(chunk).map_err(|_| invalid_string(input))?;
         let code = u32::from_str_radix(chunk, 16)
