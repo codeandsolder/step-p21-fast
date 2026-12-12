@@ -221,3 +221,18 @@ fn external_names_require_explicit_resolution() {
         Err(Error::UnsupportedReference(_))
     ));
 }
+
+#[test]
+fn pending_obligations_are_independent_of_record_and_section_order() {
+    let first: Tables = "DATA; #1=NODE((#3,#3)); #2=NODE((#3)); ENDSEC;"
+        .parse()
+        .unwrap();
+    let mut second: Tables = "DATA; #2=NODE((#3)); ENDSEC;".parse().unwrap();
+    second
+        .append_data_section(
+            &"DATA; #1=NODE((#3,#3)); ENDSEC;".parse().unwrap(),
+        )
+        .unwrap();
+    assert_eq!(first, second);
+    assert_eq!(first.reference_index().unwrap().pending_count(), 2);
+}

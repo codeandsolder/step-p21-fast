@@ -9,7 +9,7 @@ use crate::{
 };
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::Arc,
 };
 
@@ -53,17 +53,44 @@ pub enum ReferenceType {
     Defined(&'static str),
 }
 
+/// Most reference domains name exactly one declaration. Keep that common
+/// case inline instead of allocating a vector for each edge.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ReferenceTypes {
+    One(ReferenceType),
+    Alternatives(Vec<ReferenceType>),
+}
+
+impl ReferenceTypes {
+    pub(super) fn alternatives(mut types: Vec<ReferenceType>) -> Self {
+        types.sort_unstable();
+        types.dedup();
+        match types.as_slice() {
+            [one] => Self::One(*one),
+            _ => Self::Alternatives(types),
+        }
+    }
+
+    pub(super) fn as_slice(&self) -> &[ReferenceType] {
+        match self {
+            Self::One(one) => std::slice::from_ref(one),
+            Self::Alternatives(types) => types,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Obligation {
     source: u64,
     slot: Option<AttributeSlot>,
-    expected: Vec<ReferenceType>,
+    expected: ReferenceTypes,
 }
 
 impl Obligation {
     fn check(&self, id: u64, target: &ReferenceTarget) -> Result<()> {
         if self
             .expected
+            .as_slice()
             .iter()
             .any(|expected| target.matches(*expected))
         {
@@ -73,7 +100,7 @@ impl Obligation {
                 source_id: self.source,
                 slot: self.slot,
                 target: id,
-                expected: self.expected.clone(),
+                expected: self.expected.as_slice().to_vec(),
                 actual: target.clone(),
             })
         }
@@ -108,14 +135,12 @@ impl ReferenceCollector {
     pub(super) fn record_types(
         &self,
         slot: Option<AttributeSlot>,
-        expected: Option<Vec<ReferenceType>>,
+        expected: Option<ReferenceTypes>,
         name: &Name,
     ) {
-        let Some(mut expected) = expected else {
+        let Some(expected) = expected else {
             return;
         };
-        expected.sort_unstable();
-        expected.dedup();
         self.edges.borrow_mut().push((
             name.clone(),
             Obligation {
@@ -147,8 +172,8 @@ impl NumericContext for ReferenceCollector {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReferenceIndex {
     targets: HashMap<u64, ReferenceTarget>,
-    pending: BTreeMap<u64, Vec<Obligation>>,
-    external: Vec<(Name, Obligation)>,
+    pending: BTreeMap<u64, BTreeSet<Obligation>>,
+    external: BTreeSet<(Name, Obligation)>,
 }
 
 impl ReferenceIndex {
@@ -182,22 +207,17 @@ impl ReferenceIndex {
             edge.check(id, &target)?;
         }
         self.targets.insert(id, target);
-        let mut edges = collector.edges.into_inner();
-        // A shared ancestor may be decoded in several projections; checking
-        // its identical constraint once is enough.
-        edges.sort_unstable();
-        edges.dedup();
-        for (name, obligation) in edges {
+        for (name, obligation) in collector.edges.into_inner() {
             if let Name::Entity(id) = name {
                 if let Some(target) =
                     self.targets.get(&id).or_else(|| existing.targets.get(&id))
                 {
                     obligation.check(id, target)?;
                 } else {
-                    self.pending.entry(id).or_default().push(obligation);
+                    self.pending.entry(id).or_default().insert(obligation);
                 }
             } else {
-                self.external.push((name, obligation));
+                self.external.insert((name, obligation));
             }
         }
         Ok(())
@@ -241,6 +261,7 @@ impl ReferenceIndex {
     /// names.
     #[must_use = "the count indicates whether more reference resolution is needed"]
     pub fn pending_count(&self) -> usize {
-        self.pending.values().map(Vec::len).sum::<usize>() + self.external.len()
+        self.pending.values().map(BTreeSet::len).sum::<usize>()
+            + self.external.len()
     }
 }

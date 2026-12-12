@@ -1,5 +1,8 @@
 //! EXPRESS structural domains checked before typed wire hydration.
-use super::numeric::{self, NumericContext, NumericInstruction, NumericValue};
+use super::{
+    numeric::{self, NumericContext, NumericInstruction, NumericValue},
+    references::ReferenceTypes,
+};
 use crate::{
     ast::{Name, Parameter},
     error::{Error, Result},
@@ -215,18 +218,20 @@ impl Domain {
         matches!(self.fundamental(), Self::Scalar(ScalarDomain::Integer))
     }
 
-    pub(super) fn reference_types(self) -> Option<Vec<super::ReferenceType>> {
+    pub(super) fn reference_types(self) -> Option<ReferenceTypes> {
         use super::ReferenceType;
         match self {
-            Self::Entity(name) => Some(vec![ReferenceType::Entity(name)]),
+            Self::Entity(name) => {
+                Some(ReferenceTypes::One(ReferenceType::Entity(name)))
+            }
             Self::Optional(inner) => inner.reference_types(),
             Self::Named { keyword, domain } => match domain() {
                 Self::Select(alternatives) => {
                     Self::Select(alternatives).reference_types()
                 }
-                _ => Some(vec![ReferenceType::Defined(keyword)]),
+                _ => Some(ReferenceTypes::One(ReferenceType::Defined(keyword))),
             },
-            Self::Select(alternatives) => Some(
+            Self::Select(alternatives) => Some(ReferenceTypes::alternatives(
                 alternatives
                     .iter()
                     .filter_map(|alternative| match alternative {
@@ -237,24 +242,37 @@ impl Domain {
                         _ => None,
                     })
                     .collect(),
-            ),
+            )),
             Self::Unconstrained => None,
-            _ => Some(Vec::new()),
+            _ => Some(ReferenceTypes::Alternatives(Vec::new())),
         }
     }
 
     pub(super) fn restricted_reference_types(
         self,
         original: Self,
-    ) -> Option<Vec<super::ReferenceType>> {
+    ) -> Option<ReferenceTypes> {
         use super::ReferenceType;
-        let mut narrowed = self.reference_types()?;
-        // A defined value keeps the original wire identity under a
-        // redeclaration. Its additional value constraints need a separate
-        // value resolver; do not require a fictitious renamed record.
+        let narrowed_types = self.reference_types()?;
         let original_types = original.reference_types()?;
-        narrowed.retain(|kind| matches!(kind, ReferenceType::Entity(_)));
-        for kind in original_types {
+        // Pure entity restrictions are the common case and require no
+        // new allocation or rewriting of defined-type identities.
+        if original_types
+            .as_slice()
+            .iter()
+            .all(|kind| matches!(kind, ReferenceType::Entity(_)))
+        {
+            return Some(narrowed_types);
+        }
+        let mut narrowed: Vec<_> = narrowed_types
+            .as_slice()
+            .iter()
+            .copied()
+            .filter(|kind| matches!(kind, ReferenceType::Entity(_)))
+            .collect();
+        // Defined values retain their original wire identity under a
+        // redeclaration. Value-level restrictions need a separate resolver.
+        for &kind in original_types.as_slice() {
             if let ReferenceType::Defined(name) = kind {
                 if !matches!(original.fundamental(), Self::Select(_))
                     || self.selected_domain(name).is_some()
@@ -263,7 +281,7 @@ impl Domain {
                 }
             }
         }
-        Some(narrowed)
+        Some(ReferenceTypes::alternatives(narrowed))
     }
 
     fn selected_domain(self, wire: &str) -> Option<Self> {
