@@ -82,6 +82,36 @@ impl NumericValue {
         }
     }
 
+    /// Reconcile two results for the same logical attribute. Return the
+    /// integer representation when both denote the same integral value.
+    #[must_use = "a missing result signals conflicting derivations"]
+    pub(super) fn reconcile(self, other: Self) -> Option<Self> {
+        match (self, other) {
+            (Self::Indeterminate, Self::Indeterminate) => {
+                Some(Self::Indeterminate)
+            }
+            (Self::Integer(lhs), Self::Integer(rhs)) => {
+                (lhs == rhs).then_some(self)
+            }
+            (Self::Real(lhs), Self::Real(rhs)) => {
+                let lhs = f64::from_bits(lhs);
+                let rhs = f64::from_bits(rhs);
+                (lhs.is_finite() && lhs == rhs)
+                    .then(|| if lhs == 0.0 { Self::Real(0) } else { self })
+            }
+            (Self::Integer(integer), Self::Real(bits))
+            | (Self::Real(bits), Self::Integer(integer)) => {
+                let real = f64::from_bits(bits);
+                if !real.is_finite() || real.fract() != 0.0 {
+                    return None;
+                }
+                (format!("{real:.0}").parse::<i128>().ok()? == integer)
+                    .then_some(Self::Integer(integer))
+            }
+            _ => None,
+        }
+    }
+
     /// Evaluate a numeric unary operator.
     ///
     /// # Errors
@@ -236,7 +266,6 @@ pub enum NumericAttribute {
 pub enum NumericProgram {
     Code(&'static [NumericInstruction]),
     Unsupported(&'static str),
-    Ambiguous,
 }
 
 /// A declaration's numeric derivation, potentially overriding an inherited

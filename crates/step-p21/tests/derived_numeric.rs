@@ -133,6 +133,20 @@ fn incomparable_overrides_are_not_chosen_by_iteration_order() {
             matches!(error, Error::EntityAttribute { source, .. } if matches!(*source, Error::AmbiguousDerivedAttribute(_)))
         );
     }
+    // Independent redeclarations may agree. There is one logical value,
+    // not one per branch.
+    let table: Tables =
+        "DATA; #1=(ROOT(*,(1,2,3)) PRODUCER(9) ALTERNATE()); ENDSEC;"
+            .parse()
+            .unwrap();
+    assert_eq!(
+        EntityTable::<ProducerHolder>::get_owned(&table, 1)
+            .unwrap()
+            .root
+            .entries
+            .len(),
+        3
+    );
     let table: Tables = "DATA; #1=RECONCILED(*,(1,2,3,4),2); ENDSEC;"
         .parse()
         .unwrap();

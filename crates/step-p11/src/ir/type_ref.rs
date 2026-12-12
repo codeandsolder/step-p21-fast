@@ -442,7 +442,7 @@ mod alias_cycle_tests {
     }
 
     #[test]
-    fn attribute_visibility_controls_constant_folding_after_renaming() {
+    fn attribute_aliases_keep_original_visibility_and_wire_identity() {
         use super::{BoundValue, SimpleType, TypeRef, Width};
         let source = r"SCHEMA s;
           CONSTANT n : INTEGER := 3; END_CONSTANT;
@@ -451,12 +451,16 @@ mod alias_cycle_tests {
           ENTITY renamed_branch SUBTYPE OF (base);
             SELF\base.n RENAMED length_hint : INTEGER;
             text : STRING(n);
+            alias_text : STRING(length_hint);
           END_ENTITY;
         END_SCHEMA;";
         let tree = SyntaxTree::parse(source).unwrap();
         let ir = IR::from_syntax_tree(&tree).unwrap();
+        let shadow = &ir.schemas[0].entities[1].attributes[0].ty;
+        let original = &ir.schemas[0].entities[2].attributes[0].ty;
+        let alias = &ir.schemas[0].entities[2].attributes[1].ty;
         assert!(matches!(
-            &ir.schemas[0].entities[1].attributes[0].ty,
+            shadow,
             TypeRef::SimpleType(SimpleType::String {
                 width: Some(Width {
                     count: BoundValue::Dynamic(_),
@@ -464,15 +468,8 @@ mod alias_cycle_tests {
                 })
             })
         ));
-        assert!(matches!(
-            &ir.schemas[0].entities[2].attributes[0].ty,
-            TypeRef::SimpleType(SimpleType::String {
-                width: Some(Width {
-                    count: BoundValue::Integer(3),
-                    ..
-                })
-            })
-        ));
+        assert_eq!(original, shadow);
+        assert_eq!(alias, original);
     }
 
     #[test]

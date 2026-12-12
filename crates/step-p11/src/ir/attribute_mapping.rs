@@ -18,6 +18,7 @@ pub(super) enum Origin {
 pub(super) struct Visible {
     names: HashMap<String, HashSet<Origin>>,
     ancestors: HashSet<String>,
+    declared: HashSet<Origin>,
     derived: BTreeSet<AttributeSlot>,
     inherited_derived: BTreeSet<AttributeSlot>,
 }
@@ -60,6 +61,7 @@ impl Visible {
     }
 
     fn declare(&mut self, name: &str, origin: Origin) {
+        self.declared.insert(origin.clone());
         self.names
             .entry(name.to_owned())
             .or_default()
@@ -89,14 +91,17 @@ impl Visible {
         if !self.ancestors.contains(group) {
             return Err(invalid());
         }
-        let origins = resolved
-            .get(group)
-            .and_then(|visible| visible.names.get(attribute))
-            .ok_or_else(invalid)?;
+        let group_layout = resolved.get(group).ok_or_else(invalid)?;
+        let origins = group_layout.names.get(attribute).ok_or_else(invalid)?;
         if origins.len() != 1 {
             return Err(invalid());
         }
         let origin = origins.iter().next().ok_or_else(invalid)?;
+        if !group_layout.declared.contains(origin)
+            || !self.declared.insert(origin.clone())
+        {
+            return Err(invalid());
+        }
         match (kind, origin) {
             (Kind::Explicit, Origin::Explicit(slot))
                 if !self.inherited_derived.contains(slot) => {}
@@ -107,12 +112,11 @@ impl Visible {
             }
             _ => return Err(invalid()),
         }
-        // Keep the original identity through renamed and chained
-        // redeclarations. Remove the old name only for this origin (other
-        // inherited declarations with that name are distinct).
+        // ISO 10303-11 9.2.3.4: RENAMED adds an identifier. The
+        // original identifier remains visible and names the same attribute.
         if let Some(rename) = rename {
-            if let Some(old) = self.names.get_mut(attribute) {
-                old.remove(origin);
+            if self.contains(rename) {
+                return Err(invalid());
             }
             self.declare(rename, origin.clone());
         }
@@ -296,6 +300,23 @@ mod tests {
         ast::SyntaxTree,
         ir::{IR, SemanticError},
     };
+
+    #[test]
+    fn redeclarations_require_a_declaring_group_and_a_fresh_alias() {
+        for source in [
+            r"SCHEMA s; ENTITY root; cap : INTEGER; END_ENTITY;
+            ENTITY mid SUBTYPE OF (root); END_ENTITY;
+            ENTITY leaf SUBTYPE OF (mid); SELF\mid.cap : INTEGER; END_ENTITY; END_SCHEMA;",
+            r"SCHEMA s; ENTITY root; cap : INTEGER; n : INTEGER; END_ENTITY;
+            ENTITY leaf SUBTYPE OF (root); SELF\root.cap RENAMED n : INTEGER; END_ENTITY; END_SCHEMA;",
+        ] {
+            let tree = SyntaxTree::parse(source).unwrap();
+            assert!(matches!(
+                IR::from_syntax_tree(&tree),
+                Err(SemanticError::InvalidAttributeRedeclaration { .. })
+            ));
+        }
+    }
 
     #[test]
     fn inherited_derived_attribute_cannot_become_explicit_again() {

@@ -173,13 +173,19 @@ impl EntityLayout {
     }
 }
 
-/// Effective schema metadata for a complete instance, including all facets
-/// of an externally mapped complex entity. Independent projections must
-/// share this mapping rather than choosing a derivation within one leaf.
+/// Effective schema metadata for a complete instance.
+///
+/// Independent projections share this mapping, including all external facets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstanceLayout {
     derived: Vec<AttributeSlot>,
-    derivations: Vec<NumericDerivation>,
+    derivations: Vec<ResolvedDerivation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ResolvedDerivation {
+    attribute: NumericAttribute,
+    programs: Vec<NumericProgram>,
 }
 
 impl InstanceLayout {
@@ -212,24 +218,27 @@ impl InstanceLayout {
         let mut ancestry = HashMap::new();
         let mut derivations = Vec::with_capacity(candidates.len());
         for (attribute, definitions) in candidates {
-            let mut maximal = definitions.iter().filter(|(candidate, _)| {
-                !definitions.iter().any(|(other, _)| {
-                    other.name != candidate.name
-                        && ancestry
-                            .entry(other.name)
-                            .or_insert_with(|| other.ancestry())
-                            .contains_key(candidate.name)
+            let mut maximal = definitions
+                .iter()
+                .filter(|(candidate, _)| {
+                    !definitions.iter().any(|(other, _)| {
+                        other.name != candidate.name
+                            && ancestry
+                                .entry(other.name)
+                                .or_insert_with(|| other.ancestry())
+                                .contains_key(candidate.name)
+                    })
                 })
+                .collect::<Vec<_>>();
+            // Deterministic metadata and error reporting, even when the
+            // source record changes its partial entity order.
+            maximal.sort_unstable_by_key(|(layout, _)| layout.name);
+            let programs =
+                maximal.into_iter().map(|(_, program)| *program).collect();
+            derivations.push(ResolvedDerivation {
+                attribute,
+                programs,
             });
-            let program = maximal
-                .next()
-                .map_or(NumericProgram::Ambiguous, |(_, program)| *program);
-            let program = if maximal.next().is_some() {
-                NumericProgram::Ambiguous
-            } else {
-                program
-            };
-            derivations.push(NumericDerivation { attribute, program });
         }
         derivations.sort_unstable_by_key(|derivation| derivation.attribute);
         Self {
@@ -243,11 +252,14 @@ impl InstanceLayout {
         &self.derived
     }
 
-    fn program(&self, attribute: NumericAttribute) -> Option<NumericProgram> {
+    fn programs(
+        &self,
+        attribute: NumericAttribute,
+    ) -> Option<&[NumericProgram]> {
         self.derivations
             .binary_search_by_key(&attribute, |derivation| derivation.attribute)
             .ok()
-            .map(|index| self.derivations[index].program)
+            .map(|index| self.derivations[index].programs.as_slice())
     }
 }
 
@@ -492,13 +504,13 @@ impl NumericContext for EntityParts<'_> {
         attribute: NumericAttribute,
         read: NumericRead,
     ) -> Result<NumericValue> {
-        if let Some(program) = self.mapping.program(attribute) {
+        if let Some(programs) = self.mapping.programs(attribute) {
             if !matches!(read, NumericRead::Value | NumericRead::RealValue) {
                 return Err(Error::NumericEvaluation(
                     "derived aggregate or string observation unsupported",
                 ));
             }
-            let value = self.derived_value(attribute, program)?;
+            let value = self.derived_value(attribute, programs)?;
             if read == NumericRead::RealValue {
                 value.unary(NumericUnary::ToReal)
             } else {
@@ -516,7 +528,7 @@ impl EntityParts<'_> {
     fn derived_value(
         &self,
         attribute: NumericAttribute,
-        program: NumericProgram,
+        programs: &[NumericProgram],
     ) -> Result<NumericValue> {
         {
             let mut state = self.evaluation.borrow_mut();
@@ -527,21 +539,38 @@ impl EntityParts<'_> {
                 return Err(Error::CyclicDerivedAttribute(attribute));
             }
         }
-        let result = match program {
-            NumericProgram::Code(code) => numeric::evaluate(code, Some(self)),
-            NumericProgram::Unsupported(expression) => {
-                Err(Error::UnsupportedDerivation(expression))
-            }
-            NumericProgram::Ambiguous => {
-                Err(Error::AmbiguousDerivedAttribute(attribute))
-            }
-        };
+        let result = self.evaluate_derivations(attribute, programs);
         let mut state = self.evaluation.borrow_mut();
         state.active.remove(&attribute);
         if let Ok(value) = result {
             state.values.insert(attribute, value);
         }
         result
+    }
+
+    fn evaluate_derivations(
+        &self,
+        attribute: NumericAttribute,
+        programs: &[NumericProgram],
+    ) -> Result<NumericValue> {
+        let mut value: Option<NumericValue> = None;
+        for program in programs {
+            let next = match *program {
+                NumericProgram::Code(code) => {
+                    numeric::evaluate(code, Some(self))?
+                }
+                NumericProgram::Unsupported(expression) => {
+                    return Err(Error::UnsupportedDerivation(expression));
+                }
+            };
+            value = Some(match value {
+                Some(previous) => previous
+                    .reconcile(next)
+                    .ok_or(Error::AmbiguousDerivedAttribute(attribute))?,
+                None => next,
+            });
+        }
+        value.ok_or(Error::NumericEvaluation("missing derived declaration"))
     }
 }
 
