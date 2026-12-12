@@ -81,6 +81,7 @@ struct LoweredField {
     ty: syn::Type,
     owned: TokenStream2,
     mapping: FieldMapping,
+    domain: Option<syn::Expr>,
 }
 
 fn lower_field(
@@ -92,11 +93,13 @@ fn lower_field(
 ) -> syn::Result<LoweredField> {
     let attributes = HolderAttr::parse(&field.attrs)?;
     let mapping = attributes.mapping;
+    let domain = attributes.domain;
     if mapping == FieldMapping::Direct {
         return Ok(LoweredField {
             ty: field.ty.clone(),
             owned: value.clone(),
             mapping,
+            domain,
         });
     }
     let field_type = FieldType::try_from(field.ty.clone())?;
@@ -122,7 +125,12 @@ fn lower_field(
         Some(ident) => quote! { #ident: #expression },
         None => expression,
     };
-    Ok(LoweredField { ty, owned, mapping })
+    Ok(LoweredField {
+        ty,
+        owned,
+        mapping,
+        domain,
+    })
 }
 
 pub fn derive_deserialize(
@@ -192,7 +200,11 @@ fn entity_mapping(
             parent_fields.push(quote!(let #binding = <#ty as #step_p21::tables::EntityHolder>::decode_parts(_parts)?;));
         } else {
             let index = syn::Index::from(local_index);
-            local_fields.push(quote!(let #binding = #step_p21::tables::EntityParts::attribute(&<Self as #step_p21::tables::EntityHolder>::LAYOUT, _values, #index)?;));
+            let domain = lowered.domain.as_ref().map_or_else(
+                || quote!(#step_p21::tables::Domain::Unconstrained),
+                |expr| quote!(#expr),
+            );
+            local_fields.push(quote!(let #binding = #step_p21::tables::EntityParts::attribute(&<Self as #step_p21::tables::EntityHolder>::LAYOUT, _values, #index, #domain)?;));
             local_index += 1;
         }
     }
@@ -354,6 +366,11 @@ pub fn derive_holder(
         attr,
         paths,
     )?;
+    let defined_domain = attr.domain.as_ref().map(|domain| {
+        quote! {
+            fn domain() -> Option<#step_p21::tables::Domain> { Some(#domain) }
+        }
+    });
     let impl_holder_tt = quote! {
         #[automatically_derived]
         impl #step_p21::tables::IntoOwned for #holder_ident {
@@ -373,11 +390,25 @@ pub fn derive_holder(
                 #field_count
             }
             #mapping_methods
+            #defined_domain
         }
     };
     let impl_entity_table_tt =
         holder_codegen::impl_entity_table(ident, attr, paths)?;
-    let deserialize = if attr.generate_deserialize {
+    let deserialize = if attr.generate_deserialize && attr.domain.is_some() {
+        if !matches!(shape, RecordShape::Positional(_)) || fields.len() != 1 {
+            return Err(syn::Error::new_spanned(
+                ident,
+                "defined type domain requires exactly one positional field",
+            ));
+        }
+        holder_codegen::defined_type_deserialization(
+            ident,
+            &holder_ident,
+            &name,
+            paths,
+        )
+    } else if attr.generate_deserialize {
         holder_deserialization(
             ident,
             &holder_ident,

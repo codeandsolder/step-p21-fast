@@ -2,7 +2,7 @@
 use crate::{
     ast::{Parameter, Record, SubSuperRecord},
     error::{Error, Result},
-    tables::{Holder, SubtypeConstraint},
+    tables::{Domain, Holder, SubtypeConstraint},
 };
 use serde::Deserialize;
 use std::{
@@ -340,6 +340,7 @@ impl<'a> EntityParts<'a> {
         layout: &'static EntityLayout,
         values: &'a [Parameter],
         index: usize,
+        domain: Domain,
     ) -> Result<T> {
         let value =
             values
@@ -349,7 +350,13 @@ impl<'a> EntityParts<'a> {
                     expected: layout.attribute_count,
                     actual: values.len(),
                 })?;
-        T::deserialize(value).map_err(|source| Error::EntityAttribute {
+        let decode = || {
+            if !matches!(value, Parameter::Omitted) {
+                domain.validate(value)?;
+            }
+            T::deserialize(value)
+        };
+        decode().map_err(|source| Error::EntityAttribute {
             entity: layout.name,
             index,
             source: Box::new(source),

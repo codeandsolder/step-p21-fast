@@ -110,6 +110,37 @@ pub fn impl_deserialize(
     }
 }
 
+/// Defined values are a single parameter, which may itself be an aggregate.
+pub fn defined_type_deserialization(
+    ident: &syn::Ident,
+    holder: &syn::Ident,
+    name: &str,
+    paths: &CratePaths,
+) -> TokenStream2 {
+    let visitor = as_holder_visitor(ident);
+    let serde = &paths.serde;
+    let with_visitor = impl_with_visitor(ident, paths);
+    quote! {
+        #[doc(hidden)]
+        pub struct #visitor;
+        impl<'de> #serde::de::Visitor<'de> for #visitor {
+            type Value = #holder;
+            fn expecting(&self, formatter: &mut ::std::fmt::Formatter) -> ::std::fmt::Result {
+                formatter.write_str(#name)
+            }
+            fn visit_newtype_struct<D: #serde::Deserializer<'de>>(self, deserializer: D) -> ::std::result::Result<Self::Value, D::Error> {
+                #serde::Deserialize::deserialize(deserializer).map(#holder)
+            }
+        }
+        impl<'de> #serde::Deserialize<'de> for #holder {
+            fn deserialize<D: #serde::Deserializer<'de>>(deserializer: D) -> ::std::result::Result<Self, D::Error> {
+                deserializer.deserialize_newtype_struct(#name, #visitor)
+            }
+        }
+        #with_visitor
+    }
+}
+
 /// Only the final constructor differs between named and tuple records. The
 /// tuple/map visitor and all of its error reporting should stay identical.
 pub fn def_visitor(

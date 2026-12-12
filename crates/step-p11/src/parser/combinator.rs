@@ -137,8 +137,27 @@ where
 #[must_use = "the returned parser must be invoked to match the tag"]
 pub fn tag<'a>(tag_str: &'static str) -> impl EsprParser<'a, &'a str> {
     move |input: &'a str| {
-        let (input, tag) = nom::bytes::complete::tag_no_case(tag_str)(input)?;
-        Ok((input, (tag, Vec::new())))
+        let (remaining, tag) =
+            nom::bytes::complete::tag_no_case(tag_str)(input)?;
+        let word = tag_str
+            .as_bytes()
+            .last()
+            .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_');
+        if word
+            && remaining.as_bytes().first().is_some_and(|byte| {
+                byte.is_ascii_alphanumeric() || *byte == b'_'
+            })
+        {
+            return Err(nom::Err::Error(VerboseError {
+                errors: vec![(
+                    input,
+                    nom_language::error::VerboseErrorKind::Nom(
+                        nom::error::ErrorKind::Tag,
+                    ),
+                )],
+            }));
+        }
+        Ok((remaining, (tag, Vec::new())))
     }
 }
 

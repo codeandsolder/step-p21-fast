@@ -21,20 +21,97 @@ impl Legalize for SimpleType {
     }
 }
 
+/// A bound that can be checked statically, is unbounded, or requires EXPRESS
+/// evaluation.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Bound {}
+pub enum BoundValue {
+    Integer(i64),
+    Unbounded,
+    Dynamic(String),
+}
 
-impl Legalize for Bound {
-    type Input = ast::Bound;
+impl BoundValue {
+    fn from_expression(expr: &ast::Expression) -> Self {
+        use ast::{BuiltInConstant, Expression, QualifiableFactor};
+        if matches!(expr, Expression::QualifiableFactor { factor: QualifiableFactor::BuiltInConstant(BuiltInConstant::Indeterminate), qualifiers } if qualifiers.is_empty())
+        {
+            Self::Unbounded
+        } else if let Some(value) = integer_expression(expr) {
+            Self::Integer(value)
+        } else {
+            Self::Dynamic(format!("{expr:?}"))
+        }
+    }
+}
 
-    fn legalize(
-        _ns: &Namespace,
-        _ss: &Constraints,
-        _scope: &Scope,
-        _input: &Self::Input,
-    ) -> Result<Self, SemanticError> {
-        // FIXME
-        Ok(Self {})
+fn integer_expression(expr: &ast::Expression) -> Option<i64> {
+    use ast::{BinaryOperator, Expression, Literal, UnaryOperator};
+    match expr {
+        Expression::Literal(Literal::Real(value)) => {
+            value.to_string().parse().ok()
+        }
+        Expression::Unary { op, arg } => match op {
+            UnaryOperator::Plus => integer_expression(arg),
+            UnaryOperator::Minus => integer_expression(arg)?.checked_neg(),
+            UnaryOperator::Not => None,
+        },
+        Expression::Binary { op, arg1, arg2 } => {
+            let lhs = integer_expression(arg1)?;
+            let rhs = integer_expression(arg2)?;
+            match op {
+                BinaryOperator::Add => lhs.checked_add(rhs),
+                BinaryOperator::Sub => lhs.checked_sub(rhs),
+                BinaryOperator::Mul => lhs.checked_mul(rhs),
+                BinaryOperator::Power => {
+                    lhs.checked_pow(u32::try_from(rhs).ok()?)
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Bound {
+    pub lower: BoundValue,
+    pub upper: BoundValue,
+}
+
+impl From<&ast::Bound> for Bound {
+    fn from(bound: &ast::Bound) -> Self {
+        Self {
+            lower: BoundValue::from_expression(&bound.lower),
+            upper: BoundValue::from_expression(&bound.upper),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AggregateKind {
+    List,
+    Set,
+    Bag,
+    Array,
+}
+
+impl Bound {
+    fn validate(&self, kind: AggregateKind) -> Result<(), SemanticError> {
+        use BoundValue::{Integer, Unbounded};
+        let invalid = matches!(self.lower, Unbounded)
+            || (kind == AggregateKind::Array
+                && matches!(self.upper, Unbounded))
+            || (kind != AggregateKind::Array
+                && (matches!(self.lower, Integer(n) if n < 0)
+                    || matches!(self.upper, Integer(n) if n < 0)))
+            || matches!((&self.lower, &self.upper), (Integer(lower), Integer(upper)) if upper < lower);
+        if invalid {
+            return Err(SemanticError::UnsupportedConstruct {
+                context: "aggregate bounds",
+                detail: format!("{kind:?} {self:?}"),
+            });
+        }
+        Ok(())
     }
 }
 
@@ -67,15 +144,12 @@ pub enum TypeRef {
         is_supertype: bool,
     },
 
-    /* Aggregated */
-    Set {
-        base: Box<Self>,
-        bound: Option<Bound>,
-    },
-    List {
+    Aggregate {
+        kind: AggregateKind,
         base: Box<Self>,
         bound: Option<Bound>,
         unique: bool,
+        optional: bool,
     },
 }
 
@@ -89,9 +163,7 @@ impl TypeRef {
         match self {
             Self::SimpleType(..) => true,
             Self::Named { is_simple, .. } => *is_simple,
-            Self::Set { base, .. } | Self::List { base, .. } => {
-                base.is_simple()
-            }
+            Self::Aggregate { base, .. } => base.is_simple(),
             Self::Entity { .. } => false,
         }
     }
@@ -187,40 +259,38 @@ impl Legalize for TypeRef {
         scope: &Scope,
         ty: &ast::Type,
     ) -> Result<Self, SemanticError> {
-        use ast::Type::{List, Named, Set, Simple};
+        use ast::Type::{Array, Bag, List, Named, Set, Simple};
         Ok(match ty {
             Simple(ty) => Self::SimpleType(SimpleType(*ty)),
             Named(name) => {
                 let (path, _index) = ns.resolve(scope, name)?;
                 Self::from_path(ns, ss, &path)?
             }
-            Set { base, bound } => {
-                let base = Self::legalize(ns, ss, scope, base.as_ref())?;
-                let bound = if let Some(bound) = bound {
-                    Some(Legalize::legalize(ns, ss, scope, bound)?)
-                } else {
-                    None
+            Set { base, bound }
+            | Bag { base, bound }
+            | List { base, bound, .. }
+            | Array { base, bound, .. } => {
+                let (kind, unique, optional) = match ty {
+                    Set { .. } => (AggregateKind::Set, true, false),
+                    Bag { .. } => (AggregateKind::Bag, false, false),
+                    List { unique, .. } => {
+                        (AggregateKind::List, *unique, false)
+                    }
+                    Array {
+                        unique, optional, ..
+                    } => (AggregateKind::Array, *unique, *optional),
+                    _ => unreachable!(),
                 };
-                Self::Set {
-                    base: Box::new(base),
-                    bound,
+                let bound = bound.as_ref().map(Bound::from);
+                if let Some(bound) = &bound {
+                    bound.validate(kind)?;
                 }
-            }
-            List {
-                base,
-                bound,
-                unique,
-            } => {
-                let base = Self::legalize(ns, ss, scope, base.as_ref())?;
-                let bound = if let Some(bound) = bound {
-                    Some(Legalize::legalize(ns, ss, scope, bound)?)
-                } else {
-                    None
-                };
-                Self::List {
-                    base: Box::new(base),
+                Self::Aggregate {
+                    kind,
+                    unique,
+                    optional,
                     bound,
-                    unique: *unique,
+                    base: Box::new(Self::legalize(ns, ss, scope, base)?),
                 }
             }
             unsupported => {
@@ -239,6 +309,57 @@ mod alias_cycle_tests {
         ast::SyntaxTree,
         ir::{IR, SemanticError},
     };
+
+    #[test]
+    fn aggregate_bounds_retain_kind_and_signed_indices() {
+        use super::{AggregateKind, Bound, BoundValue, TypeRef};
+        use crate::ir::TypeDecl;
+        let tree = SyntaxTree::parse("SCHEMA(*header*) s; TYPE numbers = LIST [1+1:2**3] OF INTEGER; END_TYPE; TYPE alias_numbers = numbers; END_TYPE; ENTITY item; indexed : ARRAY [-2:1] OF OPTIONAL UNIQUE INTEGER; END_ENTITY; END_SCHEMA;").unwrap();
+        let ir = IR::from_syntax_tree(&tree).unwrap();
+        let TypeDecl::Rename(numbers) = &ir.schemas[0].types[0] else {
+            panic!("expected aggregate type")
+        };
+        assert!(matches!(
+            &numbers.ty,
+            TypeRef::Aggregate {
+                kind: AggregateKind::List,
+                bound: Some(Bound {
+                    lower: BoundValue::Integer(2),
+                    upper: BoundValue::Integer(8)
+                }),
+                ..
+            }
+        ));
+        assert!(matches!(
+            &ir.schemas[0].entities[0].attributes[0].ty,
+            TypeRef::Aggregate {
+                kind: AggregateKind::Array,
+                bound: Some(Bound {
+                    lower: BoundValue::Integer(-2),
+                    upper: BoundValue::Integer(1)
+                }),
+                optional: true,
+                unique: true,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn invalid_static_bounds_are_semantic_errors() {
+        for ty in [
+            "LIST [-1:3] OF INTEGER",
+            "SET [4:3] OF INTEGER",
+            "BAG [?:4] OF INTEGER",
+            "ARRAY [0:?] OF INTEGER",
+        ] {
+            let input = format!(
+                "SCHEMA s; ENTITY item; values : {ty}; END_ENTITY; END_SCHEMA;"
+            );
+            let tree = SyntaxTree::parse(&input).unwrap();
+            assert!(IR::from_syntax_tree(&tree).is_err(), "{ty}");
+        }
+    }
 
     #[test]
     fn alias_cycles_fail_instead_of_looping() {

@@ -27,7 +27,7 @@ use crate::ast::{
 /// EXPRESS grammar production.
 pub fn schema_decl(input: &str) -> ParseResult<'_, Schema> {
     // FIXME schema_version_id
-    let schema_head = tuple((tag("SCHEMA "), schema_id, char(';')))
+    let schema_head = tuple((tag("SCHEMA"), schema_id, char(';')))
         .map(|(_start, id, _semicolon)| id);
     tuple((schema_head, schema_body, tag("END_SCHEMA"), char(';')))
         .map(|(name, (interfaces, constants, decls), _end, _semicolon)| {

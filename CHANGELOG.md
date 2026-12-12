@@ -1,5 +1,12 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Preserve aggregate kind, static bounds, uniqueness and optional ARRAY slots
+  in EXPRESS IR; validate cardinalities and nested domains during hydration.
+  Dynamic bounds report a typed unsupported-evaluation error.
+- Decode defined type scalar and aggregate parameters without conflating them
+  with one-field entity records. Validate fixed and maximum string widths.
+- Require whole EXPRESS keyword tokens instead of matching identifier prefixes.
+
 - Resolve redeclared explicit attributes to their original wire slots; derived
   redeclarations require the asterisk marker, distinct from optional unset
   values. Preserve derived state in generated holders and owned values,

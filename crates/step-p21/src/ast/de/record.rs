@@ -6,7 +6,7 @@ impl<'de> de::Deserializer<'de> for &'de Record {
 
     forward_to_deserialize_any! {
         bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        bytes byte_buf option unit unit_struct seq tuple
         tuple_struct map enum identifier ignored_any
     }
 
@@ -14,7 +14,29 @@ impl<'de> de::Deserializer<'de> for &'de Record {
     where
         V: de::Visitor<'de>,
     {
-        visitor.visit_map(RecordDeserializer::new(&self.name, &self.parameter))
+        visitor.visit_map(RecordDeserializer::from_record(self))
+    }
+
+    fn deserialize_newtype_struct<V>(
+        self,
+        name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error>
+    where
+        V: de::Visitor<'de>,
+    {
+        if name == crate::tables::DEFINED_PLACEHOLDER_MARKER {
+            return visitor.visit_newtype_struct(self);
+        }
+        if name == self.name
+            && let Parameter::List(values) = &self.parameter
+            && let [value] = values.as_slice()
+        {
+            return visitor.visit_newtype_struct(value);
+        }
+        Err(de::Error::custom(
+            "expected a matching single-value STEP record",
+        ))
     }
 
     fn deserialize_struct<V>(
@@ -60,6 +82,7 @@ pub struct RecordDeserializer<'record> {
     key: Option<&'record str>,
     value: Option<&'record Parameter>,
     awaiting_value: bool,
+    record: Option<&'record Record>,
 }
 
 impl<'de> de::Deserializer<'de> for RecordDeserializer<'de> {
@@ -86,6 +109,18 @@ impl<'record> RecordDeserializer<'record> {
             key: Some(key),
             value: Some(value),
             awaiting_value: false,
+            record: None,
+        }
+    }
+
+    /// Keep the distinction between record parameter lists and typed values.
+    #[must_use = "the returned deserializer retains the record shape"]
+    pub const fn from_record(record: &'record Record) -> Self {
+        Self {
+            key: Some(record.name.as_str()),
+            value: Some(&record.parameter),
+            awaiting_value: false,
+            record: Some(record),
         }
     }
 }
@@ -129,7 +164,40 @@ impl<'de> de::MapAccess<'de> for RecordDeserializer<'de> {
                 "STEP record value already consumed",
             )
         })?;
-        seed.deserialize(value)
+        if let Some(record) = self.record.take() {
+            seed.deserialize(RecordValue(record))
+        } else {
+            seed.deserialize(value)
+        }
+    }
+}
+
+/// The value of a record's single-key map remains a positional list for
+/// structural consumers, but a defined type unwraps exactly one parameter.
+struct RecordValue<'a>(&'a Record);
+
+impl<'de> de::Deserializer<'de> for RecordValue<'de> {
+    type Error = crate::error::Error;
+
+    forward_to_deserialize_any! {
+        i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf seq tuple tuple_struct map enum identifier ignored_any
+        bool option unit unit_struct struct
+    }
+
+    fn deserialize_any<V: de::Visitor<'de>>(
+        self,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        de::Deserializer::deserialize_any(&self.0.parameter, visitor)
+    }
+
+    fn deserialize_newtype_struct<V: de::Visitor<'de>>(
+        self,
+        name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        de::Deserializer::deserialize_newtype_struct(self.0, name, visitor)
     }
 }
 

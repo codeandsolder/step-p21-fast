@@ -68,6 +68,16 @@ impl<'de> de::Deserializer<'de> for &'de Parameter {
             && matches!(self, Parameter::Omitted)
         {
             visitor.visit_unit()
+        } else if name == crate::tables::DEFINED_PLACEHOLDER_MARKER {
+            if let Parameter::Ref(reference) = self {
+                visitor.visit_enum(reference)
+            } else {
+                visitor.visit_newtype_struct(self)
+            }
+        } else if let Parameter::Typed { keyword, parameter } = self
+            && keyword.as_ref() == name
+        {
+            visitor.visit_newtype_struct(parameter.as_ref())
         } else {
             visitor.visit_newtype_struct(self)
         }

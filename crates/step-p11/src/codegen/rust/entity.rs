@@ -20,13 +20,11 @@ struct Field {
 /// - a simple type
 /// - an enumeration
 /// - a set or list whose base type use place holder
-fn use_place_holder(ty: &TypeRef) -> bool {
+pub(super) fn use_place_holder(ty: &TypeRef) -> bool {
     match ty {
         TypeRef::SimpleType(..) => false,
         TypeRef::Named { is_enumerate, .. } => !*is_enumerate,
-        TypeRef::Set { base, .. } | TypeRef::List { base, .. } => {
-            use_place_holder(base)
-        }
+        TypeRef::Aggregate { base, .. } => use_place_holder(base),
         TypeRef::Entity { .. } => true,
     }
 }
@@ -342,7 +340,20 @@ impl Entity {
         let fields = self
             .attributes
             .iter()
-            .map(|attr| Field::from_attribute(attr, step_p21_path))
+            .map(|attr| {
+                let mut field = Field::from_attribute(attr, step_p21_path);
+                let domain =
+                    super::domain::domain_tokens(&attr.ty, step_p21_path);
+                let domain = if attr.optional {
+                    quote!(#step_p21_path::tables::Domain::Optional(&#domain))
+                } else {
+                    domain
+                };
+                field
+                    .attributes
+                    .push(parse_quote!(#[holder(domain = #domain)]));
+                field
+            })
             .collect::<Vec<Field>>();
         let supertype_fields = self.supertype_fields();
 

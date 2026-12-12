@@ -6,10 +6,15 @@ use quote::{TokenStreamExt, format_ident, quote};
 use crate::ir::{Enumeration, Rename, Select, Simple, TypeDecl, TypeRef};
 
 impl TypeDecl {
-    pub(super) fn emit(&self, tokens: &mut TokenStream, supports_eq: bool) {
+    pub(super) fn emit(
+        &self,
+        tokens: &mut TokenStream,
+        supports_eq: bool,
+        path: &syn::Path,
+    ) {
         match self {
-            Self::Simple(simple) => simple.emit(tokens, supports_eq),
-            Self::Rename(rename) => rename.emit(tokens, supports_eq),
+            Self::Simple(simple) => simple.emit(tokens, supports_eq, path),
+            Self::Rename(rename) => rename.emit(tokens, supports_eq, path),
             Self::Enumeration(e) => e.emit(tokens, supports_eq),
             Self::Select(select) => select.emit(tokens, supports_eq),
         }
@@ -17,46 +22,53 @@ impl TypeDecl {
 }
 
 impl Simple {
-    fn emit(&self, tokens: &mut TokenStream, supports_eq: bool) {
+    fn emit(
+        &self,
+        tokens: &mut TokenStream,
+        supports_eq: bool,
+        path: &syn::Path,
+    ) {
         let eq = supports_eq.then(|| quote! { #[derive(Eq)] #[holder(eq)] });
         let field_name = format_ident!("{}", self.id.as_str().into_safe());
         let wire_name = self.id.to_ascii_uppercase();
         let id = format_ident!("{}", &self.id.to_pascal_case());
         let ty = &self.ty;
         let (derive, _) = simple_meta(&field_name);
+        let domain = super::domain::simple_domain(self.ty.0, path);
         tokens.append_all(quote! {
             #derive
             #eq
             #[holder(name = #wire_name)]
+            #[holder(domain = #domain)]
             pub struct #id(pub #ty);
         });
     }
 }
 
 impl Rename {
-    fn emit(&self, tokens: &mut TokenStream, supports_eq: bool) {
+    fn emit(
+        &self,
+        tokens: &mut TokenStream,
+        supports_eq: bool,
+        path: &syn::Path,
+    ) {
         let eq = supports_eq.then(|| quote! { #[derive(Eq)] #[holder(eq)] });
         let field_name = format_ident!("{}", self.id.as_str().into_safe());
         let wire_name = self.id.to_ascii_uppercase();
         let id = format_ident!("{}", &self.id.to_pascal_case());
         let ty = &self.ty;
-        let (derive, use_place_holder) = match ty {
-            TypeRef::SimpleType(_) => simple_meta(&field_name),
-            TypeRef::Named { is_enumerate, .. } => {
-                // Enumeration does not have Holder.
-                if *is_enumerate {
-                    simple_meta(&field_name)
-                } else {
-                    rename_meta(&field_name)
-                }
-            }
-            _ => rename_meta(&field_name),
+        let (derive, use_place_holder) = if super::entity::use_place_holder(ty)
+        {
+            rename_meta(&field_name)
+        } else {
+            simple_meta(&field_name)
         };
-
+        let domain = super::domain::domain_tokens(ty, path);
         tokens.append_all(quote! {
             #derive
             #eq
             #[holder(name = #wire_name)]
+            #[holder(domain = #domain)]
             pub struct #id(#use_place_holder pub #ty);
         });
     }

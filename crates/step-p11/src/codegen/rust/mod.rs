@@ -1,5 +1,6 @@
 //! Generate Rust code using proc-macro utility crates
 
+mod domain;
 mod entity;
 mod equality;
 mod format;
