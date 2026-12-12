@@ -54,7 +54,7 @@ fn constants_and_arithmetic_determine_width_bounds_and_precision() {
     let value = EntityTable::<SampleHolder>::get_owned(&table, 1).unwrap();
     assert_eq!(value.title, Caption("abcde".to_owned()));
     assert_eq!(value.flags.0.bit_len(), 3);
-    assert_eq!(value.measures, vec![Measurement(1.23456789012345)]);
+    assert_eq!(value.measures, vec![Measurement(1.234_567_890_123_45)]);
     assert_eq!(value.count_limit, 7);
     // Precision describes the receiver's representation, not the lexical
     // length of the real token. Both spellings represent exactly one.
