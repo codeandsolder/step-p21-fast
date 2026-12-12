@@ -176,18 +176,7 @@ impl Domain {
                 _,
                 Parameter::Typed { keyword, parameter },
             ) => {
-                let wire = original
-                    .iter()
-                    .find_map(|candidate| match candidate {
-                        Self::Named {
-                            keyword: name,
-                            domain,
-                        } if *name == keyword.as_ref() => Some(domain()),
-                        _ => None,
-                    })
-                    .ok_or_else(|| {
-                        Error::UnknownSelectAlternative(keyword.to_string())
-                    })?;
+                let wire = select_wire_domain(original, keyword)?;
                 let restricted =
                     self.selected_domain(keyword).ok_or_else(|| {
                         Error::UnknownSelectAlternative(keyword.to_string())
@@ -365,20 +354,8 @@ impl Domain {
                         "typed SELECT value or reference",
                     ));
                 };
-                // The compiler provides a flat set of concrete alternatives.
-                // A named alias may contain a SELECT; its own outer keyword
-                // still has to be present, unlike a direct nested SELECT.
-                for alternative in alternatives {
-                    if let Self::Named {
-                        keyword: candidate,
-                        domain,
-                    } = alternative
-                        && *candidate == keyword.as_ref()
-                    {
-                        return domain().check(parameter, key, context);
-                    }
-                }
-                Err(Error::UnknownSelectAlternative(keyword.to_string()))
+                select_wire_domain(alternatives, keyword)?
+                    .check(parameter, key, context)
             }
             Self::Entity => Ok(None),
             Self::Unconstrained => {
@@ -386,6 +363,22 @@ impl Domain {
             }
         }
     }
+}
+
+fn select_wire_domain(
+    alternatives: &[Domain],
+    keyword: &str,
+) -> Result<Domain> {
+    alternatives
+        .iter()
+        .find_map(|candidate| match candidate {
+            Domain::Named {
+                keyword: name,
+                domain,
+            } if *name == keyword => Some(domain()),
+            _ => None,
+        })
+        .ok_or_else(|| Error::UnknownSelectAlternative(keyword.to_owned()))
 }
 
 #[derive(Clone, Copy)]

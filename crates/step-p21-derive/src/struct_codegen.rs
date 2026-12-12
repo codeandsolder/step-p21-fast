@@ -247,7 +247,15 @@ fn entity_mapping(
                 }
             }
     };
-    let methods = quote! {
+    let methods = entity_mapping_methods(step_p21);
+    Ok(EntityMappingCode {
+        trait_impl,
+        methods,
+    })
+}
+
+fn entity_mapping_methods(step_p21: &syn::Path) -> TokenStream2 {
+    quote! {
         fn layout() -> Option<&'static #step_p21::tables::EntityLayout> {
             Some(&<Self as #step_p21::tables::EntityHolder>::LAYOUT)
         }
@@ -260,11 +268,7 @@ fn entity_mapping(
         fn decode_projection(_id: u64, record: &#step_p21::ast::SubSuperRecord, mapping: &#step_p21::tables::InstanceLayout) -> #step_p21::error::Result<Self> {
             <Self as #step_p21::tables::EntityHolder>::decode_projection(record, mapping)
         }
-    };
-    Ok(EntityMappingCode {
-        trait_impl,
-        methods,
-    })
+    }
 }
 
 fn holder_deserialization(
