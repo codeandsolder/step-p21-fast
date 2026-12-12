@@ -93,21 +93,37 @@ fn invalid_static_values_reject_the_entire_section() {
 }
 
 #[test]
-fn dynamic_specs_and_excessive_precision_fail_explicitly() {
+fn attribute_dependent_specs_and_excessive_precision() {
+    let table: Tables =
+        "DATA; #1=VARYING(3,'abc'); #2=DYNAMIC_PRECISION(3,1.); ENDSEC;"
+            .parse()
+            .unwrap();
+    assert_eq!(
+        EntityTable::<VaryingHolder>::get_owned(&table, 1)
+            .unwrap()
+            .title,
+        "abc"
+    );
+    assert_eq!(
+        EntityTable::<DynamicPrecisionHolder>::get_owned(&table, 2)
+            .unwrap()
+            .measurement,
+        1.0
+    );
     for source in [
-        "DATA; #1=VARYING(3,'abc'); ENDSEC;",
-        "DATA; #1=DYNAMIC_PRECISION(3,1.); ENDSEC;",
+        "DATA; #1=VARYING(3,'abcd'); ENDSEC;",
+        "DATA; #1=VARYING(0,''); ENDSEC;",
+        "DATA; #1=DYNAMIC_PRECISION(0,1.); ENDSEC;",
+    ] {
+        assert!(source.parse::<Tables>().is_err(), "{source}");
+    }
+    for source in [
+        "DATA; #1=WIDE(1.); ENDSEC;",
+        "DATA; #1=DYNAMIC_PRECISION(16,1.); ENDSEC;",
     ] {
         let error = source.parse::<Tables>().err().unwrap();
         assert!(
-            matches!(error, Error::EntityAttribute { source, .. } if matches!(*source, Error::DynamicTypeSpec { .. }))
+            matches!(error, Error::EntityAttribute { source, .. } if matches!(*source, Error::UnsupportedRealPrecision { required: 16, supported: 15 }))
         );
     }
-    let error = "DATA; #1=WIDE(1.); ENDSEC;"
-        .parse::<Tables>()
-        .err()
-        .unwrap();
-    assert!(
-        matches!(error, Error::EntityAttribute { source, .. } if matches!(*source, Error::UnsupportedRealPrecision { required: 16, supported: 15 }))
-    );
 }

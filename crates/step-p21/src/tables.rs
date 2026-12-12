@@ -122,6 +122,11 @@ mod domain;
 pub use domain::{AggregateKind, BoundValue, Domain};
 
 mod entity_mapping;
+mod numeric;
+pub use numeric::{
+    NumericInstruction, NumericOperator, NumericRead, NumericUnary,
+    NumericValue,
+};
 mod subtype_constraint;
 pub use complex_instances::{
     ComplexInstance, ComplexInstances, ComplexPlan, ComplexSlot,

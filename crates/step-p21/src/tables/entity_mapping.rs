@@ -1,4 +1,5 @@
 //! Schema-aware internal and external Part 21 entity mapping.
+use super::numeric::NumericContext;
 use crate::{
     ast::{Parameter, Record, SubSuperRecord},
     error::{Error, Result},
@@ -6,6 +7,7 @@ use crate::{
 };
 use serde::Deserialize;
 use std::{
+    cell::OnceCell,
     collections::{BTreeSet, HashMap},
     sync::OnceLock,
 };
@@ -196,6 +198,8 @@ enum Source<'a> {
 /// its keyword.
 pub struct EntityParts<'a> {
     source: Source<'a>,
+    original: Option<(&'a [Parameter], &'static EntityLayout)>,
+    slots: OnceCell<HashMap<&'static str, &'a [Parameter]>>,
     seen: Vec<(&'static str, &'a [Parameter])>,
     replay: bool,
     consumed: usize,
@@ -206,7 +210,7 @@ pub struct EntityParts<'a> {
 impl<'a> EntityParts<'a> {
     fn internal(
         record: &'a Record,
-        replay: bool,
+        layout: &'static EntityLayout,
         derived: &'a [AttributeSlot],
     ) -> Result<Self> {
         let Parameter::List(values) = &record.parameter else {
@@ -214,8 +218,10 @@ impl<'a> EntityParts<'a> {
         };
         Ok(Self {
             source: Source::Internal(values),
+            original: Some((values, layout)),
+            slots: OnceCell::new(),
             seen: Vec::new(),
-            replay,
+            replay: layout.needs_replay(),
             consumed: 0,
             total: values.len(),
             derived,
@@ -228,6 +234,8 @@ impl<'a> EntityParts<'a> {
     ) -> Self {
         Self {
             source: Source::External(record),
+            original: None,
+            slots: OnceCell::new(),
             seen: Vec::new(),
             replay: true,
             consumed: 0,
@@ -337,6 +345,7 @@ impl<'a> EntityParts<'a> {
     /// Returns an error with the declaring entity and attribute index if
     /// the parameter cannot be decoded.
     pub fn attribute<T: Deserialize<'a>>(
+        &self,
         layout: &'static EntityLayout,
         values: &'a [Parameter],
         index: usize,
@@ -352,7 +361,7 @@ impl<'a> EntityParts<'a> {
                 })?;
         let decode = || {
             if !matches!(value, Parameter::Omitted) {
-                domain.validate(value)?;
+                domain.validate_in(value, Some(self))?;
             }
             T::deserialize(value)
         };
@@ -362,6 +371,74 @@ impl<'a> EntityParts<'a> {
             source: Box::new(source),
         })
     }
+}
+
+impl NumericContext for EntityParts<'_> {
+    fn parameter(&self, slot: AttributeSlot) -> Result<&Parameter> {
+        let missing = || Error::NumericEvaluation("missing attribute slot");
+        if let Some((_, values)) =
+            self.seen.iter().find(|(name, _)| *name == slot.entity)
+        {
+            return values.get(slot.index).ok_or_else(missing);
+        }
+        match &self.source {
+            Source::External(record) => {
+                let mut components = record
+                    .0
+                    .iter()
+                    .filter(|component| component.name == slot.entity);
+                let component = components.next().ok_or_else(missing)?;
+                if components.next().is_some() {
+                    return Err(Error::DuplicateEntityComponent(
+                        component.name.clone(),
+                    ));
+                }
+                let Parameter::List(values) = &component.parameter else {
+                    return Err(missing());
+                };
+                values.get(slot.index).ok_or_else(missing)
+            }
+            Source::Internal(_) => {
+                let (values, root) = self.original.ok_or_else(missing)?;
+                let slots =
+                    self.slots.get_or_init(|| internal_slots(root, values));
+                slots
+                    .get(slot.entity)
+                    .and_then(|values| values.get(slot.index))
+                    .ok_or_else(missing)
+            }
+        }
+    }
+}
+
+/// The same ancestor-first ordering as decode_parts, deduplicating diamonds.
+/// Only invoked for a dynamic read; ordinary records do not build a slot map.
+fn internal_slots<'a>(
+    root: &'static EntityLayout,
+    mut values: &'a [Parameter],
+) -> HashMap<&'static str, &'a [Parameter]> {
+    let mut pending = vec![(root, false)];
+    let mut visited = std::collections::HashSet::new();
+    let mut slots = HashMap::new();
+    while let Some((layout, ready)) = pending.pop() {
+        if ready {
+            let Some((component, remaining)) =
+                values.split_at_checked(layout.attribute_count)
+            else {
+                // decode_parts will reject a truncated record, including
+                // requests for any slot not present in this partial index.
+                break;
+            };
+            slots.insert(layout.name, component);
+            values = remaining;
+        } else if visited.insert(layout.name) {
+            pending.push((layout, true));
+            pending.extend(
+                layout.parents.iter().rev().map(|parent| (*parent, false)),
+            );
+        }
+    }
+    slots
 }
 
 /// Generated entity holders share one decoder for both wire mappings.
@@ -400,7 +477,7 @@ pub trait EntityHolder: Holder {
         Self::validate_internal()?;
         let mut parts = EntityParts::internal(
             record,
-            Self::LAYOUT.needs_replay(),
+            &Self::LAYOUT,
             Self::derived_slots(),
         )?;
         let value = Self::decode_parts(&mut parts)?;

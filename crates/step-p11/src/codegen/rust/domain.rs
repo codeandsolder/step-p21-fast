@@ -1,4 +1,6 @@
-use crate::ir::{AggregateKind, BoundValue, SimpleType, TypeDecl, TypeRef};
+use crate::ir::{
+    AggregateKind, BoundValue, Instruction, SimpleType, TypeDecl, TypeRef,
+};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
@@ -44,7 +46,46 @@ fn bound_tokens(value: &BoundValue, path: &syn::Path) -> TokenStream {
     match value {
         BoundValue::Integer(value) => quote!(#bound::Integer(#value)),
         BoundValue::Unbounded => quote!(#bound::Unbounded),
-        BoundValue::Dynamic(expr) => quote!(#bound::Dynamic(#expr)),
+        BoundValue::Dynamic(program) => {
+            let instructions = program
+                .iter()
+                .map(|instruction| instruction_tokens(instruction, path));
+            quote!(#bound::Dynamic(&[#(#instructions),*]))
+        }
+        BoundValue::Unsupported(expr) => quote!(#bound::Unsupported(#expr)),
+    }
+}
+
+fn instruction_tokens(
+    instruction: &Instruction,
+    path: &syn::Path,
+) -> TokenStream {
+    use step_p21::tables::NumericValue;
+    let token = quote!(#path::tables::NumericInstruction);
+    let value = quote!(#path::tables::NumericValue);
+    match instruction {
+        Instruction::Constant(constant) => {
+            let constant = match constant {
+                NumericValue::Integer(n) => quote!(#value::Integer(#n)),
+                NumericValue::Real(bits) => quote!(#value::Real(#bits)),
+                NumericValue::Indeterminate => quote!(#value::Indeterminate),
+            };
+            quote!(#token::Constant(#constant))
+        }
+        Instruction::Read(slot, read) => {
+            let entity = slot.entity.to_ascii_uppercase();
+            let index = slot.index;
+            let read = format_ident!("{read:?}");
+            quote!(#token::Read(#path::tables::AttributeSlot { entity: #entity, index: #index }, #path::tables::NumericRead::#read))
+        }
+        Instruction::Unary(operator) => {
+            let operator = format_ident!("{operator:?}");
+            quote!(#token::Unary(#path::tables::NumericUnary::#operator))
+        }
+        Instruction::Binary(operator) => {
+            let operator = format_ident!("{operator:?}");
+            quote!(#token::Binary(#path::tables::NumericOperator::#operator))
+        }
     }
 }
 

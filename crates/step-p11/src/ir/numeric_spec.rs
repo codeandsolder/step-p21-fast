@@ -1,18 +1,30 @@
-//! Checked constant evaluation shared by aggregate bounds and primitive
-//! domains.
-use super::{Named, Namespace, Scope, SemanticError};
+//! Compile numeric specifications into constants or instance expressions.
+use super::{AttributeSlot, Named, Namespace, Scope, SemanticError};
 use crate::ast::{
-    self, BinaryOperator, Expression, Literal, QualifiableFactor, UnaryOperator,
+    self, BinaryOperator, BuiltInConstant, BuiltInFunction, Expression,
+    FunctionCallName, Literal, QualifiableFactor, Qualifier, UnaryOperator,
 };
 use std::collections::{HashMap, HashSet};
+use step_p21::tables::{
+    NumericOperator, NumericRead, NumericUnary, NumericValue,
+};
 
-/// A bound that can be checked statically, is indeterminate, or requires
-/// instance-dependent EXPRESS evaluation.
+/// Numeric expression instructions resolve attribute names to original wire
+/// slots.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Instruction {
+    Constant(NumericValue),
+    Read(AttributeSlot, NumericRead),
+    Unary(NumericUnary),
+    Binary(NumericOperator),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum BoundValue {
     Integer(i64),
     Unbounded,
-    Dynamic(String),
+    Dynamic(Vec<Instruction>),
+    Unsupported(String),
 }
 
 impl BoundValue {
@@ -21,13 +33,14 @@ impl BoundValue {
         scope: &Scope,
         expr: &Expression,
     ) -> Result<Self, SemanticError> {
-        match Evaluator::new(ns).evaluate(scope, expr)? {
-            Value::Integer(value) => i64::try_from(value)
+        match Compiler::new(ns).compile(scope, expr)? {
+            Value::Known(NumericValue::Integer(value)) => i64::try_from(value)
                 .map(Self::Integer)
                 .map_err(|_| invalid(expr)),
-            Value::Indeterminate => Ok(Self::Unbounded),
-            Value::Dynamic => Ok(Self::Dynamic(format!("{expr:?}"))),
-            Value::Real(_) => Err(invalid(expr)),
+            Value::Known(NumericValue::Indeterminate) => Ok(Self::Unbounded),
+            Value::Known(NumericValue::Real(_)) => Err(invalid(expr)),
+            Value::Program(program) => Ok(Self::Dynamic(program)),
+            Value::Unsupported => Ok(Self::Unsupported(format!("{expr:?}"))),
         }
     }
 }
@@ -39,53 +52,72 @@ fn invalid(expr: &Expression) -> SemanticError {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Value {
-    Integer(i128),
-    Real(f64),
-    Indeterminate,
-    Dynamic,
+    Known(NumericValue),
+    Program(Vec<Instruction>),
+    Unsupported,
 }
 
 impl Value {
-    fn real(self, expr: &Expression) -> Result<f64, SemanticError> {
+    fn append(self, program: &mut Vec<Instruction>) {
         match self {
-            Self::Real(value) => Ok(value),
-            Self::Integer(value) => {
-                value.to_string().parse().map_err(|_| invalid(expr))
-            }
-            _ => Err(invalid(expr)),
+            Self::Known(value) => program.push(Instruction::Constant(value)),
+            Self::Program(instructions) => program.extend(instructions),
+            Self::Unsupported => {}
         }
     }
 
-    fn integer_operand(self, expr: &Expression) -> Result<i128, SemanticError> {
+    fn unary(
+        self,
+        operator: NumericUnary,
+        expr: &Expression,
+    ) -> Result<Self, SemanticError> {
         match self {
-            Self::Integer(value) => Ok(value),
-            // Format the already-integral binary floating-point value exactly;
-            // this is not a lossy or saturating float-to-integer cast.
-            Self::Real(value) => format!("{:.0}", value.trunc())
-                .parse()
+            Self::Known(value) => value
+                .unary(operator)
+                .map(Self::Known)
                 .map_err(|_| invalid(expr)),
-            _ => Err(invalid(expr)),
+            Self::Program(mut program) => {
+                program.push(Instruction::Unary(operator));
+                Ok(Self::Program(program))
+            }
+            Self::Unsupported => Ok(Self::Unsupported),
         }
     }
 
-    fn finite(value: f64, expr: &Expression) -> Result<Self, SemanticError> {
-        if value.is_finite() {
-            Ok(Self::Real(value))
-        } else {
-            Err(invalid(expr))
+    fn binary(
+        self,
+        operator: NumericOperator,
+        rhs: Self,
+        expr: &Expression,
+    ) -> Result<Self, SemanticError> {
+        match (self, rhs) {
+            (Self::Unsupported, _) | (_, Self::Unsupported) => {
+                Ok(Self::Unsupported)
+            }
+            (Self::Known(lhs), Self::Known(rhs)) => lhs
+                .binary(operator, rhs)
+                .map(Self::Known)
+                .map_err(|_| invalid(expr)),
+            (lhs, rhs) => {
+                let mut program = Vec::new();
+                lhs.append(&mut program);
+                rhs.append(&mut program);
+                program.push(Instruction::Binary(operator));
+                Ok(Self::Program(program))
+            }
         }
     }
 }
 
-struct Evaluator<'a, 'st> {
+struct Compiler<'a, 'st> {
     namespace: &'a Namespace<'st>,
     active: HashSet<String>,
     memo: HashMap<String, Value>,
 }
 
-impl<'a, 'st> Evaluator<'a, 'st> {
+impl<'a, 'st> Compiler<'a, 'st> {
     fn new(namespace: &'a Namespace<'st>) -> Self {
         Self {
             namespace,
@@ -102,36 +134,47 @@ impl<'a, 'st> Evaluator<'a, 'st> {
         let Some((constant_scope, constant)) =
             self.namespace.constant(scope, name)?
         else {
-            return Ok(Value::Dynamic);
+            return self.read(scope, None, name, NumericRead::Value);
         };
         if let Some(value) = self.memo.get(name) {
-            return Ok(*value);
+            return Ok(value.clone());
         }
         if !self.active.insert(name.to_owned()) {
             return Err(SemanticError::CyclicConstant(name.to_owned()));
         }
-        let value = self.evaluate(&constant_scope, &constant.expr)?;
-        let ty = self.constant_type(&constant_scope, constant)?;
+        let value = self.compile(&constant_scope, &constant.expr)?;
+        let ty = self.simple_type(&constant_scope, &constant.ty)?;
         let value = match (ty, value) {
-            (ast::SimpleType::Number, value)
-            | (_, value @ (Value::Indeterminate | Value::Dynamic))
-            | (ast::SimpleType::Integer, value @ Value::Integer(_)) => value,
-            (ast::SimpleType::Real { .. }, value) => {
-                Value::Real(value.real(&constant.expr)?)
+            (Some(ast::SimpleType::Number), value)
+            | (
+                _,
+                value @ (Value::Known(NumericValue::Indeterminate)
+                | Value::Unsupported),
+            )
+            | (
+                Some(ast::SimpleType::Integer),
+                value @ Value::Known(NumericValue::Integer(_)),
+            ) => value,
+            (Some(ast::SimpleType::Real { .. }), Value::Known(value)) => {
+                Value::Known(
+                    NumericValue::real(
+                        value.as_real().map_err(|_| invalid(&constant.expr))?,
+                    )
+                    .map_err(|_| invalid(&constant.expr))?,
+                )
             }
             _ => return Err(invalid(&constant.expr)),
         };
         self.active.remove(name);
-        self.memo.insert(name.to_owned(), value);
+        self.memo.insert(name.to_owned(), value.clone());
         Ok(value)
     }
 
-    fn constant_type(
+    fn simple_type(
         &self,
         scope: &Scope,
-        constant: &'st ast::Constant,
-    ) -> Result<&'st ast::SimpleType, SemanticError> {
-        let mut ty = &constant.ty;
+        mut ty: &'st ast::Type,
+    ) -> Result<Option<&'st ast::SimpleType>, SemanticError> {
         let mut seen = HashSet::new();
         while let ast::Type::Named(name) = ty {
             let (path, index) = self.namespace.resolve(scope, name)?;
@@ -139,34 +182,82 @@ impl<'a, 'st> Evaluator<'a, 'st> {
                 return Err(SemanticError::CyclicTypeAlias(path));
             }
             let Named::Type(declaration) = self.namespace.at(index)?.1 else {
-                return Err(invalid(&constant.expr));
+                return Ok(None);
             };
             ty = &declaration.underlying_type;
         }
-        if let ast::Type::Simple(
-            ty @ (ast::SimpleType::Integer
-            | ast::SimpleType::Number
-            | ast::SimpleType::Real { .. }),
-        ) = ty
-        {
-            Ok(ty)
+        if let ast::Type::Simple(ty) = ty {
+            Ok(Some(ty))
         } else {
-            Err(invalid(&constant.expr))
+            Ok(None)
         }
     }
 
-    fn evaluate(
+    fn read(
+        &self,
+        scope: &Scope,
+        group: Option<&str>,
+        name: &str,
+        mut read: NumericRead,
+    ) -> Result<Value, SemanticError> {
+        let Some(slot) = self.namespace.explicit_slot(scope, group, name)?
+        else {
+            return Ok(Value::Unsupported);
+        };
+        if read == NumericRead::Value
+            && let Some((schema, ty)) =
+                self.namespace.slot_type(scope, &slot)?
+            && matches!(
+                self.simple_type(&schema, ty)?,
+                Some(ast::SimpleType::Real { .. })
+            )
+        {
+            read = NumericRead::RealValue;
+        }
+        Ok(Value::Program(vec![Instruction::Read(slot, read)]))
+    }
+
+    fn attribute(
+        &self,
+        scope: &Scope,
+        expr: &Expression,
+        read: NumericRead,
+    ) -> Result<Value, SemanticError> {
+        match expr {
+            Expression::QualifiableFactor {
+                factor: QualifiableFactor::Reference(name),
+                qualifiers,
+            } if qualifiers.is_empty() => self.read(scope, None, name, read),
+            Expression::QualifiableFactor {
+                factor:
+                    QualifiableFactor::BuiltInConstant(BuiltInConstant::Self_),
+                qualifiers,
+            } => match qualifiers.as_slice() {
+                [Qualifier::Attribute(name)] => {
+                    self.read(scope, None, name, read)
+                }
+                [Qualifier::Group(group), Qualifier::Attribute(name)] => {
+                    self.read(scope, Some(group), name, read)
+                }
+                _ => Ok(Value::Unsupported),
+            },
+            _ => Ok(Value::Unsupported),
+        }
+    }
+
+    fn compile(
         &mut self,
         scope: &Scope,
         expr: &Expression,
     ) -> Result<Value, SemanticError> {
-        use ast::BuiltInConstant;
         match expr {
             Expression::Literal(Literal::Integer(value)) => {
-                Ok(Value::Integer(i128::from(*value)))
+                Ok(Value::Known(NumericValue::Integer(i128::from(*value))))
             }
             Expression::Literal(Literal::Real(value)) => {
-                Value::finite(*value, expr)
+                NumericValue::real(*value)
+                    .map(Value::Known)
+                    .map_err(|_| invalid(expr))
             }
             Expression::Literal(_) => Err(invalid(expr)),
             Expression::QualifiableFactor {
@@ -179,110 +270,77 @@ impl<'a, 'st> Evaluator<'a, 'st> {
                         BuiltInConstant::Indeterminate,
                     ),
                 qualifiers,
-            } if qualifiers.is_empty() => Ok(Value::Indeterminate),
+            } if qualifiers.is_empty() => {
+                Ok(Value::Known(NumericValue::Indeterminate))
+            }
+            Expression::QualifiableFactor {
+                factor:
+                    QualifiableFactor::FunctionCall {
+                        name: FunctionCallName::BuiltInFunction(function),
+                        args,
+                    },
+                qualifiers,
+            } if qualifiers.is_empty() => {
+                self.function(scope, function, args, expr)
+            }
             Expression::Unary { op, arg } => {
-                match (op, self.evaluate(scope, arg)?) {
-                    (UnaryOperator::Minus, Value::Integer(value)) => value
-                        .checked_neg()
-                        .map(Value::Integer)
-                        .ok_or_else(|| invalid(expr)),
-                    (UnaryOperator::Minus, Value::Real(value)) => {
-                        Ok(Value::Real(-value))
+                let value = self.compile(scope, arg)?;
+                match op {
+                    UnaryOperator::Plus => Ok(value),
+                    UnaryOperator::Minus => {
+                        value.unary(NumericUnary::Negate, expr)
                     }
-                    (UnaryOperator::Plus | UnaryOperator::Minus, value) => {
-                        Ok(value)
-                    }
-                    (UnaryOperator::Not, _) => Err(invalid(expr)),
+                    UnaryOperator::Not => Err(invalid(expr)),
                 }
             }
             Expression::Binary { op, arg1, arg2 } => {
-                self.binary(scope, *op, arg1, arg2, expr)
+                let Some(operator) = numeric_operator(*op) else {
+                    return Ok(Value::Unsupported);
+                };
+                self.compile(scope, arg1)?.binary(
+                    operator,
+                    self.compile(scope, arg2)?,
+                    expr,
+                )
             }
-            _ => Ok(Value::Dynamic),
+            _ => self.attribute(scope, expr, NumericRead::Value),
         }
     }
 
-    fn binary(
+    fn function(
         &mut self,
         scope: &Scope,
-        op: BinaryOperator,
-        arg1: &Expression,
-        arg2: &Expression,
+        function: &BuiltInFunction,
+        args: &[Expression],
         expr: &Expression,
     ) -> Result<Value, SemanticError> {
-        use BinaryOperator::{Add, IntegerDiv, Mod, Mul, Power, RealDiv, Sub};
-        if !matches!(op, Add | Sub | Mul | Power | RealDiv | IntegerDiv | Mod) {
-            return Ok(Value::Dynamic);
-        }
-        let lhs = self.evaluate(scope, arg1)?;
-        let rhs = self.evaluate(scope, arg2)?;
-        match (lhs, rhs) {
-            (Value::Indeterminate, _) | (_, Value::Indeterminate) => {
-                return Ok(Value::Indeterminate);
-            }
-            (Value::Dynamic, _) | (_, Value::Dynamic) => {
-                return Ok(Value::Dynamic);
-            }
-            _ => {}
-        }
-        if matches!(op, IntegerDiv | Mod) {
-            let (quotient, remainder) =
-                div_mod(lhs.integer_operand(expr)?, rhs.integer_operand(expr)?)
-                    .ok_or_else(|| invalid(expr))?;
-            return Ok(Value::Integer(if op == IntegerDiv {
-                quotient
-            } else {
-                remainder
-            }));
-        }
-        if let (Value::Integer(lhs), Value::Integer(rhs)) = (lhs, rhs)
-            && op != RealDiv
-        {
-            let value = match op {
-                Add => lhs.checked_add(rhs),
-                Sub => lhs.checked_sub(rhs),
-                Mul => lhs.checked_mul(rhs),
-                Power => integer_power(lhs, rhs),
-                _ => None,
-            };
-            return value.map(Value::Integer).ok_or_else(|| invalid(expr));
-        }
-        let lhs = lhs.real(expr)?;
-        let rhs = rhs.real(expr)?;
-        let value = match op {
-            Add => lhs + rhs,
-            Sub => lhs - rhs,
-            Mul => lhs * rhs,
-            Power => lhs.powf(rhs),
-            RealDiv => lhs / rhs,
-            _ => return Err(invalid(expr)),
+        let [arg] = args else {
+            return Ok(Value::Unsupported);
         };
-        Value::finite(value, expr)
+        let read = match function {
+            BuiltInFunction::Abs => {
+                return self
+                    .compile(scope, arg)?
+                    .unary(NumericUnary::Abs, expr);
+            }
+            BuiltInFunction::Sizeof => NumericRead::SizeOf,
+            BuiltInFunction::Length => NumericRead::Length,
+            BuiltInFunction::Blength => NumericRead::BitLength,
+            _ => return Ok(Value::Unsupported),
+        };
+        self.attribute(scope, arg, read)
     }
 }
 
-/// EXPRESS 12.1: remainder has the divisor's sign, not the dividend's.
-fn div_mod(lhs: i128, rhs: i128) -> Option<(i128, i128)> {
-    let quotient = lhs.checked_div(rhs)?;
-    let remainder = lhs.checked_rem(rhs)?;
-    if remainder != 0 && remainder.signum() != rhs.signum() {
-        Some((quotient.checked_sub(1)?, remainder.checked_add(rhs)?))
-    } else {
-        Some((quotient, remainder))
-    }
-}
-
-fn integer_power(mut base: i128, exponent: i128) -> Option<i128> {
-    let mut exponent = u128::try_from(exponent).ok()?;
-    let mut result = 1_i128;
-    while exponent != 0 {
-        if exponent & 1 == 1 {
-            result = result.checked_mul(base)?;
-        }
-        exponent >>= 1;
-        if exponent != 0 {
-            base = base.checked_mul(base)?;
-        }
-    }
-    Some(result)
+const fn numeric_operator(op: BinaryOperator) -> Option<NumericOperator> {
+    Some(match op {
+        BinaryOperator::Add => NumericOperator::Add,
+        BinaryOperator::Sub => NumericOperator::Sub,
+        BinaryOperator::Mul => NumericOperator::Mul,
+        BinaryOperator::Power => NumericOperator::Power,
+        BinaryOperator::RealDiv => NumericOperator::RealDiv,
+        BinaryOperator::IntegerDiv => NumericOperator::IntegerDiv,
+        BinaryOperator::Mod => NumericOperator::Mod,
+        _ => return None,
+    })
 }

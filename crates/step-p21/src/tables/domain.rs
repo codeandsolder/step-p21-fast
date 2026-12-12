@@ -1,4 +1,5 @@
 //! EXPRESS structural domains checked before typed wire hydration.
+use super::numeric::{self, NumericContext, NumericInstruction, NumericValue};
 use crate::{
     ast::{Name, Parameter},
     error::{Error, Result},
@@ -11,7 +12,31 @@ use std::collections::HashSet;
 pub enum BoundValue {
     Integer(i64),
     Unbounded,
-    Dynamic(&'static str),
+    Dynamic(&'static [NumericInstruction]),
+    Unsupported(&'static str),
+}
+
+impl BoundValue {
+    fn resolve(self, context: Option<&dyn NumericContext>) -> Result<Self> {
+        match self {
+            Self::Dynamic(program) => {
+                match numeric::evaluate(program, context)? {
+                    NumericValue::Integer(value) => {
+                        i64::try_from(value).map(Self::Integer).map_err(|_| {
+                            Error::NumericEvaluation(
+                                "integer specification out of range",
+                            )
+                        })
+                    }
+                    NumericValue::Indeterminate => Ok(Self::Unbounded),
+                    NumericValue::Real(_) => Err(Error::NumericEvaluation(
+                        "type specification requires an integer",
+                    )),
+                }
+            }
+            other => Ok(other),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -64,14 +89,23 @@ impl Domain {
     /// Reports invalid cardinalities, widths, duplicates, or an unevaluable
     /// dynamic bound. References are resolved by typed graph lookup.
     pub fn validate(self, value: &Parameter) -> Result<()> {
-        self.check(value, false).map(drop)
+        self.validate_in(value, None)
     }
 
-    fn check(
+    pub(super) fn validate_in(
         self,
         value: &Parameter,
+        context: Option<&dyn NumericContext>,
+    ) -> Result<()> {
+        self.check(value, false, context).map(drop)
+    }
+
+    fn check<'a>(
+        self,
+        value: &'a Parameter,
         key: bool,
-    ) -> Result<Option<ValueKey<'_>>> {
+        context: Option<&dyn NumericContext>,
+    ) -> Result<Option<ValueKey<'a>>> {
         if let Parameter::Ref(name) = value {
             return Ok(key.then_some(ValueKey::Reference(name)));
         }
@@ -80,7 +114,13 @@ impl Domain {
                 let Parameter::Binary(binary) = value else {
                     return Err(Error::DomainShape("binary"));
                 };
-                check_width(width, fixed, binary.bit_len(), WidthKind::Binary)?;
+                check_width(
+                    width,
+                    fixed,
+                    binary.bit_len(),
+                    WidthKind::Binary,
+                    context,
+                )?;
                 Ok(key.then_some(ValueKey::Binary(binary)))
             }
             Self::Enumeration { name, members } => {
@@ -99,7 +139,7 @@ impl Domain {
                 if matches!(value, Parameter::NotProvided) {
                     Ok(None)
                 } else {
-                    inner.check(value, key)
+                    inner.check(value, key, context)
                 }
             }
             Self::String { width, fixed } => {
@@ -111,11 +151,12 @@ impl Domain {
                     fixed,
                     string.chars().count(),
                     WidthKind::String,
+                    context,
                 )?;
                 Ok(key.then_some(ValueKey::String(string)))
             }
             Self::RealPrecision(precision) => {
-                check_real_precision(precision, value)?;
+                check_real_precision(precision, value, context)?;
                 Ok(if key { ValueKey::untyped(value) } else { None })
             }
             Self::Aggregate {
@@ -128,8 +169,8 @@ impl Domain {
                 let Parameter::List(values) = value else {
                     return Err(Error::DomainShape("aggregate"));
                 };
-                check_count(kind, lower, upper, values.len())?;
-                check_elements(kind, element, unique, values, key)
+                check_count(kind, lower, upper, values.len(), context)?;
+                check_elements(kind, element, unique, values, key, context)
             }
             Self::Named { keyword, domain } => {
                 let inner = match value {
@@ -139,7 +180,7 @@ impl Domain {
                     } if actual.as_ref() == keyword => parameter,
                     _ => value,
                 };
-                domain().check(inner, key)
+                domain().check(inner, key, context)
             }
             Self::Select(alternatives) => {
                 let Parameter::Typed { keyword, parameter } = value else {
@@ -157,7 +198,7 @@ impl Domain {
                     } = alternative
                         && *candidate == keyword.as_ref()
                     {
-                        return domain().check(parameter, key);
+                        return domain().check(parameter, key, context);
                     }
                 }
                 Err(Error::UnknownSelectAlternative(keyword.to_string()))
@@ -181,13 +222,14 @@ fn check_width(
     fixed: bool,
     actual: usize,
     kind: WidthKind,
+    context: Option<&dyn NumericContext>,
 ) -> Result<()> {
     let label = match kind {
         WidthKind::String => "STRING width",
         WidthKind::Binary => "BINARY width",
     };
     if let Some(width) = width
-        .map(|width| positive_count(width, label))
+        .map(|width| positive_count(width, label, context))
         .transpose()?
         && (actual > width || (fixed && actual != width))
     {
@@ -210,8 +252,9 @@ fn check_width(
 fn check_real_precision(
     precision: BoundValue,
     value: &Parameter,
+    context: Option<&dyn NumericContext>,
 ) -> Result<()> {
-    let precision = positive_count(precision, "REAL precision")?;
+    let precision = positive_count(precision, "REAL precision", context)?;
     // Part 21 does not encode the precision specification. It describes
     // minimum representation capacity, not the number of token characters.
     let supported = f64::DIGITS as usize;
@@ -227,12 +270,16 @@ fn check_real_precision(
     Ok(())
 }
 
-fn positive_count(value: BoundValue, kind: &'static str) -> Result<usize> {
-    match value {
+fn positive_count(
+    value: BoundValue,
+    kind: &'static str,
+    context: Option<&dyn NumericContext>,
+) -> Result<usize> {
+    match value.resolve(context)? {
         BoundValue::Integer(value) if value > 0 => {
             usize::try_from(value).map_err(|_| Error::DomainShape(kind))
         }
-        BoundValue::Dynamic(expression) => {
+        BoundValue::Unsupported(expression) => {
             Err(Error::DynamicTypeSpec { kind, expression })
         }
         _ => Err(Error::DomainShape(kind)),
@@ -244,23 +291,33 @@ fn check_count(
     lower: BoundValue,
     upper: BoundValue,
     actual: usize,
+    context: Option<&dyn NumericContext>,
 ) -> Result<()> {
-    let lower = match lower {
+    let lower = match lower.resolve(context)? {
         BoundValue::Integer(value) => i128::from(value),
-        BoundValue::Dynamic(expr) => {
+        BoundValue::Unsupported(expr) => {
             return Err(Error::DynamicAggregateBound(expr));
         }
-        BoundValue::Unbounded => {
+        BoundValue::Unbounded | BoundValue::Dynamic(_) => {
             return Err(Error::DomainShape("finite lower bound"));
         }
     };
-    let upper = match upper {
+    let upper = match upper.resolve(context)? {
         BoundValue::Integer(value) => Some(i128::from(value)),
         BoundValue::Unbounded => None,
-        BoundValue::Dynamic(expr) => {
+        BoundValue::Dynamic(_) => {
+            return Err(Error::NumericEvaluation("unresolved bound"));
+        }
+        BoundValue::Unsupported(expr) => {
             return Err(Error::DynamicAggregateBound(expr));
         }
     };
+    if upper.is_some_and(|upper| upper < lower)
+        || (!matches!(kind, AggregateKind::Array)
+            && (lower < 0 || upper.is_some_and(|upper| upper < 0)))
+    {
+        return Err(Error::NumericEvaluation("invalid aggregate bounds"));
+    }
     let (min, max) = if matches!(kind, AggregateKind::Array) {
         let count =
             upper.ok_or(Error::DomainShape("finite array bound"))? - lower + 1;
@@ -282,6 +339,7 @@ fn check_elements<'a>(
     unique: bool,
     values: &'a [Parameter],
     key: bool,
+    context: Option<&dyn NumericContext>,
 ) -> Result<Option<ValueKey<'a>>> {
     let mut keys = if key {
         Vec::with_capacity(values.len())
@@ -295,7 +353,7 @@ fn check_elements<'a>(
     };
     let mut all_known = true;
     for (index, value) in values.iter().enumerate() {
-        let candidate = element.check(value, key || unique)?;
+        let candidate = element.check(value, key || unique, context)?;
         if let Some(candidate) = candidate {
             if key {
                 if unique && !seen.insert(candidate.clone()) {

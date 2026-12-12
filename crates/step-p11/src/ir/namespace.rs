@@ -158,6 +158,54 @@ impl<'st> Namespace<'st> {
         Ok(Some((parent, *constant)))
     }
 
+    pub(super) fn explicit_slot(
+        &self,
+        scope: &Scope,
+        group: Option<&str>,
+        name: &str,
+    ) -> Result<Option<super::AttributeSlot>, SemanticError> {
+        let Some((ScopeType::Entity, entity)) = scope.last() else {
+            return Ok(None);
+        };
+        let Some(parent) = scope.popped() else {
+            return Ok(None);
+        };
+        let layouts = self.attribute_layouts(&parent)?;
+        let Some(visible) = layouts.get(entity) else {
+            return Ok(None);
+        };
+        let target = match group {
+            Some(group) if group == entity || visible.has_group(group) => {
+                layouts.get(group)
+            }
+            Some(_) => None,
+            None => Some(visible),
+        };
+        Ok(target.and_then(|visible| visible.explicit_slot(name)))
+    }
+
+    pub(super) fn slot_type(
+        &self,
+        scope: &Scope,
+        slot: &super::AttributeSlot,
+    ) -> Result<Option<(Scope, &'st ast::Type)>, SemanticError> {
+        let Some(schema) = scope.popped() else {
+            return Ok(None);
+        };
+        let (_, index) = self.resolve_entity(&schema, &slot.entity)?;
+        let Named::Entity(entity) = self.at(index)?.1 else {
+            return Ok(None);
+        };
+        Ok(entity
+            .attributes
+            .iter()
+            .filter(|attribute| {
+                matches!(attribute.name, ast::AttributeDecl::Reference(_))
+            })
+            .nth(slot.index)
+            .map(|attribute| (schema, &attribute.ty)))
+    }
+
     /// Access an indexed declaration.
     ///
     /// # Errors
