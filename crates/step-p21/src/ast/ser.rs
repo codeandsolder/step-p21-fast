@@ -27,18 +27,13 @@ pub fn to_record(obj: &impl ser::Serialize) -> Result<Record> {
 }
 
 fn validate_keyword(keyword: &str) -> Result<()> {
-    match keyword.as_bytes() {
-        [first, rest @ ..]
-            if (first.is_ascii_uppercase() || *first == b'_')
-                && rest.iter().all(|byte| {
-                    byte.is_ascii_uppercase()
-                        || byte.is_ascii_digit()
-                        || *byte == b'_'
-                }) =>
-        {
-            Ok(())
-        }
-        _ => Err(Error::UnsupportedSerialization("invalid STEP keyword")),
+    if matches!(
+        crate::parser::token::standard_keyword_span(keyword),
+        Ok(("", _))
+    ) {
+        Ok(())
+    } else {
+        Err(Error::UnsupportedSerialization("invalid STEP keyword"))
     }
 }
 

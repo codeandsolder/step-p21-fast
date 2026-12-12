@@ -409,7 +409,7 @@ pub fn standard_keyword(input: &str) -> ParseResult<'_, String> {
 }
 
 /// Return the source span so both keyword forms allocate exactly once.
-fn standard_keyword_span(input: &str) -> ParseResult<'_, &str> {
+pub(crate) fn standard_keyword_span(input: &str) -> ParseResult<'_, &str> {
     if !matches!(input.as_bytes().first(), Some(b'A'..=b'Z' | b'_')) {
         return Err(nom::Err::Error(ParseError::from_error_kind(
             input,

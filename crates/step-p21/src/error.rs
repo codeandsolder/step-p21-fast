@@ -32,6 +32,9 @@ pub enum Error {
     #[error("Lookup failed for #{0}")]
     UnknownEntity(u64),
 
+    #[error("Cyclic entity reference to #{0}")]
+    CyclicEntityReference(u64),
+
     #[error("Reference {0:?} is not an entity reference")]
     UnsupportedReference(crate::ast::Name),
 

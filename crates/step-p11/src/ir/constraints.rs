@@ -433,7 +433,7 @@ mod tests {
     #[test]
     fn gather_constraint_expr_pet() {
         let st = ast::SyntaxTree::parse(PET).unwrap();
-        let ns = Namespace::new(&st);
+        let ns = Namespace::new(&st).unwrap();
         let exprs = gather_constraint_expr(&ns, &st).unwrap();
         let scope = Scope::root().schema("test_schema");
         let pet = Path::entity(&scope, "pet");
@@ -452,7 +452,7 @@ mod tests {
     #[test]
     fn gather_constraint_expr_person_andor() {
         let st = ast::SyntaxTree::parse(PERSON_ANDOR).unwrap();
-        let ns = Namespace::new(&st);
+        let ns = Namespace::new(&st).unwrap();
         let exprs = gather_constraint_expr(&ns, &st).unwrap();
         let scope = Scope::root().schema("test_schema");
         let person = Path::entity(&scope, "person");
@@ -470,7 +470,7 @@ mod tests {
     #[test]
     fn gather_constraint_expr_person_explicit() {
         let st = ast::SyntaxTree::parse(PERSON_ANDOR_SEPARATE).unwrap();
-        let ns = Namespace::new(&st);
+        let ns = Namespace::new(&st).unwrap();
         let exprs = gather_constraint_expr(&ns, &st).unwrap();
         let scope = Scope::root().schema("test_schema");
         let person = Path::entity(&scope, "person");
@@ -488,7 +488,7 @@ mod tests {
     #[test]
     fn gather_constraint_expr_person_default() {
         let st = ast::SyntaxTree::parse(PERSON_DEFAULT).unwrap();
-        let ns = Namespace::new(&st);
+        let ns = Namespace::new(&st).unwrap();
         let exprs = gather_constraint_expr(&ns, &st).unwrap();
         let scope = Scope::root().schema("test_schema");
         let person = Path::entity(&scope, "person");
@@ -506,7 +506,7 @@ mod tests {
     #[test]
     fn gather_constraint_expr_person_and() {
         let st = ast::SyntaxTree::parse(PERSON_AND).unwrap();
-        let ns = Namespace::new(&st);
+        let ns = Namespace::new(&st).unwrap();
         let exprs = gather_constraint_expr(&ns, &st).unwrap();
         let scope = Scope::root().schema("test_schema");
         let person = Path::entity(&scope, "person");
@@ -530,7 +530,7 @@ mod tests {
     #[test]
     fn gather_constraint_expr_person_and_separate() {
         let st = ast::SyntaxTree::parse(PERSON_AND_SEPARATE).unwrap();
-        let ns = Namespace::new(&st);
+        let ns = Namespace::new(&st).unwrap();
         let exprs = gather_constraint_expr(&ns, &st).unwrap();
         let scope = Scope::root().schema("test_schema");
         let person = Path::entity(&scope, "person");
@@ -554,7 +554,7 @@ mod tests {
     #[test]
     fn constraint_oneof() {
         let st = ast::SyntaxTree::parse(PET).unwrap();
-        let ns = Namespace::new(&st);
+        let ns = Namespace::new(&st).unwrap();
         let c = Constraints::new(&ns, &st).unwrap();
         let scope = Scope::root().schema("test_schema");
         assert_eq!(
@@ -574,7 +574,7 @@ mod tests {
     #[test]
     fn supertype_of_oneof() {
         let st = ast::SyntaxTree::parse(SUPERTYPE_OF).unwrap();
-        let ns = Namespace::new(&st);
+        let ns = Namespace::new(&st).unwrap();
         let c = Constraints::new(&ns, &st).unwrap();
         let scope = Scope::root().schema("test_schema");
         assert_eq!(
@@ -593,7 +593,7 @@ mod tests {
     #[test]
     fn supertype_of_andor() {
         let st = ast::SyntaxTree::parse(PERSON_ANDOR).unwrap();
-        let ns = Namespace::new(&st);
+        let ns = Namespace::new(&st).unwrap();
         let c = Constraints::new(&ns, &st).unwrap();
         let scope = Scope::root().schema("test_schema");
         assert_eq!(
@@ -613,7 +613,7 @@ mod tests {
     #[test]
     fn supertype_of_and() {
         let st = ast::SyntaxTree::parse(PERSON_AND).unwrap();
-        let ns = Namespace::new(&st);
+        let ns = Namespace::new(&st).unwrap();
         let c = Constraints::new(&ns, &st).unwrap();
         let scope = Scope::root().schema("test_schema");
         assert_eq!(
@@ -634,7 +634,7 @@ mod tests {
     #[test]
     fn default_constraint() {
         let st = ast::SyntaxTree::parse(PERSON_DEFAULT).unwrap();
-        let ns = Namespace::new(&st);
+        let ns = Namespace::new(&st).unwrap();
         let c = Constraints::new(&ns, &st).unwrap();
         let scope = Scope::root().schema("test_schema");
         assert_eq!(

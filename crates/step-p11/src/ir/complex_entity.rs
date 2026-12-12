@@ -76,12 +76,7 @@ impl PartialComplexEntity {
     pub fn as_path(&self, ns: &Namespace) -> Result<Vec<Path>, SemanticError> {
         self.indices
             .iter()
-            .map(|&index| {
-                ns.ast
-                    .get(index)
-                    .map(|(path, _ast)| path.clone())
-                    .ok_or(SemanticError::InvalidNamespaceIndex { index })
-            })
+            .map(|&index| ns.at(index).map(|(path, _ast)| path.clone()))
             .collect()
     }
 }
@@ -530,10 +525,9 @@ mod tests {
 
     #[test]
     fn resolving_an_out_of_range_index_returns_a_semantic_error() {
-        let namespace = Namespace {
-            names: std::collections::HashMap::default(),
-            ast: Vec::new(),
-        };
+        let tree =
+            crate::ast::SyntaxTree::parse("SCHEMA empty; END_SCHEMA;").unwrap();
+        let namespace = Namespace::new(&tree).unwrap();
         assert!(matches!(
             Instantiables::single(7).as_path(&namespace),
             Err(SemanticError::InvalidNamespaceIndex { index: 7 })

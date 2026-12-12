@@ -110,7 +110,11 @@ use serde::{
     Deserialize,
     de::{self, IntoDeserializer, VariantAccess},
 };
-use std::{collections::HashMap, fmt, marker::PhantomData};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt,
+    marker::PhantomData,
+};
 
 /// Trait for resolving a reference through entity id
 pub trait IntoOwned: Clone + 'static {
@@ -120,15 +124,57 @@ pub trait IntoOwned: Clone + 'static {
     /// # Errors
     /// Returns an error when a referenced entity is missing or cannot be
     /// converted to its owned representation.
-    fn into_owned(self, table: &Self::Table) -> Result<Self::Owned>;
+    fn into_owned(self, table: &Self::Table) -> Result<Self::Owned> {
+        self.into_owned_with(table, &mut ResolutionContext::default())
+    }
+
+    /// Resolve within the current traversal rather than starting a new one.
+    ///
+    /// # Errors
+    /// Returns an error for a missing, cyclic or otherwise invalid reference.
+    fn into_owned_with(
+        self,
+        table: &Self::Table,
+        context: &mut ResolutionContext,
+    ) -> Result<Self::Owned>;
 }
 
 impl<T: IntoOwned> IntoOwned for Vec<T> {
     type Owned = Vec<T::Owned>;
     type Table = T::Table;
 
-    fn into_owned(self, table: &Self::Table) -> Result<Self::Owned> {
-        self.into_iter().map(|x| x.into_owned(table)).collect()
+    fn into_owned_with(
+        self,
+        table: &Self::Table,
+        context: &mut ResolutionContext,
+    ) -> Result<Self::Owned> {
+        self.into_iter()
+            .map(|x| x.into_owned_with(table, context))
+            .collect()
+    }
+}
+
+/// Active entity IDs on a single owned-value resolution path.
+///
+/// IDs are removed when unwinding the path, so sharing a referenced entity
+/// between siblings is legal while an actual back edge is an error.
+#[derive(Debug, Default)]
+pub struct ResolutionContext {
+    active: HashSet<u64>,
+}
+
+impl ResolutionContext {
+    fn resolve<T>(
+        &mut self,
+        id: u64,
+        resolve: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        if !self.active.insert(id) {
+            return Err(Error::CyclicEntityReference(id));
+        }
+        let result = resolve(self);
+        self.active.remove(&id);
+        result
     }
 }
 
@@ -150,7 +196,21 @@ pub trait EntityTable<T: Holder<Table = Self>> {
     /// # Errors
     /// Returns an error when a referenced entity is missing or cannot be
     /// converted to its owned representation.
-    fn get_owned(&self, entity_id: u64) -> Result<T::Owned>;
+    fn get_owned(&self, entity_id: u64) -> Result<T::Owned> {
+        self.resolve_entity(entity_id, &mut ResolutionContext::default())?
+            .ok_or(Error::UnknownEntity(entity_id))
+    }
+
+    /// Resolve an entity using the active traversal. A missing ID in this
+    /// particular table is distinct from a failure while decoding a match.
+    ///
+    /// # Errors
+    /// Returns an error if an existing entity cannot be resolved.
+    fn resolve_entity(
+        &self,
+        entity_id: u64,
+        context: &mut ResolutionContext,
+    ) -> Result<Option<T::Owned>>;
 
     /// Get owned entities as an iterator
     fn owned_iter<'table>(
@@ -194,19 +254,24 @@ pub trait TableInit: Default {
 /// # Errors
 /// Returns an error when a referenced entity is missing or cannot be converted
 /// to its owned representation.
-pub fn get_owned<T, Table>(
+pub fn resolve_entity<T, Table>(
     table: &Table,
     map: &HashMap<u64, T, impl std::hash::BuildHasher>,
     entity_id: u64,
-) -> Result<T::Owned>
+    context: &mut ResolutionContext,
+) -> Result<Option<T::Owned>>
 where
     T: Holder<Table = Table>,
     Table: EntityTable<T>,
 {
-    map.get(&entity_id).map_or_else(
-        || Err(Error::UnknownEntity(entity_id)),
-        |holder| holder.clone().into_owned(table),
-    )
+    let Some(holder) = map.get(&entity_id) else {
+        return Ok(None);
+    };
+    context
+        .resolve(entity_id, |context| {
+            holder.clone().into_owned_with(table, context)
+        })
+        .map(Some)
 }
 
 pub fn owned_iter<'table, T, Table>(
@@ -217,11 +282,11 @@ where
     T: Holder<Table = Table>,
     Table: EntityTable<T>,
 {
-    Box::new(
-        map.values()
-            .cloned()
-            .map(move |value| value.into_owned(table)),
-    )
+    Box::new(map.iter().map(move |(&id, holder)| {
+        ResolutionContext::default().resolve(id, |context| {
+            holder.clone().into_owned_with(table, context)
+        })
+    }))
 }
 
 /// Helper function to implement `TableInit` trait
@@ -265,13 +330,19 @@ where
     /// -------
     /// - if table lookup failed, i.e. unknown entity id not registered in the
     ///   table
-    fn into_owned(self, table: &Self::Table) -> Result<T::Owned> {
+    fn into_owned_with(
+        self,
+        table: &Self::Table,
+        context: &mut ResolutionContext,
+    ) -> Result<T::Owned> {
         match self {
             Self::Ref(id) => match id {
-                Name::Entity(id) => table.get_owned(id),
+                Name::Entity(id) => table
+                    .resolve_entity(id, context)?
+                    .ok_or(Error::UnknownEntity(id)),
                 reference => Err(Error::UnsupportedReference(reference)),
             },
-            Self::Owned(a) => a.into_owned(table),
+            Self::Owned(a) => a.into_owned_with(table, context),
         }
     }
 }

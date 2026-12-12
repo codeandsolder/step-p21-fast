@@ -121,3 +121,26 @@ fn whole_exchange_rejects_unconsumed_input() {
     let input = format!("{STEP} /* trailing comment */ \n \t");
     assert!(parse(&input).is_ok());
 }
+
+#[test]
+fn complete_parse_entrypoints_share_separator_and_suffix_rules() {
+    let source = format!(" /* leading */ {STEP} /* trailing */ ");
+    let expected = parse(STEP).unwrap();
+    assert_eq!(parse(&source).unwrap(), expected);
+    assert_eq!(source.parse::<step_p21::ast::Exchange>().unwrap(), expected);
+    assert_eq!(
+        " /* outer */ A(1) /* tail */ "
+            .parse::<step_p21::ast::Record>()
+            .unwrap(),
+        "A(1)".parse().unwrap()
+    );
+    assert!(
+        matches!("A(1) /* separator */ garbage".parse::<step_p21::ast::Record>(),
+        Err(step_p21::error::Error::ExtraInputRemaining(suffix)) if suffix == "garbage")
+    );
+    assert!(
+        "A(1) /* unfinished"
+            .parse::<step_p21::ast::Record>()
+            .is_err()
+    );
+}

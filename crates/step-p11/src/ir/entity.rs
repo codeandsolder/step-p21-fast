@@ -120,7 +120,7 @@ mod tests {
     #[test]
     fn legalize() {
         let example = SyntaxTree::example();
-        let ns = Namespace::new(&example);
+        let ns = Namespace::new(&example).unwrap();
         let ss = Constraints::new(&ns, &example).unwrap();
         let entity = &example.schemas[0].entities[0];
         let scope =

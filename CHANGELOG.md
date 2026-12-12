@@ -4,6 +4,12 @@
   validate serialization keywords and report serialization errors separately.
 - Borrow AST strings during deserialization, preserve transparent wrappers,
   reject excess aggregate elements and decode nested named structs consistently.
+- Unify complete-input parsing across STEP entrypoints, accept legal outer
+  remarks, and reject trailing non-remark EXPRESS component input.
+- Index EXPRESS declarations by scope and name, reject duplicate declarations
+  and cyclic aliases before code generation, and make namespace access fallible.
+- Resolve entity references with an explicit active-path context, detect cycles,
+  and preserve errors from matched SELECT alternatives.
 - Make generated table appends atomic on decoding errors and duplicate IDs,
   and reject empty complex entity instances.
 

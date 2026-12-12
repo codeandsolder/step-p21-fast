@@ -67,11 +67,13 @@ macro_rules! derive_ast_from_str {
 
             fn from_str(input: &str) -> $crate::error::Result<Self> {
                 use nom::Finish;
-                let input = input.trim();
                 let (residual, record) =
-                    Ast::parse(input).finish().map_err(|err| {
+                    Ast::parse(parser::combinator::ignorable(input))
+                        .finish()
+                        .map_err(|err| {
                         $crate::error::TokenizeFailed::new(input, err)
                     })?;
+                let residual = parser::combinator::ignorable(residual);
                 if !residual.is_empty() {
                     return Err($crate::error::Error::ExtraInputRemaining(
                         residual.to_owned(),

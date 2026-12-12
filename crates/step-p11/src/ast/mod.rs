@@ -15,7 +15,7 @@ pub use schema::*;
 pub use types::*;
 
 use crate::parser::{
-    combinator::{EsprParser, many1, spaces, tuple},
+    combinator::{EsprParser, eof, many1, spaces, tuple},
     schema_decl,
 };
 use nom::Finish;
@@ -36,6 +36,22 @@ pub trait Component: Sized {
     }
 }
 
+/// Parse an entire EXPRESS component, retaining leading and trailing remarks.
+///
+/// # Errors
+/// Returns an error if the grammar does not consume all non-remark input.
+pub fn parse_component<'a, T: 'a>(
+    input: &'a str,
+    parser: impl EsprParser<'a, T>,
+) -> Result<(T, Vec<Remark>), TokenizeFailed> {
+    tuple((spaces, parser, spaces, eof))
+        .map(|(_, component, _, _)| component)
+        .parse(input)
+        .finish()
+        .map(|(_, component)| component)
+        .map_err(|error| TokenizeFailed::new(input, error))
+}
+
 #[macro_export(local_inner_macros)]
 macro_rules! derive_ast_component {
     ($component:ty, $parser:path) => {
@@ -46,13 +62,7 @@ macro_rules! derive_ast_component {
                 (Self, Vec<$crate::ast::Remark>),
                 $crate::ast::TokenizeFailed,
             > {
-                use nom::Finish;
-                let input = input.trim();
-                let (_input, parsed) =
-                    $parser(input).finish().map_err(|err| {
-                        $crate::ast::TokenizeFailed::new(input, err)
-                    })?;
-                Ok(parsed)
+                $crate::ast::parse_component(input, $parser)
             }
         }
     };
@@ -157,5 +167,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(st.remarks.len(), 6);
+    }
+}
+
+#[cfg(test)]
+mod component_tests {
+    use super::{Component, SimpleType};
+
+    #[test]
+    fn component_parsing_retains_outer_remarks_and_rejects_suffixes() {
+        let (kind, remarks) =
+            SimpleType::parse("(* before *) INTEGER (* after *)").unwrap();
+        assert_eq!(kind, SimpleType::Integer);
+        assert_eq!(remarks.len(), 2);
+        assert!(SimpleType::parse("INTEGER garbage").is_err());
+        assert!(SimpleType::parse("INTEGER (* unfinished").is_err());
     }
 }

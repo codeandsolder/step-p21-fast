@@ -63,7 +63,7 @@ impl Input {
                         // ENTITY case
                         holder_types.push(ty.into_holder()?.into());
                         holder_exprs
-                            .push(quote! { Box::new(sub.into_owned(table)?) });
+                            .push(quote! { Box::new(sub.into_owned_with(table, _resolution)?) });
                         variant_exprs.push(quote! { Box::new(owned) });
                         variant_into_exprs
                             .push(quote! { Box::new(owned.into()) });
@@ -79,7 +79,9 @@ impl Input {
                     if place_holder {
                         // *Any case
                         holder_types.push(ty.into_holder()?.into());
-                        holder_exprs.push(quote! { sub.into_owned(table)? });
+                        holder_exprs.push(
+                            quote! { sub.into_owned_with(table, _resolution)? },
+                        );
                     } else {
                         // SimpleType case
                         holder_types.push(f.ty.clone());
@@ -139,7 +141,7 @@ impl Input {
             impl #step_p21::tables::IntoOwned for #holder_ident {
                 type Owned = #ident;
                 type Table = #table;
-                fn into_owned(self, table: &Self::Table) -> #step_p21::error::Result<Self::Owned> {
+                fn into_owned_with(self, table: &Self::Table, _resolution: &mut #step_p21::tables::ResolutionContext) -> #step_p21::error::Result<Self::Owned> {
                     Ok(match self {
                         #(#holder_ident::#variants(sub) => #ident::#variants(#holder_exprs)),*
                     })
@@ -269,13 +271,13 @@ impl Input {
 
         Ok(quote! {
             impl #step_p21::tables::EntityTable<#holder_ident> for #table {
-                fn get_owned(&self, entity_id: u64) -> #step_p21::error::Result<#ident> {
+                fn resolve_entity(&self, entity_id: u64, context: &mut #step_p21::tables::ResolutionContext) -> #step_p21::error::Result<Option<#ident>> {
                     #(
-                    if let Ok(owned) = #step_p21::tables::EntityTable::<#holders>::get_owned(self, entity_id) {
-                        return Ok(#ident::#vars(#exprs));
+                    if let Some(owned) = #step_p21::tables::EntityTable::<#holders>::resolve_entity(self, entity_id, context)? {
+                        return Ok(Some(#ident::#vars(#exprs)));
                     }
                     )*
-                    Err(#step_p21::error::Error::UnknownEntity(entity_id))
+                    Ok(None)
                 }
                 fn owned_iter<'table>(&'table self) -> Box<dyn Iterator<Item = #step_p21::error::Result<#ident>> + 'table> {
                     Box::new(#itertools::chain![
