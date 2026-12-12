@@ -144,7 +144,7 @@ pub(super) fn domain_tokens(ty: &TypeRef, path: &syn::Path) -> TokenStream {
         TypeRef::Named { name, .. } => {
             let keyword = name.to_ascii_uppercase();
             let function = domain_ident(name);
-            quote!(#domain::Named(#path::tables::NamedDomain::new(#keyword, #function)))
+            quote!(#domain::Named(#path::tables::NamedDomain { keyword: #keyword, resolve: #function }))
         }
         TypeRef::Aggregate {
             kind,

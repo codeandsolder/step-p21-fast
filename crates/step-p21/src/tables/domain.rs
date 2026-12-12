@@ -87,16 +87,11 @@ pub enum Domain {
 /// schema; the resolver is an implementation detail, not part of equality.
 #[derive(Debug, Clone, Copy)]
 pub struct NamedDomain {
-    keyword: &'static str,
-    resolve: fn() -> Domain,
+    pub keyword: &'static str,
+    pub resolve: fn() -> Domain,
 }
 
 impl NamedDomain {
-    #[must_use = "the named domain describes a schema declaration"]
-    pub const fn new(keyword: &'static str, resolve: fn() -> Domain) -> Self {
-        Self { keyword, resolve }
-    }
-
     fn domain(self) -> Domain {
         (self.resolve)()
     }
