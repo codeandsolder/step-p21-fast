@@ -335,5 +335,7 @@ pub enum Literal {
     Integer(u64),
     Real(f64),
     String(String),
-    Logial(Logical),
+    Logical(Logical),
+    /// A binary literal, in most-significant-bit-first order.
+    Binary(Box<[bool]>),
 }

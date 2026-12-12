@@ -102,16 +102,43 @@ impl Enumeration {
     fn emit(&self, tokens: &mut TokenStream, supports_eq: bool) {
         let eq = supports_eq.then(|| quote! { #[derive(Eq)] });
         let id = format_ident!("{}", &self.id.to_pascal_case());
-        let items: Vec<_> = self
+        let wire_names: Vec<_> = self
             .items
             .iter()
-            .map(|i| format_ident!("{}", i.to_pascal_case()))
+            .map(|name| name.to_ascii_uppercase())
+            .collect();
+        let bases: Vec<_> = self
+            .items
+            .iter()
+            .map(|name| name.to_pascal_case())
+            .collect();
+        let reserved: std::collections::HashSet<_> =
+            bases.iter().map(String::as_str).collect();
+        let mut used = std::collections::HashSet::new();
+        let items: Vec<_> = bases
+            .iter()
+            .enumerate()
+            .map(|(index, base)| {
+                if used.insert(base.clone()) {
+                    return format_ident!("{base}");
+                }
+                let mut suffix = index + 1;
+                loop {
+                    let candidate = format!("{base}Variant{suffix}");
+                    if !reserved.contains(candidate.as_str())
+                        && used.insert(candidate.clone())
+                    {
+                        break format_ident!("{candidate}");
+                    }
+                    suffix += 1;
+                }
+            })
             .collect();
         tokens.append_all(quote! {
-            #[derive(Debug, Clone, PartialEq, ::serde::Deserialize)]
+            #[derive(Debug, Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
             #eq
             pub enum #id {
-                #( #items ),*
+                #( #[serde(rename = #wire_names)] #items ),*
             }
         });
     }

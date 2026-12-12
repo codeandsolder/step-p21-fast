@@ -37,7 +37,10 @@ pub enum Domain {
         width: Option<usize>,
         fixed: bool,
     },
-    Enumeration(&'static str),
+    Enumeration {
+        name: &'static str,
+        members: &'static [&'static str],
+    },
     Optional(&'static Self),
     Aggregate {
         kind: AggregateKind,
@@ -88,10 +91,16 @@ impl Domain {
                 }
                 Ok(key.then_some(ValueKey::Binary(binary)))
             }
-            Self::Enumeration(name) => {
+            Self::Enumeration { name, members } => {
                 let Parameter::Enumeration(value) = value else {
                     return Err(Error::DomainShape("enumeration"));
                 };
+                if !members.contains(&value.as_str()) {
+                    return Err(Error::UnknownEnumerationMember {
+                        enumeration: name,
+                        member: value.clone(),
+                    });
+                }
                 Ok(key.then_some(ValueKey::EnumMember(name, value)))
             }
             Self::Optional(inner) => {

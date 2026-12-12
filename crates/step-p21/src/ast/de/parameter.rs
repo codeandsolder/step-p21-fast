@@ -1,6 +1,5 @@
 use super::{RecordDeserializer, record::deserialize_named_struct};
 use crate::ast::Parameter;
-use inflector::Inflector;
 use serde::{
     de::{self, IntoDeserializer},
     forward_to_deserialize_any,
@@ -38,7 +37,9 @@ impl<'de> de::Deserializer<'de> for &'de Parameter {
                 Err(crate::error::Error::UnexpectedDerivedParameter)
             }
             Parameter::Enumeration(variant) => {
-                visitor.visit_enum(variant.to_pascal_case().into_deserializer())
+                visitor.visit_enum(de::value::BorrowedStrDeserializer::<
+                    Self::Error,
+                >::new(variant))
             }
         }
     }
@@ -120,10 +121,11 @@ impl<'de> de::Deserializer<'de> for &'de Parameter {
     {
         if let Parameter::Enumeration(variant) = self {
             match variant.as_str() {
-                "T" | "TRUE" => visitor.visit_bool(true),
-                "F" | "FALSE" => visitor.visit_bool(false),
-                _ => visitor
-                    .visit_enum(variant.to_pascal_case().into_deserializer()),
+                "T" => visitor.visit_bool(true),
+                "F" => visitor.visit_bool(false),
+                _ => Err(crate::error::Error::DomainShape(
+                    "BOOLEAN (.T. or .F.)",
+                )),
             }
         } else {
             self.deserialize_any(visitor)

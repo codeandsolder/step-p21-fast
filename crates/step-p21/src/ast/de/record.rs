@@ -181,7 +181,7 @@ impl<'de> de::Deserializer<'de> for RecordValue<'de> {
 
     forward_to_deserialize_any! {
         i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-        bytes byte_buf seq tuple tuple_struct map enum identifier ignored_any
+        bytes byte_buf seq tuple tuple_struct map identifier ignored_any
     }
 
     fn deserialize_any<V: de::Visitor<'de>>(
@@ -236,6 +236,22 @@ impl<'de> de::Deserializer<'de> for RecordValue<'de> {
             fields,
             visitor,
         )
+    }
+
+    fn deserialize_enum<V: de::Visitor<'de>>(
+        self,
+        name: &'static str,
+        variants: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        if let Parameter::List(values) = &self.0.parameter
+            && let [value] = values.as_slice()
+        {
+            return de::Deserializer::deserialize_enum(
+                value, name, variants, visitor,
+            );
+        }
+        Err(de::Error::custom("expected one enumeration parameter"))
     }
 
     fn deserialize_newtype_struct<V: de::Visitor<'de>>(

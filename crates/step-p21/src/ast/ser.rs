@@ -2,7 +2,6 @@ use crate::{
     ast::{Parameter, Record},
     error::{Error, Result},
 };
-use inflector::Inflector;
 use serde::ser;
 
 /// Serialize a struct into a STEP [Record].
@@ -52,7 +51,7 @@ impl ser::Serializer for ParameterSerializer {
 
     fn serialize_bool(self, value: bool) -> Result<Parameter> {
         Ok(Parameter::Enumeration(
-            if value { "TRUE" } else { "FALSE" }.to_owned(),
+            if value { "T" } else { "F" }.to_owned(),
         ))
     }
 
@@ -141,9 +140,8 @@ impl ser::Serializer for ParameterSerializer {
         _variant_index: u32,
         variant: &'static str,
     ) -> Result<Parameter> {
-        let keyword = variant.to_screaming_snake_case();
-        validate_keyword(&keyword)?;
-        Ok(Parameter::Enumeration(keyword))
+        validate_keyword(variant)?;
+        Ok(Parameter::Enumeration(variant.to_owned()))
     }
 
     fn serialize_newtype_struct<T: ?Sized + ser::Serialize>(
@@ -350,6 +348,7 @@ mod tests {
 
     #[derive(Serialize)]
     enum Shape {
+        #[serde(rename = "SOLID_BODY")]
         SolidBody,
     }
 
@@ -371,7 +370,7 @@ mod tests {
             record.parameter,
             crate::ast::Parameter::List(vec![
                 crate::ast::Parameter::Enumeration("SOLID_BODY".to_owned()),
-                crate::ast::Parameter::Enumeration("TRUE".to_owned()),
+                crate::ast::Parameter::Enumeration("T".to_owned()),
             ])
         );
     }
@@ -395,7 +394,7 @@ mod tests {
         assert_eq!(
             record,
             crate::ast::Record::from_str(
-                "ENCLOSING(WITH_ENUM((.SOLID_BODY.,.TRUE.)))"
+                "ENCLOSING(WITH_ENUM((.SOLID_BODY.,.T.)))"
             )
             .unwrap()
         );
@@ -486,9 +485,7 @@ mod tests {
             last: None,
         };
         let expected: crate::ast::Record =
-            "AGGREGATES(7,(),((1,2),(),(3)),(4,.FALSE.),$)"
-                .parse()
-                .unwrap();
+            "AGGREGATES(7,(),((1,2),(),(3)),(4,.F.),$)".parse().unwrap();
         let actual = to_record(&original).unwrap();
         assert_eq!(actual, expected);
         assert_eq!(Aggregates::deserialize(&actual).unwrap(), original);

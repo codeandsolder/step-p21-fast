@@ -15,13 +15,42 @@ use crate::ast::{Literal, Logical};
 /// Returns a parse error if the input does not satisfy the corresponding
 /// EXPRESS grammar production.
 pub fn literal(input: &str) -> ParseResult<'_, Literal> {
-    // FIXME binary_literal,
     alt((
-        logical_literal.map(Literal::Logial),
+        logical_literal.map(Literal::Logical),
+        binary_literal.map(Literal::Binary),
         numeric_literal,
         string_literal.map(Literal::String),
     ))
     .parse(input)
+}
+
+/// Parse an EXPRESS binary literal: percent followed by one or more bits.
+///
+/// # Errors
+/// Returns an error for an empty or malformed binary literal.
+pub fn binary_literal(input: &str) -> ParseResult<'_, Box<[bool]>> {
+    fn raw(input: &str) -> super::combinator::RawParseResult<'_, Box<[bool]>> {
+        let (rest, _) = nom::character::complete::char('%')(input)?;
+        let (rest, bits) = nom::bytes::complete::take_while1(|ch: char| {
+            matches!(ch, '0' | '1')
+        })(rest)?;
+        if rest
+            .as_bytes()
+            .first()
+            .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+        {
+            return Err(nom::Err::Failure(nom_language::error::VerboseError {
+                errors: vec![(
+                    input,
+                    nom_language::error::VerboseErrorKind::Context(
+                        "invalid binary literal",
+                    ),
+                )],
+            }));
+        }
+        Ok((rest, bits.bytes().map(|byte| byte == b'1').collect()))
+    }
+    remarked(raw).parse(input)
 }
 
 fn numeric_literal(input: &str) -> ParseResult<'_, Literal> {
@@ -151,6 +180,22 @@ mod tests {
         assert!(super::literal("18446744073709551616").is_err());
         assert!(super::literal("1.0e999").is_err());
         assert!(super::literal("NaN").is_err());
+    }
+
+    #[test]
+    fn binary_literals_preserve_each_leading_zero() {
+        use crate::ast::Literal;
+        let (rest, (value, _)) = super::literal("%00101;").unwrap();
+        assert_eq!(rest, ";");
+        assert_eq!(
+            value,
+            Literal::Binary(Box::new([false, false, true, false, true]))
+        );
+        for invalid in ["%", "%2", "%012", "%1x", "%1_0"] {
+            assert!(super::literal(invalid).is_err(), "{invalid}");
+        }
+        let source = "SCHEMA s; CONSTANT mask : BINARY(5) := %00101; END_CONSTANT; END_SCHEMA;";
+        assert!(crate::ast::SyntaxTree::parse(source).is_ok());
     }
 
     #[test]
