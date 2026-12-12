@@ -126,6 +126,12 @@ impl Expression {
         }
     }
 
+    /// Exact unsigned integer literal; negative values use a unary operator.
+    #[must_use = "the constructed integer literal expression must be used"]
+    pub const fn integer(value: u64) -> Self {
+        Self::Literal(Literal::Integer(value))
+    }
+
     /// Real value literal
     #[must_use = "the constructed real literal expression must be used"]
     pub const fn real(value: f64) -> Self {
@@ -326,6 +332,7 @@ pub enum Logical {
 
 #[derive(Debug, Clone, PartialEq, From)]
 pub enum Literal {
+    Integer(u64),
     Real(f64),
     String(String),
     Logial(Logical),

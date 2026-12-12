@@ -148,10 +148,19 @@ impl ser::Serializer for ParameterSerializer {
 
     fn serialize_newtype_struct<T: ?Sized + ser::Serialize>(
         self,
-        _name: &'static str,
+        name: &'static str,
         value: &T,
     ) -> Result<Parameter> {
-        value.serialize(self)
+        let parameter = value.serialize(self)?;
+        if name == crate::primitive::BINARY_MARKER {
+            let Parameter::String(text) = parameter else {
+                return Err(Error::UnsupportedSerialization(
+                    "invalid binary representation",
+                ));
+            };
+            return text.parse().map(Parameter::Binary).map_err(Error::from);
+        }
+        Ok(parameter)
     }
 
     fn serialize_newtype_variant<T: ?Sized + ser::Serialize>(

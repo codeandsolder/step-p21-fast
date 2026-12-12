@@ -10,15 +10,26 @@ pub(super) fn domain_ident(name: &str) -> syn::Ident {
 }
 
 pub(super) fn simple_domain(ty: SimpleType, path: &syn::Path) -> TokenStream {
-    if let SimpleType::String_ {
-        width_spec: Some(spec),
-    } = ty
-    {
-        let width = spec.width;
-        let fixed = spec.fixed;
-        quote!(#path::tables::Domain::String { width: #width, fixed: #fixed })
-    } else {
-        quote!(#path::tables::Domain::Unconstrained)
+    match ty {
+        SimpleType::String_ {
+            width_spec: Some(spec),
+        } => {
+            let width = spec.width;
+            let fixed = spec.fixed;
+            quote!(#path::tables::Domain::String { width: #width, fixed: #fixed })
+        }
+        SimpleType::Binary { width_spec } => {
+            let width = width_spec.map_or_else(
+                || quote!(None),
+                |spec| {
+                    let width = spec.width;
+                    quote!(Some(#width))
+                },
+            );
+            let fixed = width_spec.is_some_and(|spec| spec.fixed);
+            quote!(#path::tables::Domain::Binary { width: #width, fixed: #fixed })
+        }
+        _ => quote!(#path::tables::Domain::Unconstrained),
     }
 }
 

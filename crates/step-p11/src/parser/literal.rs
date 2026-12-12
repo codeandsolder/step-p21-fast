@@ -1,65 +1,49 @@
 use super::{
     basis::{encoded_string_literal, simple_string_literal},
-    combinator::{
-        EsprParser, ParseResult, alt, not, peek, remarked, tag, tuple, value,
-    },
+    combinator::{EsprParser, ParseResult, alt, remarked, tag, value},
 };
 use crate::ast::{Literal, Logical};
 
 /// 251 literal = `binary_literal` | [`logical_literal`] | [`real_literal`] |
 /// [`string_literal`] .
 ///
-/// Integer value, e.g. `23`, will be recognized as a real number `23.0`.
-/// Use [`integer_literal`] if you wish to parse it as an integer.
-///
-/// # Errors
+/// Integer literals retain their exact integer representation. Unary signs
+/// belong to expressions; fractional or exponential reals require a decimal
+/// point.
+////// # Errors
 /// Returns a parse error if the input does not satisfy the corresponding
 /// EXPRESS grammar production.
 pub fn literal(input: &str) -> ParseResult<'_, Literal> {
     // FIXME binary_literal,
     alt((
         logical_literal.map(Literal::Logial),
-        real_literal.map(Literal::Real),
+        numeric_literal,
         string_literal.map(Literal::String),
     ))
     .parse(input)
 }
 
+fn numeric_literal(input: &str) -> ParseResult<'_, Literal> {
+    let (rest, _) = nom::character::complete::digit1(input)?;
+    if rest.starts_with('.') {
+        real_literal.map(Literal::Real).parse(input)
+    } else {
+        integer_literal.map(Literal::Integer).parse(input)
+    }
+}
+
 /// 255 `logical_literal` = `FALSE` | `TRUE` | `UNKNOWN` .
-///
-/// The keyword must be followed by something that cannot continue an
-/// identifier, or `FALSE_POSITIVE` would tokenize as `FALSE` plus a stray
-/// `_POSITIVE`. An EXPRESS `simple_id` continues with a letter, a digit **or an
-/// underscore**, so all three have to be excluded -- guarding against letters
-/// alone left identifiers like `TRUE_NORTH`, `TRUE2` and `UNKNOWN_9`
-/// unparsable.
 ///
 /// # Errors
 /// Returns a parse error if the input does not satisfy the corresponding
 /// EXPRESS grammar production.
 pub fn logical_literal(input: &str) -> ParseResult<'_, Logical> {
-    tuple((
-        alt((
-            value(Logical::True, tag("TRUE")),
-            value(Logical::False, tag("FALSE")),
-            value(Logical::Unknown, tag("UNKNOWN")),
-        )),
-        peek(not(remarked(identifier_continuation))),
+    alt((
+        value(Logical::True, tag("TRUE")),
+        value(Logical::False, tag("FALSE")),
+        value(Logical::Unknown, tag("UNKNOWN")),
     ))
-    .map(|(logical, _boundary)| logical)
     .parse(input)
-}
-
-/// One or more characters that may continue an EXPRESS `simple_id`.
-///
-/// A plain `fn` rather than a `take_while1` closure because the combinators it
-/// feeds require `Clone`, which the closure is not.
-fn identifier_continuation(
-    input: &str,
-) -> nom::IResult<&str, &str, nom_language::error::VerboseError<&str>> {
-    nom::bytes::complete::take_while1(|c: char| c.is_alphanumeric() || c == '_')(
-        input,
-    )
 }
 
 /// 141 `integer_literal` = digits .
@@ -94,7 +78,35 @@ pub fn integer_literal(input: &str) -> ParseResult<'_, u64> {
 /// Returns a parse error if the input does not satisfy the corresponding
 /// EXPRESS grammar production.
 pub fn real_literal(input: &str) -> ParseResult<'_, f64> {
-    remarked(nom::number::complete::double).parse(input)
+    let (rest, _) = nom::character::complete::digit1(input)?;
+    let (remaining, value) = if rest.starts_with('.') {
+        nom::number::complete::double(input)?
+    } else {
+        // The REAL grammar also admits a plain integer token. Do not
+        // consume an exponent without the mandatory decimal point.
+        let token = &input[..input.len() - rest.len()];
+        (
+            rest,
+            token.parse::<f64>().map_err(|_| invalid_numeric(input))?,
+        )
+    };
+    if !value.is_finite() {
+        return Err(invalid_numeric(input));
+    }
+    Ok((remaining, (value, Vec::new())))
+}
+
+fn invalid_numeric(
+    input: &str,
+) -> nom::Err<nom_language::error::VerboseError<&str>> {
+    nom::Err::Failure(nom_language::error::VerboseError {
+        errors: vec![(
+            input,
+            nom_language::error::VerboseErrorKind::Context(
+                "invalid or nonfinite numeric literal",
+            ),
+        )],
+    })
 }
 
 /// 310 `string_literal` = `simple_string_literal` | `encoded_string_literal` .
@@ -124,6 +136,21 @@ mod tests {
     }
 
     use nom::Finish;
+
+    #[test]
+    fn integers_are_not_rounded_to_real_values() {
+        use crate::ast::Literal;
+        for value in [0_u64, 9_007_199_254_740_993, u64::MAX] {
+            assert_eq!(
+                super::literal(&value.to_string()).unwrap().1.0,
+                Literal::Integer(value)
+            );
+        }
+        assert_eq!(super::literal("1.0").unwrap().1.0, Literal::Real(1.0));
+        assert!(super::literal("18446744073709551616").is_err());
+        assert!(super::literal("1.0e999").is_err());
+        assert!(super::literal("NaN").is_err());
+    }
 
     #[test]
     fn integer_literal() {

@@ -26,6 +26,9 @@ impl<'de> de::Deserializer<'de> for &'de Parameter {
             Parameter::Integer(val) => visitor.visit_i64(*val),
             Parameter::Real(val) => visitor.visit_f64(*val),
             Parameter::String(val) => visitor.visit_borrowed_str(val),
+            Parameter::Binary(_) => {
+                Err(crate::error::Error::DomainShape("BINARY newtype"))
+            }
             Parameter::List(params) => {
                 SeqDeserializer::new(params).visit(visitor)
             }
@@ -64,6 +67,12 @@ impl<'de> de::Deserializer<'de> for &'de Parameter {
     where
         V: de::Visitor<'de>,
     {
+        if name == crate::primitive::BINARY_MARKER {
+            if let Parameter::Binary(binary) = self {
+                return visitor.visit_seq(BinaryAccess { binary, state: 0 });
+            }
+            return Err(crate::error::Error::DomainShape("binary"));
+        }
         if name == crate::primitive::ATTRIBUTE_VALUE_MARKER
             && matches!(self, Parameter::Omitted)
         {
@@ -130,6 +139,39 @@ impl<'de> de::Deserializer<'de> for &'de Parameter {
         } else {
             visitor.visit_some(self)
         }
+    }
+}
+
+struct BinaryAccess<'a> {
+    binary: &'a crate::primitive::Binary,
+    state: u8,
+}
+
+impl<'de> de::SeqAccess<'de> for BinaryAccess<'_> {
+    type Error = crate::error::Error;
+
+    fn next_element_seed<T: de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: T,
+    ) -> Result<Option<T::Value>, Self::Error> {
+        let state = self.state;
+        if state >= 2 {
+            return Ok(None);
+        }
+        self.state += 1;
+        if state == 0 {
+            seed.deserialize(self.binary.bit_len().into_deserializer())
+                .map(Some)
+        } else {
+            seed.deserialize(de::value::SeqDeserializer::new(
+                self.binary.bytes().iter().copied(),
+            ))
+            .map(Some)
+        }
+    }
+
+    fn size_hint(&self) -> Option<usize> {
+        Some(usize::from(2 - self.state))
     }
 }
 

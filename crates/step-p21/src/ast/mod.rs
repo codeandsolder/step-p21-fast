@@ -482,6 +482,7 @@ derive_ast_from_str!(DataSection, parser::exchange::data_section);
 ///
 /// | Parameter   | serde data model |
 /// |:------------|:-----------------|
+/// | Binary      | binary newtype |
 /// | Integer     | i64              |
 /// | Real        | f64              |
 /// | String      | string           |
@@ -564,6 +565,9 @@ pub enum Parameter {
         keyword: Box<str>,
         parameter: Box<Self>,
     },
+
+    /// Bit string, including non-byte-aligned values.
+    Binary(crate::primitive::Binary),
 
     /// Signed integer
     ///

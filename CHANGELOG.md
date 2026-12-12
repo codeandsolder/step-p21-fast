@@ -1,5 +1,12 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Support packed EXPRESS BINARY values, arbitrary bit lengths and Part 21
+  hexadecimal encoding; validate bit widths and significant padding.
+- Preserve exact EXPRESS integer literals and evaluate static bounds without
+  floating-point rounding; reject out-of-range constant bounds.
+- Decode EXPRESS encoded string literals as four-byte Unicode character codes
+  and doubled apostrophes as a single character.
+
 - Preserve aggregate kind, static bounds, uniqueness and optional ARRAY slots
   in EXPRESS IR; validate cardinalities and nested domains during hydration.
   Dynamic bounds report a typed unsupported-evaluation error.

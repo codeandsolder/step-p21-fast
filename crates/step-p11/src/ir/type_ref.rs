@@ -31,44 +31,69 @@ pub enum BoundValue {
 }
 
 impl BoundValue {
-    fn from_expression(expr: &ast::Expression) -> Self {
+    fn from_expression(expr: &ast::Expression) -> Result<Self, SemanticError> {
         use ast::{BuiltInConstant, Expression, QualifiableFactor};
         if matches!(expr, Expression::QualifiableFactor { factor: QualifiableFactor::BuiltInConstant(BuiltInConstant::Indeterminate), qualifiers } if qualifiers.is_empty())
         {
-            Self::Unbounded
-        } else if let Some(value) = integer_expression(expr) {
-            Self::Integer(value)
+            Ok(Self::Unbounded)
+        } else if let Some(value) = integer_expression(expr)? {
+            i64::try_from(value)
+                .map(Self::Integer)
+                .map_err(|_| invalid_bound(expr))
         } else {
-            Self::Dynamic(format!("{expr:?}"))
+            Ok(Self::Dynamic(format!("{expr:?}")))
         }
     }
 }
 
-fn integer_expression(expr: &ast::Expression) -> Option<i64> {
+fn invalid_bound(expr: &ast::Expression) -> SemanticError {
+    SemanticError::UnsupportedConstruct {
+        context: "aggregate bound integer evaluation",
+        detail: format!("{expr:?}"),
+    }
+}
+
+fn integer_expression(
+    expr: &ast::Expression,
+) -> Result<Option<i128>, SemanticError> {
     use ast::{BinaryOperator, Expression, Literal, UnaryOperator};
+    let checked = |value: Option<i128>| {
+        value.map(Some).ok_or_else(|| invalid_bound(expr))
+    };
     match expr {
-        Expression::Literal(Literal::Real(value)) => {
-            value.to_string().parse().ok()
+        Expression::Literal(Literal::Integer(value)) => {
+            Ok(Some(i128::from(*value)))
         }
-        Expression::Unary { op, arg } => match op {
-            UnaryOperator::Plus => integer_expression(arg),
-            UnaryOperator::Minus => integer_expression(arg)?.checked_neg(),
-            UnaryOperator::Not => None,
-        },
-        Expression::Binary { op, arg1, arg2 } => {
-            let lhs = integer_expression(arg1)?;
-            let rhs = integer_expression(arg2)?;
+        Expression::Literal(_) => Err(invalid_bound(expr)),
+        Expression::Unary { op, arg } => {
+            let Some(value) = integer_expression(arg)? else {
+                return Ok(None);
+            };
             match op {
-                BinaryOperator::Add => lhs.checked_add(rhs),
-                BinaryOperator::Sub => lhs.checked_sub(rhs),
-                BinaryOperator::Mul => lhs.checked_mul(rhs),
-                BinaryOperator::Power => {
-                    lhs.checked_pow(u32::try_from(rhs).ok()?)
-                }
-                _ => None,
+                UnaryOperator::Plus => Ok(Some(value)),
+                UnaryOperator::Minus => checked(value.checked_neg()),
+                UnaryOperator::Not => Err(invalid_bound(expr)),
             }
         }
-        _ => None,
+        Expression::Binary { op, arg1, arg2 } => {
+            let (Some(lhs), Some(rhs)) =
+                (integer_expression(arg1)?, integer_expression(arg2)?)
+            else {
+                return Ok(None);
+            };
+            match op {
+                BinaryOperator::Add => checked(lhs.checked_add(rhs)),
+                BinaryOperator::Sub => checked(lhs.checked_sub(rhs)),
+                BinaryOperator::Mul => checked(lhs.checked_mul(rhs)),
+                BinaryOperator::Power => checked(
+                    u32::try_from(rhs)
+                        .ok()
+                        .and_then(|power| lhs.checked_pow(power)),
+                ),
+                _ => Ok(None),
+            }
+        }
+        _ => Ok(None),
     }
 }
 
@@ -78,12 +103,14 @@ pub struct Bound {
     pub upper: BoundValue,
 }
 
-impl From<&ast::Bound> for Bound {
-    fn from(bound: &ast::Bound) -> Self {
-        Self {
-            lower: BoundValue::from_expression(&bound.lower),
-            upper: BoundValue::from_expression(&bound.upper),
-        }
+impl TryFrom<&ast::Bound> for Bound {
+    type Error = SemanticError;
+
+    fn try_from(bound: &ast::Bound) -> Result<Self, Self::Error> {
+        Ok(Self {
+            lower: BoundValue::from_expression(&bound.lower)?,
+            upper: BoundValue::from_expression(&bound.upper)?,
+        })
     }
 }
 
@@ -281,7 +308,7 @@ impl Legalize for TypeRef {
                     } => (AggregateKind::Array, *unique, *optional),
                     _ => unreachable!(),
                 };
-                let bound = bound.as_ref().map(Bound::from);
+                let bound = bound.as_ref().map(Bound::try_from).transpose()?;
                 if let Some(bound) = &bound {
                     bound.validate(kind)?;
                 }
@@ -346,12 +373,46 @@ mod alias_cycle_tests {
     }
 
     #[test]
+    fn static_bounds_keep_large_integers_and_signed_minimum_exact() {
+        use super::{AggregateKind, Bound, BoundValue, TypeRef};
+        let source = "SCHEMA s; ENTITY item; a : LIST [9007199254740993:9007199254740994] OF INTEGER; b : ARRAY [-9223372036854775808:-9223372036854775807] OF INTEGER; END_ENTITY; END_SCHEMA;";
+        let tree = SyntaxTree::parse(source).unwrap();
+        let ir = IR::from_syntax_tree(&tree).unwrap();
+        let attributes = &ir.schemas[0].entities[0].attributes;
+        assert!(matches!(
+            &attributes[0].ty,
+            TypeRef::Aggregate {
+                kind: AggregateKind::List,
+                bound: Some(Bound {
+                    lower: BoundValue::Integer(9_007_199_254_740_993),
+                    upper: BoundValue::Integer(9_007_199_254_740_994)
+                }),
+                ..
+            }
+        ));
+        assert!(matches!(
+            &attributes[1].ty,
+            TypeRef::Aggregate {
+                kind: AggregateKind::Array,
+                bound: Some(Bound {
+                    lower: BoundValue::Integer(i64::MIN),
+                    upper: BoundValue::Integer(-9_223_372_036_854_775_807)
+                }),
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn invalid_static_bounds_are_semantic_errors() {
         for ty in [
             "LIST [-1:3] OF INTEGER",
             "SET [4:3] OF INTEGER",
             "BAG [?:4] OF INTEGER",
             "ARRAY [0:?] OF INTEGER",
+            "LIST [0:9223372036854775808] OF INTEGER",
+            "LIST [0:2**128] OF INTEGER",
+            "LIST [0:1.5] OF INTEGER",
         ] {
             let input = format!(
                 "SCHEMA s; ENTITY item; values : {ty}; END_ENTITY; END_SCHEMA;"

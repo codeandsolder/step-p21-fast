@@ -4,7 +4,9 @@ use crate::{
         combinator::{
             ParseResult, char_, comma_separated, parenthesized_list, tuple_,
         },
-        token::{enumeration, keyword, number, rhs_occurrence_name, string},
+        token::{
+            binary, enumeration, keyword, number, rhs_occurrence_name, string,
+        },
     },
 };
 use nom::{
@@ -79,7 +81,9 @@ fn parameter_dispatch<const FULL: bool>(
         [b'.', ..] => enumeration(input)
             .map(|(rest, value)| (rest, Parameter::Enumeration(value))),
         [b'(', ..] => list(input),
-        // Binary literals are not yet supported.
+        [b'"', ..] => {
+            binary(input).map(|(rest, value)| (rest, Parameter::Binary(value)))
+        }
         _ => Err(nom::Err::Error(ParseError::from_error_kind(
             input,
             ErrorKind::Alt,
@@ -125,7 +129,7 @@ mod tests {
 
     fn reference_untyped(input: &str) -> super::ParseResult<'_, Parameter> {
         use crate::parser::token::{
-            enumeration, integer, real, rhs_occurrence_name, string,
+            binary, enumeration, integer, real, rhs_occurrence_name, string,
         };
         use nom::{Parser, branch::alt, combinator::value};
 
@@ -134,6 +138,7 @@ mod tests {
             real.map(Parameter::Real),
             integer.map(Parameter::Integer),
             string.map(Parameter::String),
+            binary.map(Parameter::Binary),
             rhs_occurrence_name.map(Parameter::Ref),
             enumeration.map(Parameter::Enumeration),
             super::list,

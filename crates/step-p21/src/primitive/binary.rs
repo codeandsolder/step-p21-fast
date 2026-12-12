@@ -1,0 +1,179 @@
+//! EXPRESS BINARY is a bit string, not an octet string.
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+use std::fmt;
+
+pub const BINARY_MARKER: &str = "step_p21::Binary";
+
+/// Packed big-endian bit string, with unused high bits of the first byte zero.
+/// Leading zero bits are significant, including for equality and hashing.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Binary {
+    bit_len: usize,
+    bytes: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("invalid packed or Part 21 binary value")]
+pub struct InvalidBinary;
+
+impl Binary {
+    /// Construct a bit string from packed, right-aligned big-endian bytes.
+    ///
+    /// # Errors
+    /// The byte count must equal the rounded-up bit count; padding must be
+    /// zero.
+    pub fn new(bit_len: usize, bytes: Vec<u8>) -> Result<Self, InvalidBinary> {
+        if bytes.len() != bit_len.div_ceil(8) {
+            return Err(InvalidBinary);
+        }
+        let significant = bit_len % 8;
+        if significant != 0
+            && bytes.first().is_some_and(|byte| byte >> significant != 0)
+        {
+            return Err(InvalidBinary);
+        }
+        Ok(Self { bit_len, bytes })
+    }
+
+    #[must_use = "the bit count distinguishes values with leading zero bits"]
+    pub const fn bit_len(&self) -> usize {
+        self.bit_len
+    }
+
+    #[must_use = "the packed bytes contain the bit string"]
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// Parse the contents of a Part 21 binary literal, without quotes.
+    ///
+    /// # Errors
+    /// Rejects invalid hexadecimal digits, pad counts and nonzero padding.
+    pub fn from_hex(encoded: &str) -> Result<Self, InvalidBinary> {
+        let (prefix, digits) =
+            encoded.as_bytes().split_first().ok_or(InvalidBinary)?;
+        let padding = match prefix {
+            b'0'..=b'3' => usize::from(prefix - b'0'),
+            _ => return Err(InvalidBinary),
+        };
+        let bit_len = digits
+            .len()
+            .checked_mul(4)
+            .and_then(|len| len.checked_sub(padding))
+            .ok_or(InvalidBinary)?;
+        let mut bytes = Vec::with_capacity(digits.len().div_ceil(2));
+        let mut pairs = digits.chunks_exact(2);
+        // An odd number of nibbles has an implicit high zero nibble.
+        if !digits.len().is_multiple_of(2) {
+            let (first, rest) = digits.split_first().ok_or(InvalidBinary)?;
+            bytes.push(hex(*first)?);
+            pairs = rest.chunks_exact(2);
+        }
+        for pair in pairs {
+            bytes.push((hex(pair[0])? << 4) | hex(pair[1])?);
+        }
+        Self::new(bit_len, bytes)
+    }
+}
+
+fn hex(byte: u8) -> Result<u8, InvalidBinary> {
+    match byte {
+        b'0'..=b'9' => Ok(byte - b'0'),
+        b'A'..=b'F' => Ok(byte - b'A' + 10),
+        _ => Err(InvalidBinary),
+    }
+}
+
+impl fmt::Display for Binary {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let digits = self.bit_len.div_ceil(4);
+        let padding = (4 - self.bit_len % 4) % 4;
+        write!(formatter, "\"{padding}")?;
+        if let Some((first, rest)) = self.bytes.split_first() {
+            if digits.is_multiple_of(2) {
+                write!(formatter, "{first:02X}")?;
+            } else {
+                write!(formatter, "{first:X}")?;
+            }
+            for byte in rest {
+                write!(formatter, "{byte:02X}")?;
+            }
+        }
+        formatter.write_str("\"")
+    }
+}
+
+impl std::str::FromStr for Binary {
+    type Err = InvalidBinary;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let encoded = text
+            .strip_prefix('"')
+            .and_then(|value| value.strip_suffix('"'))
+            .ok_or(InvalidBinary)?;
+        Self::from_hex(encoded)
+    }
+}
+
+struct WireText<'a>(&'a Binary);
+
+impl Serialize for WireText<'_> {
+    fn serialize<S: Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self.0)
+    }
+}
+
+impl Serialize for Binary {
+    fn serialize<S: Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_newtype_struct(BINARY_MARKER, &WireText(self))
+    }
+}
+
+struct BinaryVisitor;
+
+impl<'de> de::Visitor<'de> for BinaryVisitor {
+    type Value = Binary;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a Part 21 binary bit string")
+    }
+
+    fn visit_newtype_struct<D: Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Binary, D::Error> {
+        deserializer.deserialize_str(self)
+    }
+
+    fn visit_str<E: de::Error>(self, value: &str) -> Result<Binary, E> {
+        value.parse().map_err(E::custom)
+    }
+
+    // The STEP AST can transfer packed bytes without formatting/reparsing hex.
+    fn visit_seq<A: de::SeqAccess<'de>>(
+        self,
+        mut seq: A,
+    ) -> Result<Binary, A::Error> {
+        let bit_len = seq
+            .next_element()?
+            .ok_or_else(|| de::Error::invalid_length(0, &self))?;
+        let bytes = seq
+            .next_element()?
+            .ok_or_else(|| de::Error::invalid_length(1, &self))?;
+        Binary::new(bit_len, bytes).map_err(de::Error::custom)
+    }
+}
+
+impl<'de> Deserialize<'de> for Binary {
+    fn deserialize<D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
+        deserializer.deserialize_newtype_struct(BINARY_MARKER, BinaryVisitor)
+    }
+}

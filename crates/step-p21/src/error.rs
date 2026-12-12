@@ -6,6 +6,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
+    InvalidBinary(#[from] crate::primitive::InvalidBinary),
+    #[error(transparent)]
     TokenizeFailed(#[from] TokenizeFailed),
 
     #[error("Extra input string remains behind: {0}")]
@@ -96,6 +98,13 @@ pub enum Error {
         "String contains {actual} characters, width {width}, fixed = {fixed}"
     )]
     StringWidth {
+        width: usize,
+        fixed: bool,
+        actual: usize,
+    },
+
+    #[error("Binary contains {actual} bits, width {width}, fixed = {fixed}")]
+    BinaryWidth {
         width: usize,
         fixed: bool,
         actual: usize,

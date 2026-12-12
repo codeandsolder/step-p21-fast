@@ -220,6 +220,20 @@ pub fn string(input: &str) -> ParseResult<'_, String> {
     }
 }
 
+/// Parse an EXPRESS BINARY value encoded as a quoted hexadecimal bit string.
+///
+/// # Errors
+/// Rejects invalid padding, digits or missing quotes.
+pub fn binary(input: &str) -> ParseResult<'_, crate::primitive::Binary> {
+    let (rest, _) = match_char(input, '"')?;
+    let (encoded, rest) = rest
+        .split_once('"')
+        .ok_or_else(|| numeric_error(input, "unterminated binary"))?;
+    let binary = crate::primitive::Binary::from_hex(encoded)
+        .map_err(|_| numeric_error(input, "invalid binary"))?;
+    Ok((rest, binary))
+}
+
 /// resource = `<` `UNIVERSAL_RESOURCE_IDENTIFIER` `>` .
 ///
 /// Parse as string, without validating as URI
