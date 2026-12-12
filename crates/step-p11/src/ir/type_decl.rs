@@ -1,5 +1,6 @@
 use super::{
-    Constraints, Legalize, Namespace, Scope, SemanticError, SimpleType, TypeRef,
+    Constraints, Legalize, Namespace, Scope, SemanticError, SimpleType,
+    TypeRef, namespace::Named,
 };
 use crate::ast;
 
@@ -32,6 +33,8 @@ pub struct Enumeration {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Select {
     pub id: String,
+    /// Concrete wire alternatives, with direct nested SELECT branches and
+    /// entity subtype projections flattened and deduplicated.
     pub types: Vec<TypeRef>,
 }
 
@@ -52,6 +55,58 @@ impl TypeDecl {
             Self::Enumeration(e) => &e.id,
             Self::Select(e) => &e.id,
         }
+    }
+}
+
+impl Select {
+    /// Walk direct SELECT declarations, not aliases of SELECT declarations.
+    /// An alias is a simple defined type with its own wire identity, even when
+    /// its underlying parameter is itself a typed SELECT value.
+    fn alternatives(
+        ns: &Namespace,
+        ss: &Constraints,
+        scope: &Scope,
+        names: &[String],
+        id: &str,
+    ) -> Result<Vec<TypeRef>, SemanticError> {
+        let mut pending = names
+            .iter()
+            .rev()
+            .map(|name| ns.resolve(scope, name).map(|(path, _)| path))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut visited = std::collections::HashSet::new();
+        let mut alternatives = Vec::new();
+        while let Some(path) = pending.pop() {
+            if !visited.insert(path.clone()) {
+                continue;
+            }
+            match ns.get(&path)?.0 {
+                Named::Type(ast::TypeDecl {
+                    underlying_type: ast::Type::Select { types, .. },
+                    ..
+                }) => {
+                    for name in types.iter().rev() {
+                        pending.push(ns.resolve(&path.scope, name)?.0);
+                    }
+                }
+                Named::Entity(_) => {
+                    // A reference to a subtype is also a member of its
+                    // supertype's SELECT domain. Emit the concrete
+                    // alternatives once, not one wrapper per inheritance path.
+                    pending.extend(
+                        ss.direct_subtypes(&path).iter().rev().cloned(),
+                    );
+                    alternatives.push(TypeRef::from_path(ns, ss, &path)?);
+                }
+                Named::Type(_) => {
+                    alternatives.push(TypeRef::from_path(ns, ss, &path)?);
+                }
+            }
+        }
+        if alternatives.is_empty() {
+            return Err(SemanticError::EmptySelect(id.to_owned()));
+        }
+        Ok(alternatives)
     }
 }
 
@@ -100,13 +155,7 @@ impl Legalize for TypeDecl {
                 types,
                 extensibility: _,
             } => {
-                let types = types
-                    .iter()
-                    .map(|ty| {
-                        let (path, _index) = ns.resolve(scope, ty)?;
-                        TypeRef::from_path(ns, ss, &path)
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
+                let types = Select::alternatives(ns, ss, scope, types, &id)?;
                 Self::Select(Select { id, types })
             }
             Type::Set { .. }
@@ -137,6 +186,27 @@ mod tests {
         ast::SyntaxTree,
         ir::{IR, SemanticError},
     };
+
+    #[test]
+    fn select_closure_visits_each_declaration_once_and_rejects_empty_cycles() {
+        let source = "SCHEMA s; TYPE top = SELECT (left, right); END_TYPE; TYPE left = SELECT (leaf, top); END_TYPE; TYPE right = SELECT (leaf, wrapper); END_TYPE; TYPE wrapper = left; END_TYPE; TYPE leaf = INTEGER; END_TYPE; END_SCHEMA;";
+        let tree = SyntaxTree::parse(source).unwrap();
+        let ir = IR::from_syntax_tree(&tree).unwrap();
+        let super::TypeDecl::Select(top) = &ir.schemas[0].types[0] else {
+            panic!("expected SELECT")
+        };
+        assert_eq!(top.types.len(), 2);
+        for (ty, expected) in top.types.iter().zip(["leaf", "wrapper"]) {
+            assert!(
+                matches!(ty, super::TypeRef::Named { name, .. } if name == expected)
+            );
+        }
+        let tree = SyntaxTree::parse("SCHEMA s; TYPE a = SELECT (b); END_TYPE; TYPE b = SELECT (a); END_TYPE; END_SCHEMA;").unwrap();
+        assert!(matches!(
+            IR::from_syntax_tree(&tree),
+            Err(SemanticError::EmptySelect(_))
+        ));
+    }
 
     #[test]
     fn duplicate_enumeration_labels_are_rejected_case_insensitively() {

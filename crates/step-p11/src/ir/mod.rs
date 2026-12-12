@@ -212,6 +212,9 @@ pub enum SemanticError {
     #[error("Same item ({0}) is declared multiple times")]
     DuplicatedDeclaration(Path),
 
+    #[error("SELECT {0} has no concrete wire alternatives")]
+    EmptySelect(String),
+
     #[error("Enumeration {enumeration} declares {item} more than once")]
     DuplicateEnumerationItem { enumeration: String, item: String },
 

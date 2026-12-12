@@ -47,12 +47,10 @@ fn get_owned_sup() {
 #[test]
 fn get_owned_supsup() {
     let table = Tables::from_str(EXAMPLE).unwrap();
-    let sup1 = EntityTable::<SupHolder>::get_owned(&table, 1).unwrap();
     let supsup1 = EntityTable::<SupSupHolder>::get_owned(&table, 1).unwrap();
-    assert_eq!(supsup1, SupSup::Sup(Box::new(sup1)));
-    let sup2 = EntityTable::<SupHolder>::get_owned(&table, 2).unwrap();
+    assert_eq!(supsup1, SupSup::A(Box::new(A { x: 3.34 })));
     let supsup2 = EntityTable::<SupSupHolder>::get_owned(&table, 2).unwrap();
-    assert_eq!(supsup2, SupSup::Sup(Box::new(sup2)));
+    assert_eq!(supsup2, SupSup::B(Box::new(B { y: 57 })));
     let supsup3 = EntityTable::<SupSupHolder>::get_owned(&table, 3).unwrap();
     assert_eq!(supsup3, SupSup::C(Box::new(C { z: "hoge".into() })));
 }
