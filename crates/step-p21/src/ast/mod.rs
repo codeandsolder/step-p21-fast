@@ -750,8 +750,13 @@ pub enum Parameter {
     /// use serde::Deserialize;
     /// use step_p21::ast::*;
     ///
+    /// use step_p21::primitive::AttributeValue;
     /// let p = Parameter::Omitted;
-    /// assert_eq!(Option::<i64>::deserialize(&p).unwrap(), None);
+    /// assert!(Option::<i64>::deserialize(&p).is_err());
+    /// assert_eq!(
+    ///     AttributeValue::<i64>::deserialize(&p).unwrap(),
+    ///     AttributeValue::Derived
+    /// );
     /// ```
     Omitted,
 }
