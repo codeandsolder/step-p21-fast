@@ -82,7 +82,7 @@ pub(super) fn derivations(
             &scope.popped().ok_or_else(|| invalid(&attr.expr))?,
             &attr.ty,
         )?;
-        let compiled = match ty {
+        let expression_value = match ty {
             Some(ast::SimpleType::Integer) => compiler
                 .compile(scope, &attr.expr)?
                 .unary(NumericUnary::RequireInteger, &attr.expr)?,
@@ -94,7 +94,7 @@ pub(super) fn derivations(
             }
             _ => Value::Unsupported,
         };
-        let program = match compiled {
+        let program = match expression_value {
             Value::Unsupported => {
                 DerivationProgram::Unsupported(format!("{:?}", attr.expr))
             }
