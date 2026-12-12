@@ -73,9 +73,8 @@ impl NumericValue {
     fn integer_operand(self) -> Result<i128> {
         match self {
             Self::Integer(value) => Ok(value),
-            Self::Real(bits) => format!("{:.0}", f64::from_bits(bits).trunc())
-                .parse()
-                .map_err(|_| Error::NumericEvaluation("real to integer")),
+            Self::Real(bits) => exact_integer(f64::from_bits(bits).trunc())
+                .ok_or(Error::NumericEvaluation("real to integer")),
             Self::Indeterminate => {
                 Err(Error::NumericEvaluation("indeterminate integer"))
             }
@@ -110,7 +109,7 @@ impl NumericValue {
                 if !real.is_finite() || real.fract() != 0.0 {
                     return None;
                 }
-                (format!("{real:.0}").parse::<i128>().ok()? == integer)
+                (exact_integer(real)? == integer)
                     .then_some(Self::Integer(integer))
             }
             _ => None,
@@ -210,6 +209,7 @@ impl NumericValue {
 pub enum NumericRead {
     Value,
     RealValue,
+    IntegerValue,
     SizeOf,
     Length,
     BitLength,
@@ -230,12 +230,19 @@ impl NumericRead {
             (_, Parameter::NotProvided) => {
                 return Ok(NumericValue::Indeterminate);
             }
-            (Self::Value, Parameter::Integer(value)) => {
+            (Self::Value | Self::IntegerValue, Parameter::Integer(value)) => {
                 return Ok(NumericValue::Integer(i128::from(*value)));
             }
             (Self::RealValue, Parameter::Integer(value)) => {
                 return NumericValue::real(
                     NumericValue::Integer(i128::from(*value)).as_real()?,
+                );
+            }
+            (Self::IntegerValue, Parameter::Real(value)) => {
+                return exact_integer(*value).map(NumericValue::Integer).ok_or(
+                    Error::NumericEvaluation(
+                        "narrowed integer value out of range or nonintegral",
+                    ),
                 );
             }
             (Self::Value | Self::RealValue, Parameter::Real(value)) => {
@@ -325,6 +332,40 @@ pub(super) fn evaluate(
         return Err(invalid());
     }
     stack.pop().ok_or_else(invalid)
+}
+
+/// Convert a finite, exactly integral binary64 value without rounding or
+/// saturating. Handles the full signed i128 range, including its minimum.
+pub(super) fn exact_integer(value: f64) -> Option<i128> {
+    if value == 0.0 {
+        return Some(0);
+    }
+    let bits = value.to_bits();
+    let exponent = i32::try_from((bits >> 52) & 0x7ff).ok()? - 1023;
+    if !value.is_finite() || !(0..=127).contains(&exponent) {
+        return None;
+    }
+    let mantissa = (bits & ((1_u64 << 52) - 1)) | (1_u64 << 52);
+    let shift = exponent - 52;
+    let magnitude = if shift < 0 {
+        let shift = shift.unsigned_abs();
+        let mask = (1_u64 << shift) - 1;
+        if mantissa & mask != 0 {
+            return None;
+        }
+        u128::from(mantissa >> shift)
+    } else {
+        u128::from(mantissa) << shift.unsigned_abs()
+    };
+    if value.is_sign_negative() {
+        if magnitude == (1_u128 << 127) {
+            Some(i128::MIN)
+        } else {
+            i128::try_from(magnitude).ok()?.checked_neg()
+        }
+    } else {
+        i128::try_from(magnitude).ok()
+    }
 }
 
 /// EXPRESS DIV/MOD: remainder has the divisor's sign.

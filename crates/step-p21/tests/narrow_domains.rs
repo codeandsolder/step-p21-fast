@@ -43,6 +43,13 @@ SCHEMA narrowing;
     ENTITY nested_child SUBTYPE OF (nested_root);
         SELF\nested_root.groups : LIST [1:2] OF LIST [1:2] OF UNIQUE caption;
     END_ENTITY;
+    ENTITY numeric_root;
+        count_hint : NUMBER;
+    END_ENTITY;
+    ENTITY numeric_child SUBTYPE OF (numeric_root);
+        SELF\numeric_root.count_hint : INTEGER;
+        data : LIST [0:count_hint] OF INTEGER;
+    END_ENTITY;
     ENTITY flag_root;
         flag : OPTIONAL LOGICAL;
     END_ENTITY;
@@ -162,6 +169,27 @@ fn nested_aggregates_keep_original_selected_keywords_and_enforce_narrowed_elemen
                 .parse::<Tables>()
                 .is_err(),
             "{invalid}"
+        );
+    }
+}
+
+#[test]
+fn narrowed_integer_bounds_accept_original_real_encoding() {
+    let table: Tables = "DATA; #1=NUMERIC_CHILD(2.0,(1,2)); ENDSEC;"
+        .parse()
+        .unwrap();
+    assert_eq!(
+        EntityTable::<NumericChildHolder>::get_owned(&table, 1)
+            .unwrap()
+            .data,
+        vec![1, 2]
+    );
+    for record in ["NUMERIC_CHILD(2.5,(1,2))", "NUMERIC_CHILD(2.0,(1,2,3))"] {
+        assert!(
+            format!("DATA; #1={record}; ENDSEC;")
+                .parse::<Tables>()
+                .is_err(),
+            "{record}"
         );
     }
 }

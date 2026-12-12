@@ -138,6 +138,7 @@ impl Domain {
     }
 
     /// Check a narrower semantic domain against the original wire mapping.
+    ///
     /// In particular, NUMBER encoded as REAL can denote an INTEGER, and
     /// a selected defined type keeps the original SELECT's keyword.
     pub(super) fn validate_restriction(
@@ -227,6 +228,10 @@ impl Domain {
             self = domain();
         }
         self
+    }
+
+    pub(super) fn requires_integer(self) -> bool {
+        matches!(self.fundamental(), Self::Scalar(ScalarDomain::Integer))
     }
 
     fn admits_entity(self) -> bool {
@@ -597,7 +602,7 @@ impl<'a> ValueKey<'a> {
                 if *value == 0.0 {
                     return Some(Self::Integer(0));
                 }
-                if let Some(integer) = exact_integer(*value)
+                if let Some(integer) = numeric::exact_integer(*value)
                     .and_then(|value| i64::try_from(value).ok())
                 {
                     return Some(Self::Integer(integer));
@@ -617,33 +622,4 @@ impl<'a> ValueKey<'a> {
             Parameter::NotProvided | Parameter::Omitted => None,
         }
     }
-}
-
-/// Convert the binary floating-point representation to an integer only if it
-/// is exactly integral. This avoids aliasing distinct integers above 2^53.
-fn exact_integer(value: f64) -> Option<i128> {
-    let bits = value.to_bits();
-    let exponent = i32::try_from((bits >> 52) & 0x7ff).ok()? - 1023 - 52;
-    let mantissa = (bits & ((1_u64 << 52) - 1)) | (1_u64 << 52);
-    if value == 0.0 {
-        return Some(0);
-    }
-    if !value.is_finite() || !(-52..=63).contains(&exponent) {
-        return None;
-    }
-    let magnitude = if exponent < 0 {
-        let shift = exponent.unsigned_abs();
-        let mask = (1_u64 << shift) - 1;
-        if mantissa & mask != 0 {
-            return None;
-        }
-        i128::from(mantissa >> shift)
-    } else {
-        i128::from(mantissa) << exponent.unsigned_abs()
-    };
-    Some(if value.is_sign_negative() {
-        -magnitude
-    } else {
-        magnitude
-    })
 }

@@ -563,6 +563,16 @@ impl NumericContext for EntityParts<'_> {
                 Ok(value)
             }
         } else if let NumericAttribute::Explicit(slot) = attribute {
+            let read =
+                if read == NumericRead::Value
+                    && self.mapping.restrictions(slot).iter().any(
+                        |restriction| restriction.narrowed.requires_integer(),
+                    )
+                {
+                    NumericRead::IntegerValue
+                } else {
+                    read
+                };
             read.read(self.parameter(slot)?)
         } else {
             Err(Error::NumericEvaluation("missing derived declaration"))
