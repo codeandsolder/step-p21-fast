@@ -411,7 +411,7 @@ impl NumericContext for EntityParts<'_> {
     }
 }
 
-/// The same ancestor-first ordering as decode_parts, deduplicating diamonds.
+/// The same ancestor-first ordering as `decode_parts`, deduplicating diamonds.
 /// Only invoked for a dynamic read; ordinary records do not build a slot map.
 fn internal_slots<'a>(
     root: &'static EntityLayout,

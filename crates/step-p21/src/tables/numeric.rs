@@ -36,7 +36,7 @@ impl NumericValue {
     ///
     /// # Errors
     /// Nonfinite values cannot be represented.
-    pub fn real(value: f64) -> Result<Self> {
+    pub const fn real(value: f64) -> Result<Self> {
         if value.is_finite() {
             Ok(Self::Real(value.to_bits()))
         } else {
