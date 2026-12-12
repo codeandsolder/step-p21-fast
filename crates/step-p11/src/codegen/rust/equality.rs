@@ -45,7 +45,7 @@ impl<'a> Equality<'a> {
                     declaration,
                     field,
                     &scope,
-                    false,
+                    matches!(ty, TypeDecl::Select(_)),
                     &mut dependencies,
                     &mut rejected,
                 );

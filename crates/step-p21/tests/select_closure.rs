@@ -27,6 +27,11 @@ SCHEMA selections;
     ENTITY child SUBTYPE OF (base);
         m : INTEGER;
     END_ENTITY;
+    ENTITY other_child SUBTYPE OF (base);
+        x : INTEGER;
+    END_ENTITY;
+    ENTITY diamond SUBTYPE OF (child, other_child);
+    END_ENTITY;
     ENTITY sample;
         choice : whole;
     END_ENTITY;
@@ -64,7 +69,7 @@ fn direct_nested_paths_deduplicate_and_aliases_keep_wire_identity() {
         EntityTable::<SampleHolder>::get_owned(&table, 4)
             .unwrap()
             .choice,
-        Whole::Base(BaseAny::Child(_)) | Whole::Child(_)
+        Whole::Child(_)
     ));
 }
 
@@ -108,4 +113,36 @@ fn nonterminal_wrappers_and_invalid_leaf_domains_fail_atomically() {
         assert!(table.append_data_section(&section).is_err(), "{invalid}");
         assert_eq!(table.sample_holders().len(), 1);
     }
+}
+
+#[test]
+fn entity_alternatives_use_concrete_leaf_identity_even_across_inheritance_paths()
+ {
+    let table: Tables = "DATA; #1=DIAMOND(1,2,3); #2=(BASE(4) CHILD(5) OTHER_CHILD(6)); #3=SAMPLE(#2); ENDSEC;".parse().unwrap();
+    let diamond =
+        EntityTable::<WholeHolder>::matching_holders(&table, 1).unwrap();
+    assert_eq!(diamond.len(), 1);
+    assert_eq!(diamond[0].type_name, "DIAMOND");
+    assert!(matches!(
+        diamond[0].holder.as_ref(),
+        WholeHolder::Diamond(_)
+    ));
+    let facets =
+        EntityTable::<WholeHolder>::matching_holders(&table, 2).unwrap();
+    assert_eq!(facets.len(), 2);
+    assert!(
+        facets.iter().any(|facet| matches!(
+            facet.holder.as_ref(),
+            WholeHolder::Child(_)
+        ))
+    );
+    assert!(facets.iter().any(|facet| matches!(
+        facet.holder.as_ref(),
+        WholeHolder::OtherChild(_)
+    )));
+    let consumer = EntityTable::<SampleHolder>::get_holder(&table, 3)
+        .unwrap()
+        .unwrap();
+    assert_eq!(consumer.choice.resolve_holders(&table).unwrap().len(), 2);
+    assert!(EntityTable::<SampleHolder>::get_owned(&table, 3).is_err());
 }

@@ -1,5 +1,10 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Normalize nested SELECT alternatives and entity subtype projections into
+  a finite set of concrete wire identities, deduplicating diamonds and
+  preserving explicitly named alias wrappers. The same closure drives domain
+  validation, Rust variants and graph lookup.
+
 - Preserve exact EXPRESS enumeration labels through generated Serde mappings,
   including labels which collide when converted to Rust PascalCase. Reject
   duplicate declarations and unknown members.

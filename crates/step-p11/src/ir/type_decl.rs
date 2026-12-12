@@ -33,8 +33,8 @@ pub struct Enumeration {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Select {
     pub id: String,
-    /// Concrete wire alternatives, with direct nested SELECT branches
-    /// flattened.
+    /// Concrete wire alternatives, with direct nested SELECT branches and
+    /// entity subtype projections flattened and deduplicated.
     pub types: Vec<TypeRef>,
 }
 
@@ -69,29 +69,38 @@ impl Select {
         names: &[String],
         id: &str,
     ) -> Result<Vec<TypeRef>, SemanticError> {
-        let mut pending: Vec<_> = names
+        let mut pending = names
             .iter()
             .rev()
-            .map(|name| (scope, name.as_str()))
-            .collect();
+            .map(|name| ns.resolve(scope, name).map(|(path, _)| path))
+            .collect::<Result<Vec<_>, _>>()?;
         let mut visited = std::collections::HashSet::new();
         let mut alternatives = Vec::new();
-        while let Some((scope, name)) = pending.pop() {
-            let (_, index) = ns.resolve(scope, name)?;
-            if !visited.insert(index) {
+        while let Some(path) = pending.pop() {
+            if !visited.insert(path.clone()) {
                 continue;
             }
-            let (path, declaration) = ns.at(index)?;
-            if let Named::Type(ast::TypeDecl {
-                underlying_type: ast::Type::Select { types, .. },
-                ..
-            }) = declaration
-            {
-                pending.extend(
-                    types.iter().rev().map(|name| (&path.scope, name.as_str())),
-                );
-            } else {
-                alternatives.push(TypeRef::from_path(ns, ss, path)?);
+            match ns.get(&path)?.0 {
+                Named::Type(ast::TypeDecl {
+                    underlying_type: ast::Type::Select { types, .. },
+                    ..
+                }) => {
+                    for name in types.iter().rev() {
+                        pending.push(ns.resolve(&path.scope, name)?.0);
+                    }
+                }
+                Named::Entity(_) => {
+                    // A reference to a subtype is also a member of its
+                    // supertype's SELECT domain. Emit the concrete
+                    // alternatives once, not one wrapper per inheritance path.
+                    pending.extend(
+                        ss.direct_subtypes(&path).iter().rev().cloned(),
+                    );
+                    alternatives.push(TypeRef::from_path(ns, ss, &path)?);
+                }
+                Named::Type(_) => {
+                    alternatives.push(TypeRef::from_path(ns, ss, &path)?);
+                }
             }
         }
         if alternatives.is_empty() {
