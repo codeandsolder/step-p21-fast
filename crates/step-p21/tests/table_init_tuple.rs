@@ -119,3 +119,39 @@ fn entity_ids_must_be_unique_across_appended_sections() {
         assert!(table.1.is_empty());
     }
 }
+
+#[derive(Default, TableInit)]
+struct NamedTable {
+    alpha: HashMap<u64, AlphaHolder>,
+    beta: HashMap<u64, BetaHolder>,
+}
+
+#[test]
+fn failed_sections_leave_both_table_shapes_unchanged() {
+    use step_p21::{ast::DataSection, tables::TableInit as _};
+    let initial: DataSection = "DATA; #1=ALPHA(10); ENDSEC;".parse().unwrap();
+    let mut positional = PositionalTable::from_data_section(&initial).unwrap();
+    let mut named = NamedTable::from_data_section(&initial).unwrap();
+    for invalid in [
+        "DATA; #2=BETA(2.5); #1=ALPHA(20); ENDSEC;",
+        "DATA; #2=BETA(2.5); #3=ALPHA(); ENDSEC;",
+        "DATA; #2=BETA(2.5); #3=GAMMA(1); ENDSEC;",
+        "DATA; #2=BETA(2.5); #3=(ALPHA(1) BETA(2.5)); ENDSEC;",
+        "DATA; #2=BETA(2.5); #2=ALPHA(20); ENDSEC;",
+    ] {
+        let section = invalid.parse().unwrap();
+        assert!(positional.append_data_section(&section).is_err());
+        assert!(named.append_data_section(&section).is_err());
+        assert_eq!(positional.0.len(), 1);
+        assert_eq!(named.alpha.len(), 1);
+        assert_eq!(positional.0.get(&1), Some(&AlphaHolder { value: 10 }));
+        assert_eq!(named.alpha.get(&1), Some(&AlphaHolder { value: 10 }));
+        assert!(positional.1.is_empty());
+        assert!(named.beta.is_empty());
+    }
+    let valid = "DATA; #2=BETA(2.5); ENDSEC;".parse().unwrap();
+    positional.append_data_section(&valid).unwrap();
+    named.append_data_section(&valid).unwrap();
+    assert_eq!(positional.1.get(&2), Some(&BetaHolder { value: 2.5 }));
+    assert_eq!(named.beta.get(&2), Some(&BetaHolder { value: 2.5 }));
+}

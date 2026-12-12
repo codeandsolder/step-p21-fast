@@ -1,10 +1,7 @@
 use crate::ast::{Parameter, Record};
-use serde::{
-    de::{self, IntoDeserializer},
-    forward_to_deserialize_any,
-};
+use serde::{de, forward_to_deserialize_any};
 
-impl<'de> de::Deserializer<'de> for &Record {
+impl<'de> de::Deserializer<'de> for &'de Record {
     type Error = crate::error::Error;
 
     forward_to_deserialize_any! {
@@ -29,13 +26,31 @@ impl<'de> de::Deserializer<'de> for &Record {
     where
         V: de::Visitor<'de>,
     {
-        if name == self.name
-            && let Parameter::List(ref parameters) = self.parameter
-        {
-            return visitor
-                .visit_map(RecordStructDeserializer::new(fields, parameters)?);
-        }
-        Self::deserialize_any(self, visitor)
+        deserialize_named_struct(
+            &self.name,
+            &self.parameter,
+            name,
+            fields,
+            visitor,
+        )
+    }
+}
+
+/// Decode a named record or typed parameter. Other names retain the
+/// single-key map interpretation for explicit Serde wrapper structs.
+pub(super) fn deserialize_named_struct<'de, V: de::Visitor<'de>>(
+    keyword: &'de str,
+    parameter: &'de Parameter,
+    name: &'static str,
+    fields: &'static [&'static str],
+    visitor: V,
+) -> Result<V::Value, crate::error::Error> {
+    if (name == keyword || super::super::step_keyword(name) == keyword)
+        && let Parameter::List(parameters) = parameter
+    {
+        visitor.visit_map(RecordStructDeserializer::new(fields, parameters)?)
+    } else {
+        visitor.visit_map(RecordDeserializer::new(keyword, parameter))
     }
 }
 
@@ -47,7 +62,7 @@ pub struct RecordDeserializer<'record> {
     awaiting_value: bool,
 }
 
-impl<'de> de::Deserializer<'de> for RecordDeserializer<'_> {
+impl<'de> de::Deserializer<'de> for RecordDeserializer<'de> {
     type Error = crate::error::Error;
 
     forward_to_deserialize_any! {
@@ -76,7 +91,7 @@ impl<'record> RecordDeserializer<'record> {
 }
 
 // Entry point of `visit_map`
-impl<'de> de::MapAccess<'de> for RecordDeserializer<'_> {
+impl<'de> de::MapAccess<'de> for RecordDeserializer<'de> {
     type Error = crate::error::Error;
 
     fn next_key_seed<K>(
@@ -95,8 +110,7 @@ impl<'de> de::MapAccess<'de> for RecordDeserializer<'_> {
             return Ok(None);
         };
         self.awaiting_value = true;
-        let key: de::value::StrDeserializer<Self::Error> =
-            key.into_deserializer();
+        let key = de::value::BorrowedStrDeserializer::<Self::Error>::new(key);
         seed.deserialize(key).map(Some)
     }
 
@@ -155,7 +169,7 @@ impl<'a> RecordStructDeserializer<'a> {
     }
 }
 
-impl<'de> de::Deserializer<'de> for RecordStructDeserializer<'_> {
+impl<'de> de::Deserializer<'de> for RecordStructDeserializer<'de> {
     type Error = crate::error::Error;
 
     forward_to_deserialize_any! {
@@ -172,7 +186,7 @@ impl<'de> de::Deserializer<'de> for RecordStructDeserializer<'_> {
     }
 }
 
-impl<'de> de::MapAccess<'de> for RecordStructDeserializer<'_> {
+impl<'de> de::MapAccess<'de> for RecordStructDeserializer<'de> {
     type Error = crate::error::Error;
 
     fn next_key_seed<K>(
@@ -191,8 +205,7 @@ impl<'de> de::MapAccess<'de> for RecordStructDeserializer<'_> {
             return Ok(None);
         };
         self.awaiting_value = true;
-        let key: de::value::StrDeserializer<Self::Error> =
-            field.into_deserializer();
+        let key = de::value::BorrowedStrDeserializer::<Self::Error>::new(field);
         seed.deserialize(key).map(Some)
     }
 

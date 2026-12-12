@@ -1,10 +1,7 @@
 use crate::ast::{Parameter, Record, SubSuperRecord};
-use serde::{
-    de::{self, IntoDeserializer},
-    forward_to_deserialize_any,
-};
+use serde::{de, forward_to_deserialize_any};
 
-impl<'de> de::Deserializer<'de> for &SubSuperRecord {
+impl<'de> de::Deserializer<'de> for &'de SubSuperRecord {
     type Error = crate::error::Error;
 
     forward_to_deserialize_any! {
@@ -38,7 +35,7 @@ impl<'record> SubSuperRecordDeserializer<'record> {
 }
 
 // Entry point of `visit_map`
-impl<'de> de::MapAccess<'de> for SubSuperRecordDeserializer<'_> {
+impl<'de> de::MapAccess<'de> for SubSuperRecordDeserializer<'de> {
     type Error = crate::error::Error;
 
     fn next_key_seed<K>(
@@ -60,8 +57,9 @@ impl<'de> de::MapAccess<'de> for SubSuperRecordDeserializer<'_> {
         // parallel keyword and parameter vectors for every deserialization.
         self.remaining = remaining;
         self.pending_value = Some(&record.parameter);
-        let key: de::value::StrDeserializer<Self::Error> =
-            record.name.as_str().into_deserializer();
+        let key = de::value::BorrowedStrDeserializer::<Self::Error>::new(
+            &record.name,
+        );
         seed.deserialize(key).map(Some)
     }
 

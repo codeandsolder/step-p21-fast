@@ -160,6 +160,7 @@ pub trait EntityTable<T: Holder<Table = Self>> {
 
 /// Create Table from [`DataSection`]
 pub trait TableInit: Default {
+    /// Append a DATA section atomically, leaving the table unchanged on error.
     ///
     /// # Errors
     /// Returns an error if an entity cannot be decoded or inserted into the
@@ -231,7 +232,7 @@ where
 pub fn insert_record<'de, T: de::Deserialize<'de>>(
     table: &mut HashMap<u64, T, impl std::hash::BuildHasher>,
     id: u64,
-    record: &Record,
+    record: &'de Record,
 ) -> crate::error::Result<()> {
     match table.entry(id) {
         std::collections::hash_map::Entry::Vacant(slot) => {

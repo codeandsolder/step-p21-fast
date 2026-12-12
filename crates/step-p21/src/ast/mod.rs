@@ -42,6 +42,15 @@ pub mod ser;
 use crate::parser;
 use std::str::FromStr;
 
+fn step_keyword(name: &str) -> String {
+    use inflector::Inflector;
+
+    name.strip_prefix('!').map_or_else(
+        || name.to_screaming_snake_case(),
+        |extension| format!("!{}", extension.to_screaming_snake_case()),
+    )
+}
+
 /// Abstract syntax tree node parser
 pub trait Ast: FromStr<Err = crate::error::Error> {
     ///
@@ -155,8 +164,8 @@ derive_ast_from_str!(Name, parser::token::rhs_occurrence_name);
 ///
 /// It is deserialized as a "struct" only when the hint function
 /// [`serde::Deserializer::deserialize_struct`] is called
-/// and the struct name matches to its keyword appears in the exchange
-/// structure. See [the manual of container attribute in serde](https://serde.rs/container-attrs.html)
+/// and the struct name, normalized as a STEP keyword, matches the keyword
+/// in the exchange structure. See [the manual of container attribute in serde](https://serde.rs/container-attrs.html)
 /// for detail.
 ///
 /// ```
@@ -532,7 +541,8 @@ pub enum Parameter {
     /// assert_eq!(X::deserialize(&p).unwrap(), X { a: vec![1, 2] });
     /// ```
     ///
-    /// Different from [Record], deserializing into a struct is not supported:
+    /// Like [Record], a typed parameter with a list payload can deserialize
+    /// into a matching named struct. A scalar payload is not a field list:
     ///
     /// ```
     /// use serde::Deserialize;
