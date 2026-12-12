@@ -15,7 +15,7 @@ SCHEMA labels;
     TYPE selection = SELECT (style, alternate);
     END_TYPE;
     ENTITY sample;
-        value : style;
+        chosen_style : style;
         selected : selection;
         distinct_values : SET [1:?] OF style;
     END_ENTITY;
