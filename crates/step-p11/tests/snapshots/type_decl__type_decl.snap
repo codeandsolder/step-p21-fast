@@ -59,12 +59,25 @@ pub mod test_schema {
     # [holder (domain = :: step_p21 :: tables :: Domain :: Unconstrained)]
     pub struct A(pub String);
     const fn __step_domain_b() -> ::step_p21::tables::Domain {
-        ::step_p21::tables::Domain::Enumeration("B")
+        ::step_p21::tables::Domain::Enumeration {
+            name: "B",
+            members: &["ARE", "SORE", "DORE"],
+        }
     }
-    #[derive(Debug, Clone, PartialEq, :: serde :: Deserialize, Eq)]
+    #[derive(
+        Debug,
+        Clone,
+        PartialEq,
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Eq,
+    )]
     pub enum B {
+        #[serde(rename = "ARE")]
         Are,
+        #[serde(rename = "SORE")]
         Sore,
+        #[serde(rename = "DORE")]
         Dore,
     }
     const fn __step_domain_c() -> ::step_p21::tables::Domain {
