@@ -60,12 +60,12 @@ pub enum Type {
 }
 
 /// Primitive types parsed by [`simple_types`]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum SimpleType {
     /// 8.1.1 Number data type
     Number,
     /// 8.1.2 Real data type
-    Real,
+    Real { precision: Option<Expression> },
     /// 8.1.3 Integer data type
     Integer,
     /// 8.1.4 Logical data type
@@ -81,9 +81,9 @@ pub enum SimpleType {
 derive_ast_component!(SimpleType, simple_types);
 
 /// Output of [`crate::parser::width_spec`]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WidthSpec {
-    pub width: usize,
+    pub width: Expression,
     pub fixed: bool,
 }
 

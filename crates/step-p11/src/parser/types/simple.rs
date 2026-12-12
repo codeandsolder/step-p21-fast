@@ -1,7 +1,10 @@
 use super::super::combinator::{
-    EsprParser, ParseResult, alt, char, is_not, opt, tag, tuple, value,
+    EsprParser, ParseResult, alt, char, opt, tag, tuple, value,
 };
-use crate::ast::{SimpleType, WidthSpec};
+use crate::{
+    ast::{Expression, SimpleType, WidthSpec},
+    parser::numeric_expression,
+};
 
 /// 307 `simple_types` = [`binary_type`] | [`boolean_type`] | [`integer_type`] |
 /// [`logical_type`] | [`number_type`] | [`real_type`] | [`string_type`] .
@@ -39,8 +42,9 @@ pub fn number_type(input: &str) -> ParseResult<'_, SimpleType> {
 /// Returns a parse error if the input does not satisfy the corresponding
 /// EXPRESS grammar production.
 pub fn real_type(input: &str) -> ParseResult<'_, SimpleType> {
-    // FIXME precision_spec is not supported
-    value(SimpleType::Real, tag("REAL")).parse(input)
+    tuple((tag("REAL"), opt(parenthesized_numeric)))
+        .map(|(_, precision)| SimpleType::Real { precision })
+        .parse(input)
 }
 
 /// 241 `integer_type` = INTEGER .
@@ -98,30 +102,18 @@ pub fn binary_type(input: &str) -> ParseResult<'_, SimpleType> {
 /// Returns a parse error if the input does not satisfy the corresponding
 /// EXPRESS grammar production.
 pub fn width_spec(input: &str) -> ParseResult<'_, WidthSpec> {
-    // FIXME Should use `numeric_expression` parser
-    let (rest, ((_, width, _, fixed), remarks)) =
-        tuple((char('('), is_not(")"), char(')'), opt(tag("FIXED"))))
-            .parse(input)?;
-    let width = width.parse::<usize>().map_err(|_| {
-        nom::Err::Failure(nom_language::error::VerboseError {
-            errors: vec![(
-                rest,
-                nom_language::error::VerboseErrorKind::Context(
-                    "width-spec-overflow",
-                ),
-            )],
+    tuple((parenthesized_numeric, opt(tag("FIXED"))))
+        .map(|(width, fixed)| WidthSpec {
+            width,
+            fixed: fixed.is_some(),
         })
-    })?;
-    Ok((
-        rest,
-        (
-            WidthSpec {
-                width,
-                fixed: fixed.is_some(),
-            },
-            remarks,
-        ),
-    ))
+        .parse(input)
+}
+
+fn parenthesized_numeric(input: &str) -> ParseResult<'_, Expression> {
+    tuple((char('('), numeric_expression, char(')')))
+        .map(|(_, expression, _)| expression)
+        .parse(input)
 }
 
 #[cfg(test)]
@@ -132,7 +124,7 @@ mod tests {
         assert!(super::width_spec("(18446744073709551616)").is_err());
     }
 
-    use crate::ast::{SimpleType, WidthSpec};
+    use crate::ast::{Expression, SimpleType, WidthSpec};
     use nom::Finish;
 
     #[test]
@@ -148,7 +140,7 @@ mod tests {
             string,
             SimpleType::String_ {
                 width_spec: Some(WidthSpec {
-                    width: 10,
+                    width: Expression::integer(10),
                     fixed: false,
                 })
             }
@@ -161,7 +153,7 @@ mod tests {
             string,
             SimpleType::String_ {
                 width_spec: Some(WidthSpec {
-                    width: 10,
+                    width: Expression::integer(10),
                     fixed: true,
                 }),
             }
@@ -182,7 +174,7 @@ mod tests {
             binary,
             SimpleType::Binary {
                 width_spec: Some(WidthSpec {
-                    width: 10,
+                    width: Expression::integer(10),
                     fixed: false
                 })
             }
@@ -195,7 +187,7 @@ mod tests {
             binary,
             SimpleType::Binary {
                 width_spec: Some(WidthSpec {
-                    width: 10,
+                    width: Expression::integer(10),
                     fixed: true
                 })
             }

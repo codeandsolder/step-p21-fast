@@ -7,6 +7,7 @@ use std::{cmp, fmt};
 pub enum ScopeType {
     Entity,
     Alias,
+    Constant,
     Function,
     Procedure,
     Query,
@@ -123,6 +124,10 @@ impl Scope {
         let mut new = self.clone();
         new.0.push((ty, name.to_string()));
         new
+    }
+
+    pub(super) fn last(&self) -> Option<(ScopeType, &str)> {
+        self.0.last().map(|(kind, name)| (*kind, name.as_str()))
     }
 
     /// Pop the last scope

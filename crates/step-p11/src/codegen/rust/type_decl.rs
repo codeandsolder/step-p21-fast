@@ -34,7 +34,7 @@ impl Simple {
         let id = format_ident!("{}", &self.id.to_pascal_case());
         let ty = &self.ty;
         let (derive, _) = simple_meta(&field_name);
-        let domain = super::domain::simple_domain(self.ty.0, path);
+        let domain = super::domain::simple_domain(&self.ty, path);
         tokens.append_all(quote! {
             #derive
             #eq

@@ -1,8 +1,5 @@
 //! Determine which generated types support reflexive equality.
-use crate::{
-    ast::SimpleType,
-    ir::{Schema, Scope, TypeDecl, TypeRef},
-};
+use crate::ir::{Schema, Scope, SimpleType, TypeDecl, TypeRef};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -31,7 +28,7 @@ impl<'a> Equality<'a> {
             declarations.insert(declaration);
             let fields: &[TypeRef] = match ty {
                 TypeDecl::Simple(simple) => {
-                    if !simple_supports_eq(simple.ty.0) {
+                    if !simple_supports_eq(&simple.ty) {
                         rejected.push_back(declaration);
                     }
                     &[]
@@ -110,8 +107,8 @@ impl<'a> Equality<'a> {
     }
 }
 
-const fn simple_supports_eq(ty: SimpleType) -> bool {
-    !matches!(ty, SimpleType::Real | SimpleType::Number)
+const fn simple_supports_eq(ty: &SimpleType) -> bool {
+    !matches!(ty, SimpleType::Real { .. } | SimpleType::Number)
 }
 
 fn record_dependency<'a>(
@@ -126,7 +123,7 @@ fn record_dependency<'a>(
         field = base;
     }
     let dependency = match field {
-        TypeRef::SimpleType(simple) if simple_supports_eq(simple.0) => return,
+        TypeRef::SimpleType(simple) if simple_supports_eq(simple) => return,
         TypeRef::Named {
             name,
             scope: target,

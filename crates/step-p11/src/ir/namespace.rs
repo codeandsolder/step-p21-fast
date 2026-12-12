@@ -1,10 +1,11 @@
 use super::{
     SemanticError,
+    attribute_mapping::{self, Visible},
     scope::{Path, Scope, ScopeType},
 };
 use crate::ast::{self, SyntaxTree};
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::OnceLock};
 
 /// Named AST portion of corresponding [Path]
 #[derive(Debug, Clone, Copy)] // Copy since this is actually immutable reference
@@ -24,6 +25,14 @@ pub enum Named<'st> {
 pub struct Namespace<'st> {
     names: HashMap<Scope, HashMap<&'st str, usize>>,
     ast: Vec<(Path, Named<'st>)>,
+    schemas: HashMap<Scope, SchemaContext<'st>>,
+}
+
+#[derive(Debug, Clone)]
+struct SchemaContext<'st> {
+    schema: &'st ast::Schema,
+    constants: HashMap<&'st str, &'st ast::Constant>,
+    attributes: OnceLock<Result<HashMap<String, Visible>, SemanticError>>,
 }
 
 impl<'st> Namespace<'st> {
@@ -35,6 +44,7 @@ impl<'st> Namespace<'st> {
         use std::collections::hash_map::Entry;
         let mut names = HashMap::with_capacity(st.schemas.len());
         let mut ast = Vec::new();
+        let mut schemas = HashMap::new();
         let root = Scope::root();
 
         for schema in &st.schemas {
@@ -68,10 +78,84 @@ impl<'st> Namespace<'st> {
                 name_slot.insert(ast.len());
                 ast.push((path, declaration));
             }
+            let mut schema_constants = HashMap::new();
+            for constant in &schema.constants {
+                if current_names.contains_key(constant.name.as_str())
+                    || schema_constants
+                        .insert(constant.name.as_str(), constant)
+                        .is_some()
+                {
+                    return Err(SemanticError::DuplicatedDeclaration(
+                        Path::new(&here, ScopeType::Constant, &constant.name),
+                    ));
+                }
+            }
+            schemas.insert(
+                here,
+                SchemaContext {
+                    schema,
+                    constants: schema_constants,
+                    attributes: OnceLock::new(),
+                },
+            );
             slot.insert(current_names);
         }
 
-        Ok(Self { names, ast })
+        Ok(Self {
+            names,
+            ast,
+            schemas,
+        })
+    }
+
+    pub(super) fn attribute_layouts(
+        &self,
+        scope: &Scope,
+    ) -> Result<&HashMap<String, Visible>, SemanticError> {
+        let context = self.schemas.get(scope).ok_or_else(|| {
+            SemanticError::UnsupportedConstruct {
+                context: "attribute scope",
+                detail: scope.to_string(),
+            }
+        })?;
+        context
+            .attributes
+            .get_or_init(|| attribute_mapping::resolve_all(context.schema))
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    pub(super) fn constant(
+        &self,
+        scope: &Scope,
+        name: &str,
+    ) -> Result<Option<(Scope, &'st ast::Constant)>, SemanticError> {
+        if let Some(context) = self.schemas.get(scope) {
+            return Ok(context
+                .constants
+                .get(name)
+                .map(|constant| (scope.clone(), *constant)));
+        }
+        let Some((ScopeType::Entity, entity)) = scope.last() else {
+            return Ok(None);
+        };
+        let Some(parent) = scope.popped() else {
+            return Ok(None);
+        };
+        let Some(context) = self.schemas.get(&parent) else {
+            return Ok(None);
+        };
+        let Some(constant) = context.constants.get(name) else {
+            return Ok(None);
+        };
+        if self
+            .attribute_layouts(&parent)?
+            .get(entity)
+            .is_some_and(|visible| visible.contains(name))
+        {
+            return Ok(None);
+        }
+        Ok(Some((parent, *constant)))
     }
 
     /// Access an indexed declaration.

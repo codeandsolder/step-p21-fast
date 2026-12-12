@@ -124,7 +124,7 @@ impl Legalize for TypeDecl {
         Ok(match &type_decl.underlying_type {
             Type::Simple(ty) => Self::Simple(Simple {
                 id,
-                ty: SimpleType(*ty),
+                ty: SimpleType::legalize(ns, ss, scope, ty)?,
             }),
             Type::Named(name) => {
                 let (path, _index) = ns.resolve(scope, name)?;

@@ -210,7 +210,10 @@ mod tests {
         assert_eq!(attrs.len(), 1);
         let attr = &attrs[0];
         assert_eq!(attr.name, "x");
-        assert!(matches!(attr.ty, Type::Simple(SimpleType::Real)));
+        assert!(matches!(
+            attr.ty,
+            Type::Simple(SimpleType::Real { precision: None })
+        ));
     }
 
     #[test]
@@ -221,10 +224,16 @@ mod tests {
         assert_eq!(attrs.len(), 2);
         let attr = &attrs[0];
         assert_eq!(attr.name, "x");
-        assert!(matches!(attr.ty, Type::Simple(SimpleType::Real)));
+        assert!(matches!(
+            attr.ty,
+            Type::Simple(SimpleType::Real { precision: None })
+        ));
         let attr = &attrs[1];
         assert_eq!(attr.name, "y");
-        assert!(matches!(attr.ty, Type::Simple(SimpleType::Real)));
+        assert!(matches!(
+            attr.ty,
+            Type::Simple(SimpleType::Real { precision: None })
+        ));
     }
 
     #[test]
@@ -235,7 +244,10 @@ mod tests {
         assert_eq!(attrs.len(), 1);
         let attr = &attrs[0];
         assert_eq!(attr.name, "x");
-        assert!(matches!(attr.ty, Type::Simple(SimpleType::Real)));
+        assert!(matches!(
+            attr.ty,
+            Type::Simple(SimpleType::Real { precision: None })
+        ));
         assert!(attr.optional);
     }
 
@@ -261,7 +273,7 @@ mod tests {
         assert_eq!(entity.attributes[1].name, "fattr");
         assert!(matches!(
             entity.attributes[1].ty,
-            Type::Simple(SimpleType::Real)
+            Type::Simple(SimpleType::Real { precision: None })
         ));
 
         assert_eq!(residual, "");
