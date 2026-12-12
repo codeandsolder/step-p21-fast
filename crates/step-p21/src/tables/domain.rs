@@ -33,6 +33,10 @@ pub enum Domain {
         width: usize,
         fixed: bool,
     },
+    Binary {
+        width: Option<usize>,
+        fixed: bool,
+    },
     Enumeration(&'static str),
     Optional(&'static Self),
     Aggregate {
@@ -68,6 +72,22 @@ impl Domain {
             return Ok(key.then_some(ValueKey::Reference(name)));
         }
         match self {
+            Self::Binary { width, fixed } => {
+                let Parameter::Binary(binary) = value else {
+                    return Err(Error::DomainShape("binary"));
+                };
+                let actual = binary.bit_len();
+                if let Some(width) = width
+                    && (actual > width || (fixed && actual != width))
+                {
+                    return Err(Error::BinaryWidth {
+                        width,
+                        fixed,
+                        actual,
+                    });
+                }
+                Ok(key.then_some(ValueKey::Binary(binary)))
+            }
             Self::Enumeration(name) => {
                 let Parameter::Enumeration(value) = value else {
                     return Err(Error::DomainShape("enumeration"));
@@ -248,6 +268,7 @@ enum ValueKey<'a> {
     Integer(i64),
     Real(u64),
     String(&'a str),
+    Binary(&'a crate::primitive::Binary),
     Enumeration(&'a str),
     EnumMember(&'static str, &'a str),
     Reference(&'a Name),
@@ -271,6 +292,7 @@ impl<'a> ValueKey<'a> {
                 Some(Self::Real(value.to_bits()))
             }
             Parameter::String(value) => Some(Self::String(value)),
+            Parameter::Binary(value) => Some(Self::Binary(value)),
             Parameter::Enumeration(value) => Some(Self::Enumeration(value)),
             Parameter::Ref(value) => Some(Self::Reference(value)),
             Parameter::Typed { keyword, parameter } => {

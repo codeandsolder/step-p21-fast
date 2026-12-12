@@ -1,8 +1,7 @@
 use super::{combinator::RawParseResult, reserved::is_reserved};
 use nom::{
     Parser,
-    character::complete::{char, none_of, satisfy},
-    multi::{many0, many1},
+    character::complete::{char, satisfy},
 };
 
 /// 128 letter = `a` | `b` | `c` | `d` | `e` | `f` | `g` | `h` | `i` | `j` | `k`
@@ -67,13 +66,25 @@ pub fn encoded_character(input: &str) -> RawParseResult<'_, [u8; 4]> {
 /// Returns a parse error if the input does not satisfy the corresponding
 /// EXPRESS grammar production.
 pub fn encoded_string_literal(input: &str) -> RawParseResult<'_, String> {
-    nom::combinator::map_res(
-        (char('"'), many1(encoded_character), char('"')),
-        |(_openq, chars, _closeq): (_, Vec<[u8; 4]>, _)| {
-            String::from_utf8(chars.into_iter().flatten().collect())
-        },
-    )
-    .parse(input)
+    let (rest, _) = char('"').parse(input)?;
+    let (digits, rest) =
+        rest.split_once('"').ok_or_else(|| invalid_string(input))?;
+    if digits.is_empty()
+        || !digits.len().is_multiple_of(8)
+        || !digits.as_bytes().iter().all(u8::is_ascii_hexdigit)
+    {
+        return Err(invalid_string(input));
+    }
+    let mut decoded = String::new();
+    for chunk in digits.as_bytes().as_chunks::<8>().0 {
+        let chunk =
+            std::str::from_utf8(chunk).map_err(|_| invalid_string(input))?;
+        let code = u32::from_str_radix(chunk, 16)
+            .map_err(|_| invalid_string(input))?;
+        decoded
+            .push(char::from_u32(code).ok_or_else(|| invalid_string(input))?);
+    }
+    Ok((rest, decoded))
 }
 
 /// 144 `simple_string_literal` = \q { ( \q \q ) | `not_quote` | \s | \x9 | \xA
@@ -83,9 +94,32 @@ pub fn encoded_string_literal(input: &str) -> RawParseResult<'_, String> {
 /// Returns a parse error if the input does not satisfy the corresponding
 /// EXPRESS grammar production.
 pub fn simple_string_literal(input: &str) -> RawParseResult<'_, String> {
-    (char('\''), many0(none_of("'")), char('\''))
-        .map(|(_open, chars, _close)| chars.into_iter().collect())
-        .parse(input)
+    let (mut rest, _) = char('\'').parse(input)?;
+    let mut decoded = String::new();
+    loop {
+        let (text, after) =
+            rest.split_once('\'').ok_or_else(|| invalid_string(input))?;
+        decoded.push_str(text);
+        if let Some(remaining) = after.strip_prefix('\'') {
+            decoded.push('\'');
+            rest = remaining;
+        } else {
+            return Ok((after, decoded));
+        }
+    }
+}
+
+fn invalid_string(
+    input: &str,
+) -> nom::Err<nom_language::error::VerboseError<&str>> {
+    nom::Err::Failure(nom_language::error::VerboseError {
+        errors: vec![(
+            input,
+            nom_language::error::VerboseErrorKind::Context(
+                "invalid EXPRESS string literal",
+            ),
+        )],
+    })
 }
 
 /// 143 `simple_id` = [letter] { [letter] | [digit] | `_` } .
@@ -127,8 +161,46 @@ pub fn simple_id(input: &str) -> RawParseResult<'_, String> {
 mod tests {
 
     #[test]
-    fn invalid_utf8_encoded_literal_is_parse_error() {
-        assert!(super::encoded_string_literal("\"FFFFFFFF\"").is_err());
+    fn encoded_literals_are_big_endian_character_codes() {
+        for (input, expected) in [
+            (r#""00000041000003B1"tail"#, ("tail", "Aα")),
+            (r#""0001F600""#, ("", "😀")),
+            (r#""00000000""#, ("", "\0")),
+        ] {
+            assert_eq!(
+                super::encoded_string_literal(input).unwrap(),
+                (expected.0, expected.1.to_owned())
+            );
+        }
+        for invalid in [
+            r#""FFFFFFFF""#,
+            r#""0000D800""#,
+            r#""00110000""#,
+            r#""+0000001""#,
+            r#""0000004""#,
+            r#""""#,
+        ] {
+            assert!(
+                super::encoded_string_literal(invalid).is_err(),
+                "{invalid}"
+            );
+        }
+    }
+
+    #[test]
+    fn doubled_quotes_are_one_character_in_express_strings() {
+        for (input, expected) in [
+            ("'it''s' tail", (" tail", "it's")),
+            ("\x27\x27\x27\x27", ("", "'")),
+            ("''", ("", "")),
+            ("'a''b''c'", ("", "a'b'c")),
+        ] {
+            assert_eq!(
+                super::simple_string_literal(input).unwrap(),
+                (expected.0, expected.1.to_owned())
+            );
+        }
+        assert!(super::simple_string_literal("'a''").is_err());
     }
 
     use nom::Finish;

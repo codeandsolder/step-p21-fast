@@ -14,7 +14,7 @@ impl ToTokens for SimpleType {
             Logical => tokens.append_all(quote! { Logical }),
             Boolen => tokens.append(format_ident!("bool")),
             String_ { .. } => tokens.append(format_ident!("String")),
-            Binary { .. } => tokens.append_all(quote! { Vec<u8> }),
+            Binary { .. } => tokens.append_all(quote! { Binary }),
         }
     }
 }
