@@ -49,9 +49,11 @@ enum Source<'a> {
     External(&'a SubSuperRecord),
 }
 
-/// A single instance's borrowed component attributes. Internal mapping
-/// consumes supertype slices on first encounter; a shared ancestor reuses
-/// the same slice. External mapping finds each declaration by its keyword.
+/// A single instance's borrowed component attributes.
+///
+/// Internal mapping consumes supertype slices on first encounter; a shared
+/// ancestor reuses the same slice. External mapping finds each declaration by
+/// its keyword.
 pub struct EntityParts<'a> {
     source: Source<'a>,
     seen: Vec<(&'static str, &'a [Parameter])>,
@@ -74,7 +76,7 @@ impl<'a> EntityParts<'a> {
         })
     }
 
-    fn external(record: &'a SubSuperRecord) -> Self {
+    const fn external(record: &'a SubSuperRecord) -> Self {
         Self {
             source: Source::External(record),
             seen: Vec::new(),

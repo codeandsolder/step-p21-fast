@@ -187,6 +187,7 @@ pub trait Holder: IntoOwned {
     fn attr_len() -> usize;
 
     /// Schema layout for an EXPRESS entity, rather than a defined type.
+    #[must_use = "the returned layout describes the holder's wire mapping"]
     fn layout() -> Option<&'static EntityLayout> {
         None
     }
@@ -322,12 +323,11 @@ impl TableDispatch {
         }
         let mut selected = None;
         for &name in &names {
-            if let Some((index, Some(layout))) = self.slots.get(name)
-                && layout.matches(&names)
-            {
-                if selected.replace(*index).is_some() {
-                    return Err(Error::UnsupportedComplexEntity(id));
-                }
+            let Some((index, Some(layout))) = self.slots.get(name) else {
+                continue;
+            };
+            if layout.matches(&names) && selected.replace(*index).is_some() {
+                return Err(Error::UnsupportedComplexEntity(id));
             }
         }
         selected.ok_or(Error::UnsupportedComplexEntity(id))
