@@ -182,7 +182,6 @@ impl<'de> de::Deserializer<'de> for RecordValue<'de> {
     forward_to_deserialize_any! {
         i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
         bytes byte_buf seq tuple tuple_struct map enum identifier ignored_any
-        bool option unit unit_struct struct
     }
 
     fn deserialize_any<V: de::Visitor<'de>>(
@@ -190,6 +189,53 @@ impl<'de> de::Deserializer<'de> for RecordValue<'de> {
         visitor: V,
     ) -> Result<V::Value, Self::Error> {
         de::Deserializer::deserialize_any(&self.0.parameter, visitor)
+    }
+
+    fn deserialize_bool<V: de::Visitor<'de>>(
+        self,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        de::Deserializer::deserialize_bool(&self.0.parameter, visitor)
+    }
+
+    fn deserialize_option<V: de::Visitor<'de>>(
+        self,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        de::Deserializer::deserialize_option(&self.0.parameter, visitor)
+    }
+
+    fn deserialize_unit<V: de::Visitor<'de>>(
+        self,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        de::Deserializer::deserialize_unit(&self.0.parameter, visitor)
+    }
+
+    fn deserialize_unit_struct<V: de::Visitor<'de>>(
+        self,
+        name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        de::Deserializer::deserialize_unit_struct(
+            &self.0.parameter,
+            name,
+            visitor,
+        )
+    }
+
+    fn deserialize_struct<V: de::Visitor<'de>>(
+        self,
+        name: &'static str,
+        fields: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        de::Deserializer::deserialize_struct(
+            &self.0.parameter,
+            name,
+            fields,
+            visitor,
+        )
     }
 
     fn deserialize_newtype_struct<V: de::Visitor<'de>>(
