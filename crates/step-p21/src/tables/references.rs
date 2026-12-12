@@ -9,7 +9,7 @@ use crate::{
 };
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::Arc,
 };
 
@@ -85,7 +85,10 @@ impl ReferenceTypes {
 struct ValueRestriction {
     original: Domain,
     narrowed: Domain,
-    reads: BTreeMap<(NumericAttribute, NumericRead), Option<NumericValue>>,
+    reads: BTreeMap<
+        (NumericAttribute, NumericRead),
+        std::result::Result<NumericValue, String>,
+    >,
     path: Vec<u64>,
 }
 
@@ -99,7 +102,12 @@ impl ValueRestriction {
             .numeric_reads()
             .chain(narrowed.numeric_reads())
             .map(|(attribute, read)| {
-                ((attribute, read), context.read(attribute, read).ok())
+                (
+                    (attribute, read),
+                    context
+                        .read(attribute, read)
+                        .map_err(|error| error.to_string()),
+                )
             })
             .collect();
         Self {
@@ -158,7 +166,10 @@ struct DefinedValue {
 }
 
 struct DeferredContext<'a> {
-    reads: &'a BTreeMap<(NumericAttribute, NumericRead), Option<NumericValue>>,
+    reads: &'a BTreeMap<
+        (NumericAttribute, NumericRead),
+        std::result::Result<NumericValue, String>,
+    >,
     collector: ReferenceCollector,
     slot: Option<AttributeSlot>,
 }
@@ -169,9 +180,17 @@ impl NumericContext for DeferredContext<'_> {
         attribute: NumericAttribute,
         read: NumericRead,
     ) -> Result<NumericValue> {
-        self.reads.get(&(attribute, read)).copied().flatten().ok_or(
-            Error::NumericEvaluation("unavailable captured numeric input"),
-        )
+        match self.reads.get(&(attribute, read)) {
+            Some(Ok(value)) => Ok(*value),
+            Some(Err(reason)) => Err(Error::CapturedNumericInput {
+                attribute,
+                read,
+                reason: reason.clone(),
+            }),
+            None => Err(Error::NumericEvaluation(
+                "unavailable captured numeric input",
+            )),
+        }
     }
 
     fn reference(&self, domain: Domain, name: &Name) {
@@ -317,6 +336,75 @@ impl NumericContext for ReferenceCollector {
     }
 }
 
+/// Defined values must be finite even when the schema is recursive.
+/// Entity identities terminate value expansion and may be cyclic.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct ValueGraph {
+    outgoing: HashMap<u64, HashSet<u64>>,
+    incoming: HashSet<u64>,
+}
+
+impl ValueGraph {
+    fn insert(
+        &mut self,
+        existing: &Self,
+        source: u64,
+        target: u64,
+    ) -> Result<()> {
+        if source == target {
+            return Err(Error::CyclicDefinedValue(target));
+        }
+        if self
+            .outgoing
+            .get(&source)
+            .is_some_and(|targets| targets.contains(&target))
+            || existing
+                .outgoing
+                .get(&source)
+                .is_some_and(|targets| targets.contains(&target))
+        {
+            return Ok(());
+        }
+        // A node with no incoming edge cannot close a cycle. This makes
+        // ordinary chains cheap in either record order.
+        if (self.incoming.contains(&source)
+            || existing.incoming.contains(&source))
+            && self.reaches(existing, target, source)
+        {
+            return Err(Error::CyclicDefinedValue(source));
+        }
+        self.outgoing.entry(source).or_default().insert(target);
+        self.incoming.insert(target);
+        Ok(())
+    }
+
+    fn reaches(&self, existing: &Self, from: u64, to: u64) -> bool {
+        let mut pending = vec![from];
+        let mut seen = HashSet::new();
+        while let Some(node) = pending.pop() {
+            if node == to {
+                return true;
+            }
+            if seen.insert(node) {
+                pending.extend(
+                    self.outgoing.get(&node).into_iter().flatten().copied(),
+                );
+                pending.extend(
+                    existing.outgoing.get(&node).into_iter().flatten().copied(),
+                );
+            }
+        }
+        false
+    }
+
+    fn extend(&mut self, staged: Self) {
+        for (source, targets) in staged.outgoing {
+            self.outgoing.entry(source).or_default().extend(targets);
+        }
+        self.incoming.extend(staged.incoming);
+    }
+}
+
 /// Reference metadata committed atomically alongside the typed maps.
 /// Pending local edges are indexed by target ID, so appending a section only
 /// revisits obligations for newly arrived targets.
@@ -324,6 +412,7 @@ impl NumericContext for ReferenceCollector {
 pub struct ReferenceIndex {
     targets: HashMap<u64, ReferenceTarget>,
     values: HashMap<u64, DefinedValue>,
+    value_graph: ValueGraph,
     pending: BTreeMap<u64, BTreeSet<Obligation>>,
     external: BTreeSet<(Name, Obligation)>,
 }
@@ -393,20 +482,29 @@ impl ReferenceIndex {
                 continue;
             };
             obligation.check(id, target)?;
-            if let ReferenceTarget::Defined(name) = target
-                && let Some(restriction) = &obligation.restriction
-            {
-                let value = self
-                    .values
-                    .get(&id)
-                    .or_else(|| existing.values.get(&id))
-                    .ok_or(Error::MissingDefinedValue(id))?;
-                edges.extend(restriction.validate(
-                    id,
-                    name,
-                    value,
-                    &obligation,
-                )?);
+            if let ReferenceTarget::Defined(name) = target {
+                if self.values.contains_key(&obligation.source)
+                    || existing.values.contains_key(&obligation.source)
+                {
+                    self.value_graph.insert(
+                        &existing.value_graph,
+                        obligation.source,
+                        id,
+                    )?;
+                }
+                if let Some(restriction) = &obligation.restriction {
+                    let value = self
+                        .values
+                        .get(&id)
+                        .or_else(|| existing.values.get(&id))
+                        .ok_or(Error::MissingDefinedValue(id))?;
+                    edges.extend(restriction.validate(
+                        id,
+                        name,
+                        value,
+                        &obligation,
+                    )?);
+                }
             }
         }
         Ok(())
@@ -421,6 +519,7 @@ impl ReferenceIndex {
         }
         self.targets.extend(staged.targets);
         self.values.extend(staged.values);
+        self.value_graph.extend(staged.value_graph);
         for (id, edges) in staged.pending {
             self.pending.entry(id).or_default().extend(edges);
         }

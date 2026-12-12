@@ -240,10 +240,7 @@ impl Domain {
         }
     }
 
-    fn unwrap_wire<'a>(
-        mut self,
-        mut value: &'a Parameter,
-    ) -> (Self, &'a Parameter) {
+    fn unwrap_wire(mut self, mut value: &Parameter) -> (Self, &Parameter) {
         while let Self::Named(named) = self {
             if let Parameter::Typed { keyword, parameter } = value
                 && keyword.as_ref() == named.keyword

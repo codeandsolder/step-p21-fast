@@ -19,6 +19,10 @@ SCHEMA referenced_values;
     END_TYPE;
     TYPE text_selection = SELECT (text_alias);
     END_TYPE;
+    TYPE recursive_choice = SELECT (recursive_list,broad_text);
+    END_TYPE;
+    TYPE recursive_list = LIST [0:?] OF recursive_choice;
+    END_TYPE;
     ENTITY root;
         label : broad_text;
     END_ENTITY;
@@ -188,4 +192,38 @@ fn scalar_select_and_multiple_facet_restrictions_use_original_encoding() {
         source.parse::<Tables>(),
         Err(Error::ReferenceTargetMismatch { .. })
     ));
+}
+
+#[test]
+fn defined_value_cycles_fail_even_without_a_narrowed_domain() {
+    for source in [
+        "DATA; #1=RECURSIVE_LIST((#1)); ENDSEC;",
+        "DATA; #1=RECURSIVE_LIST((#2)); #2=RECURSIVE_LIST((#1)); ENDSEC;",
+    ] {
+        assert!(
+            matches!(
+                source.parse::<Tables>(),
+                Err(Error::CyclicDefinedValue(_))
+            ),
+            "{source}"
+        );
+    }
+    let mut table: Tables =
+        "DATA; #1=RECURSIVE_LIST((#2)); ENDSEC;".parse().unwrap();
+    let before = table.clone();
+    assert!(matches!(
+        table.append_data_section(
+            &"DATA; #2=RECURSIVE_LIST((#1)); ENDSEC;".parse().unwrap()
+        ),
+        Err(Error::CyclicDefinedValue(_))
+    ));
+    assert_eq!(table, before);
+    table
+        .append_data_section(
+            &"DATA; #2=RECURSIVE_LIST((#3,#3)); #3=BROAD_TEXT('leaf'); ENDSEC;"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
+    table.validate_references().unwrap();
 }

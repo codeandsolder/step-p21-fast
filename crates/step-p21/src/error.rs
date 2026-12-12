@@ -58,6 +58,15 @@ pub enum Error {
         target: u64,
     },
 
+    #[error(
+        "Captured numeric input {attribute:?} ({read:?}) is unavailable: {reason}"
+    )]
+    CapturedNumericInput {
+        attribute: crate::tables::NumericAttribute,
+        read: crate::tables::NumericRead,
+        reason: String,
+    },
+
     #[error("Referenced defined value #{0} has no retained payload")]
     MissingDefinedValue(u64),
 
