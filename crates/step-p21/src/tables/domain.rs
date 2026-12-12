@@ -161,6 +161,15 @@ impl Domain {
         }
         let original = original.fundamental();
         let narrowed = self.fundamental();
+        if matches!(value, Parameter::NotProvided) {
+            return if matches!(narrowed, Self::Optional(_)) {
+                Ok(())
+            } else {
+                Err(Error::DomainShape(
+                    "required narrowed attribute or element",
+                ))
+            };
+        }
         match (original, narrowed, value) {
             (
                 Self::Select(original),
@@ -203,20 +212,11 @@ impl Domain {
                     original, element, unique, values, context,
                 )
             }
-            (Self::Optional(original), Self::Optional(narrowed), _)
-                if !matches!(value, Parameter::NotProvided) =>
-            {
-                narrowed.validate_restriction(*original, value, context)
-            }
             (Self::Optional(original), _, _) => {
                 self.validate_restriction(*original, value, context)
             }
             (_, Self::Optional(inner), _) => {
-                if matches!(value, Parameter::NotProvided) {
-                    Ok(())
-                } else {
-                    inner.validate_restriction(original, value, context)
-                }
+                inner.validate_restriction(original, value, context)
             }
             (_, Self::Scalar(scalar), _) => scalar.validate(value, true),
             _ => narrowed.validate_in(value, Some(context)),

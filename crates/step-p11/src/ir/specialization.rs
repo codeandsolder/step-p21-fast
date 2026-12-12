@@ -62,16 +62,24 @@ impl Specialization<'_, '_> {
         if original == narrowed {
             return Ok(true);
         }
-        match (self.shape(original.clone())?, self.shape(narrowed.clone())?) {
-            (Shape::Select(original), Shape::Select(narrowed)) => {
+        let original_shape = self.shape(original.clone())?;
+        if let Shape::Select(alternatives) = &original_shape {
+            // A named alias may be a terminal alternative even when its
+            // underlying type is another SELECT. Preserve that identity.
+            if self.in_select(alternatives, narrowed)? {
+                return Ok(true);
+            }
+            if let Shape::Select(narrowed) = self.shape(narrowed.clone())? {
                 for candidate in &narrowed {
-                    if !self.in_select(&original, candidate)? {
+                    if !self.in_select(alternatives, candidate)? {
                         return Ok(false);
                     }
                 }
-                Ok(true)
+                return Ok(true);
             }
-            (Shape::Select(original), _) => self.in_select(&original, narrowed),
+            return Ok(false);
+        }
+        match (original_shape, self.shape(narrowed.clone())?) {
             (Shape::Enumeration(original), Shape::Enumeration(narrowed)) => {
                 Ok(original == narrowed)
             }
@@ -106,7 +114,7 @@ impl Specialization<'_, '_> {
             if *original == narrowed {
                 return Ok(true);
             }
-            match (&original, &narrowed) {
+            match (original, &narrowed) {
                 (TypeRef::Entity { .. }, TypeRef::Entity { .. }) => {
                     return self.type_compatible(original, &narrowed);
                 }

@@ -1,7 +1,7 @@
 //! Schema-aware internal and external Part 21 entity mapping.
 use super::numeric::{
     self, NumericAttribute, NumericContext, NumericDerivation, NumericProgram,
-    NumericRead, NumericUnary, NumericValue,
+    NumericRead, NumericValue,
 };
 use crate::{
     ast::{Parameter, Record, SubSuperRecord},
@@ -556,15 +556,12 @@ impl NumericContext for EntityParts<'_> {
                     "derived aggregate or string observation unsupported",
                 ));
             }
-            let value = self.derived_value(attribute, programs)?;
-            if read == NumericRead::RealValue {
-                value.unary(NumericUnary::ToReal)
-            } else {
-                Ok(value)
-            }
+            // The derivation program itself coerces its result to the
+            // effective declaration's numeric type.
+            self.derived_value(attribute, programs)
         } else if let NumericAttribute::Explicit(slot) = attribute {
             let read =
-                if read == NumericRead::Value
+                if matches!(read, NumericRead::Value | NumericRead::RealValue)
                     && self.mapping.restrictions(slot).iter().any(
                         |restriction| restriction.narrowed.requires_integer(),
                     )
