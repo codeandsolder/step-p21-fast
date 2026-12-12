@@ -45,7 +45,7 @@ pub fn parse_component<'a, T: 'a>(
     parser: impl EsprParser<'a, T>,
 ) -> Result<(T, Vec<Remark>), TokenizeFailed> {
     tuple((spaces, parser, spaces, eof))
-        .map(|(_, component, _, _)| component)
+        .map(|((), component, (), _)| component)
         .parse(input)
         .finish()
         .map(|(_, component)| component)
