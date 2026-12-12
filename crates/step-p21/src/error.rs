@@ -67,6 +67,18 @@ pub enum Error {
         source: Box<Self>,
     },
 
+    #[error("A derived parameter (*) is only valid for a redeclared attribute")]
+    UnexpectedDerivedParameter,
+
+    #[error(
+        "Derived marker mismatch for {entity} attribute {index}: expected derived = {expected}"
+    )]
+    DerivedMarkerMismatch {
+        entity: &'static str,
+        index: usize,
+        expected: bool,
+    },
+
     #[error("Missing partial entity record {0}")]
     MissingEntityComponent(&'static str),
 

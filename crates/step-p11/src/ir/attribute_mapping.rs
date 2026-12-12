@@ -1,0 +1,255 @@
+//! Resolve redeclarations to the original explicit wire slot. The Part 21
+//! mapping always uses the original explicit declaration's type and position.
+use super::{
+    SemanticError,
+    entity::{AttributeSlot, Entity},
+};
+use crate::ast::{self, AttributeDecl};
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Origin {
+    Explicit(AttributeSlot),
+    Derived { entity: String, name: String },
+    Inverse { entity: String, name: String },
+}
+
+#[derive(Default)]
+struct Visible {
+    names: HashMap<String, HashSet<Origin>>,
+    ancestors: HashSet<String>,
+    derived: BTreeSet<AttributeSlot>,
+}
+
+impl Visible {
+    fn inherit(&mut self, parent: &Self, name: &str) {
+        self.ancestors.insert(name.to_owned());
+        self.ancestors.extend(parent.ancestors.iter().cloned());
+        for (name, origins) in &parent.names {
+            self.names
+                .entry(name.clone())
+                .or_default()
+                .extend(origins.iter().cloned());
+        }
+    }
+
+    fn declare(&mut self, name: &str, origin: Origin) {
+        self.names
+            .entry(name.to_owned())
+            .or_default()
+            .insert(origin);
+    }
+
+    fn redeclare(
+        &mut self,
+        entity: &str,
+        decl: &AttributeDecl,
+        kind: Kind,
+        resolved: &HashMap<String, Self>,
+    ) -> Result<(), SemanticError> {
+        let AttributeDecl::Qualified {
+            group,
+            attribute,
+            rename,
+        } = decl
+        else {
+            return Ok(());
+        };
+        let invalid = || SemanticError::InvalidAttributeRedeclaration {
+            entity: entity.to_owned(),
+            group: group.clone(),
+            attribute: attribute.clone(),
+        };
+        if !self.ancestors.contains(group) {
+            return Err(invalid());
+        }
+        let origins = resolved
+            .get(group)
+            .and_then(|visible| visible.names.get(attribute))
+            .ok_or_else(invalid)?;
+        if origins.len() != 1 {
+            return Err(invalid());
+        }
+        let origin = origins.iter().next().ok_or_else(invalid)?;
+        match (kind, origin) {
+            (Kind::Explicit, Origin::Explicit(_))
+            | (Kind::Inverse, Origin::Inverse { .. })
+            | (Kind::Derived, Origin::Derived { .. }) => {}
+            (Kind::Derived, Origin::Explicit(slot)) => {
+                self.derived.insert(slot.clone());
+            }
+            _ => return Err(invalid()),
+        }
+        // Keep the original identity through renamed and chained
+        // redeclarations. Remove the old name only for this origin (other
+        // inherited declarations with that name are distinct).
+        if let Some(rename) = rename {
+            if let Some(old) = self.names.get_mut(attribute) {
+                old.remove(origin);
+            }
+            self.declare(rename, origin.clone());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Explicit,
+    Derived,
+    Inverse,
+}
+
+fn resolve(
+    entity: &ast::Entity,
+    resolved: &HashMap<String, Visible>,
+) -> Result<Visible, SemanticError> {
+    let mut visible = Visible::default();
+    if let Some(parents) = &entity.subtype_of {
+        for parent in &parents.entity_references {
+            if let Some(parent_layout) = resolved.get(parent) {
+                visible.inherit(parent_layout, parent);
+            }
+        }
+    }
+    let mut index = 0;
+    for attr in &entity.attributes {
+        if let AttributeDecl::Reference(name) = &attr.name {
+            visible.declare(
+                name,
+                Origin::Explicit(AttributeSlot {
+                    entity: entity.name.clone(),
+                    index,
+                }),
+            );
+            index += 1;
+        } else {
+            visible.redeclare(
+                &entity.name,
+                &attr.name,
+                Kind::Explicit,
+                resolved,
+            )?;
+        }
+    }
+    if let Some(derive) = &entity.derive_clause {
+        for attr in &derive.attributes {
+            if let AttributeDecl::Reference(name) = &attr.attr {
+                visible.declare(
+                    name,
+                    Origin::Derived {
+                        entity: entity.name.clone(),
+                        name: name.clone(),
+                    },
+                );
+            } else {
+                visible.redeclare(
+                    &entity.name,
+                    &attr.attr,
+                    Kind::Derived,
+                    resolved,
+                )?;
+            }
+        }
+    }
+    if let Some(inverse) = &entity.inverse_clause {
+        for attr in &inverse.attributes {
+            if let AttributeDecl::Reference(name) = &attr.name {
+                visible.declare(
+                    name,
+                    Origin::Inverse {
+                        entity: entity.name.clone(),
+                        name: name.clone(),
+                    },
+                );
+            } else {
+                visible.redeclare(
+                    &entity.name,
+                    &attr.name,
+                    Kind::Inverse,
+                    resolved,
+                )?;
+            }
+        }
+    }
+    Ok(visible)
+}
+
+fn has_redeclarations(entity: &ast::Entity) -> bool {
+    const fn qualified(decl: &AttributeDecl) -> bool {
+        matches!(decl, AttributeDecl::Qualified { .. })
+    }
+    entity.attributes.iter().any(|attr| qualified(&attr.name))
+        || entity.derive_clause.as_ref().is_some_and(|clause| {
+            clause.attributes.iter().any(|attr| qualified(&attr.attr))
+        })
+        || entity.inverse_clause.as_ref().is_some_and(|clause| {
+            clause.attributes.iter().any(|attr| qualified(&attr.name))
+        })
+}
+
+/// The inheritance graph has already been checked for cycles and missing
+/// declarations. Visit parents before children, independent of source order.
+pub(super) fn apply(
+    schema: &ast::Schema,
+    entities: &mut [Entity],
+) -> Result<(), SemanticError> {
+    if !schema.entities.iter().any(has_redeclarations) {
+        return Ok(());
+    }
+    // Kahn traversal gives a linear-time ordering even for reverse-declared
+    // deep hierarchies. Names and ancestor visibility are computed once.
+    let mut resolved = HashMap::with_capacity(entities.len());
+    let mut pending = HashMap::with_capacity(entities.len());
+    let mut children = HashMap::<&str, Vec<&ast::Entity>>::new();
+    let mut ready = Vec::new();
+    for entity in &schema.entities {
+        let parents = entity
+            .subtype_of
+            .as_ref()
+            .map_or(&[][..], |decl| decl.entity_references.as_slice());
+        if parents.is_empty() {
+            ready.push(entity);
+        } else {
+            pending.insert(entity.name.as_str(), parents.len());
+            for parent in parents {
+                children.entry(parent).or_default().push(entity);
+            }
+        }
+    }
+    while let Some(entity) = ready.pop() {
+        let visible = resolve(entity, &resolved)?;
+        resolved.insert(entity.name.clone(), visible);
+        for child in children.remove(entity.name.as_str()).into_iter().flatten()
+        {
+            if let Some(count) = pending.get_mut(child.name.as_str()) {
+                *count -= 1;
+                if *count == 0 {
+                    ready.push(child);
+                }
+            }
+        }
+    }
+    if resolved.len() != entities.len() {
+        return Err(SemanticError::UnsupportedConstruct {
+            context: "attribute mapping",
+            detail: "unresolved inheritance graph".to_owned(),
+        });
+    }
+    let mut derivable = HashSet::new();
+    for entity in entities.iter_mut() {
+        if let Some(visible) = resolved.get(&entity.name) {
+            entity.derived_slots = visible.derived.iter().cloned().collect();
+            derivable.extend(visible.derived.iter().cloned());
+        }
+    }
+    for entity in entities {
+        for (index, attr) in entity.attributes.iter_mut().enumerate() {
+            attr.may_be_derived = derivable.contains(&AttributeSlot {
+                entity: entity.name.clone(),
+                index,
+            });
+        }
+    }
+    Ok(())
+}

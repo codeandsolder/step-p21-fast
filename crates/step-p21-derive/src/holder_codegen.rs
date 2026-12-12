@@ -202,6 +202,11 @@ pub fn into_owned_value(
                         .collect::<::std::result::Result<Vec<_>, _>>()
                 }
             }
+            FieldType::Attribute(inner, _) => {
+                let converted =
+                    conversion(inner, &quote!(holder), table, context);
+                quote! { #value.try_map(|holder| #converted) }
+            }
             FieldType::Boxed(inner) => {
                 let converted =
                     conversion(inner, &quote!((*#value)), table, context);

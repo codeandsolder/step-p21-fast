@@ -169,6 +169,7 @@
 //! but is designed to use for generating other contents,
 //! e.g. Python code or HTML reference.
 
+mod attribute_mapping;
 mod complex_entity;
 mod constraints;
 mod entity;
@@ -219,6 +220,13 @@ pub enum SemanticError {
 
     #[error("Cyclic entity inheritance: {0}")]
     CyclicInheritance(Path),
+
+    #[error("Invalid redeclaration in {entity}: {group}.{attribute}")]
+    InvalidAttributeRedeclaration {
+        entity: String,
+        group: String,
+        attribute: String,
+    },
 
     #[error("Duplicate supertype {supertype} in {entity}")]
     DuplicateSupertype { entity: Path, supertype: Path },

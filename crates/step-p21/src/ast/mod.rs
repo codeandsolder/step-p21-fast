@@ -487,7 +487,7 @@ derive_ast_from_str!(DataSection, parser::exchange::data_section);
 /// | String      | string           |
 /// | List        | seq              |
 /// | NotProvided | option (always none)|
-/// | Omitted     | option (always none)|
+/// | Omitted     | derived attribute (AttributeValue only)|
 /// | Enumeration | unit_variant (through [serde::de::value::StringDeserializer])|
 /// | Typed       | map (through [de::RecordDeserializer])|
 /// | Ref         | newtype_variant  |
@@ -750,8 +750,13 @@ pub enum Parameter {
     /// use serde::Deserialize;
     /// use step_p21::ast::*;
     ///
+    /// use step_p21::primitive::AttributeValue;
     /// let p = Parameter::Omitted;
-    /// assert_eq!(Option::<i64>::deserialize(&p).unwrap(), None);
+    /// assert!(Option::<i64>::deserialize(&p).is_err());
+    /// assert_eq!(
+    ///     AttributeValue::<i64>::deserialize(&p).unwrap(),
+    ///     AttributeValue::Derived
+    /// );
     /// ```
     Omitted,
 }

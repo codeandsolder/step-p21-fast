@@ -30,7 +30,10 @@ impl<'de> de::Deserializer<'de> for &'de Parameter {
                 SeqDeserializer::new(params).visit(visitor)
             }
             Parameter::Ref(name) => visitor.visit_enum(name),
-            Parameter::NotProvided | Parameter::Omitted => visitor.visit_none(),
+            Parameter::NotProvided => visitor.visit_none(),
+            Parameter::Omitted => {
+                Err(crate::error::Error::UnexpectedDerivedParameter)
+            }
             Parameter::Enumeration(variant) => {
                 visitor.visit_enum(variant.to_pascal_case().into_deserializer())
             }
@@ -55,13 +58,19 @@ impl<'de> de::Deserializer<'de> for &'de Parameter {
 
     fn deserialize_newtype_struct<V>(
         self,
-        _name: &'static str,
+        name: &'static str,
         visitor: V,
     ) -> Result<V::Value, Self::Error>
     where
         V: de::Visitor<'de>,
     {
-        visitor.visit_newtype_struct(self)
+        if name == crate::primitive::ATTRIBUTE_VALUE_MARKER
+            && matches!(self, Parameter::Omitted)
+        {
+            visitor.visit_unit()
+        } else {
+            visitor.visit_newtype_struct(self)
+        }
     }
 
     fn deserialize_unit<V>(self, visitor: V) -> Result<V::Value, Self::Error>
@@ -106,7 +115,7 @@ impl<'de> de::Deserializer<'de> for &'de Parameter {
     where
         V: de::Visitor<'de>,
     {
-        if matches!(self, Parameter::NotProvided | Parameter::Omitted) {
+        if matches!(self, Parameter::NotProvided) {
             visitor.visit_none()
         } else {
             visitor.visit_some(self)
