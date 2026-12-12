@@ -90,7 +90,7 @@ impl HolderAttr {
                 Attr::TotalOver(expr) => result.total_over.push(expr),
                 Attr::DerivedSlot(expr) => result.derived_slots.push(expr),
                 Attr::NumericDerivation(expr) => {
-                    result.numeric_derivations.push(expr)
+                    result.numeric_derivations.push(expr);
                 }
                 Attr::AttributeRestriction(expr) => {
                     result.attribute_restrictions.push(expr);

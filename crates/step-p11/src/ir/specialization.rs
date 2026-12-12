@@ -18,12 +18,18 @@ pub(super) fn compatible(
     original: &TypeRef,
     narrowed: &TypeRef,
 ) -> Result<bool, SemanticError> {
-    Specialization { ns, ss }.compatible(original, narrowed)
+    Specialization {
+        ns,
+        ss,
+        visited: HashSet::new(),
+    }
+    .compatible(original, narrowed)
 }
 
 struct Specialization<'a, 'st> {
     ns: &'a Namespace<'st>,
     ss: &'a Constraints,
+    visited: HashSet<(TypeRef, TypeRef)>,
 }
 
 impl Specialization<'_, '_> {
@@ -55,11 +61,16 @@ impl Specialization<'_, '_> {
     }
 
     fn compatible(
-        &self,
+        &mut self,
         original: &TypeRef,
         narrowed: &TypeRef,
     ) -> Result<bool, SemanticError> {
-        if original == narrowed {
+        // Recursive aggregate definitions can revisit the same pair.
+        // Every enclosing structural condition has already been checked
+        // before descending to its element type.
+        if original == narrowed
+            || !self.visited.insert((original.clone(), narrowed.clone()))
+        {
             return Ok(true);
         }
         let original_shape = self.shape(original.clone())?;
@@ -91,7 +102,7 @@ impl Specialization<'_, '_> {
     }
 
     fn in_select(
-        &self,
+        &mut self,
         original: &[TypeRef],
         narrowed: &TypeRef,
     ) -> Result<bool, SemanticError> {
@@ -104,7 +115,7 @@ impl Specialization<'_, '_> {
     }
 
     fn alternative_compatible(
-        &self,
+        &mut self,
         original: &TypeRef,
         narrowed: &TypeRef,
     ) -> Result<bool, SemanticError> {
@@ -143,7 +154,7 @@ impl Specialization<'_, '_> {
     }
 
     fn type_compatible(
-        &self,
+        &mut self,
         original: &TypeRef,
         narrowed: &TypeRef,
     ) -> Result<bool, SemanticError> {
