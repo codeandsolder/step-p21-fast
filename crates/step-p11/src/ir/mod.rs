@@ -212,6 +212,9 @@ pub enum SemanticError {
     #[error("Same item ({0}) is declared multiple times")]
     DuplicatedDeclaration(Path),
 
+    #[error("Enumeration {enumeration} declares {item} more than once")]
+    DuplicateEnumerationItem { enumeration: String, item: String },
+
     #[error("Cyclic type alias: {0}")]
     CyclicTypeAlias(Path),
 

@@ -5,8 +5,8 @@ use crate::{
             ParseResult, char_, many0_, parenthesized_list, tag_, tuple_,
         },
         token::{
-            anchor_name, enumeration, number, resource, rhs_occurrence_name,
-            string, tag_name,
+            anchor_name, binary, enumeration, number, resource,
+            rhs_occurrence_name, string, tag_name,
         },
     },
 };
@@ -76,7 +76,9 @@ pub fn anchor_item(input: &str) -> ParseResult<'_, AnchorItem> {
         [b'<', ..] => resource(input)
             .map(|(rest, value)| (rest, AnchorItem::Resource(value))),
         [b'(', ..] => anchor_item_list(input),
-        // Binary literals are not yet supported.
+        [b'"', ..] => {
+            binary(input).map(|(rest, value)| (rest, AnchorItem::Binary(value)))
+        }
         _ => Err(nom::Err::Error(ParseError::from_error_kind(
             input,
             ErrorKind::Alt,
@@ -178,6 +180,33 @@ END-ISO-10303-21;";
                 resource: Uri("other.step#entity".to_owned()),
             }]
         );
+    }
+
+    #[test]
+    fn anchor_items_and_tags_accept_bit_strings() {
+        let anchor: Anchor =
+            r#"<bits>=("31","21") {mask: "301"};"#.parse().unwrap();
+        assert_eq!(
+            anchor.item,
+            AnchorItem::List(vec![
+                AnchorItem::Binary(
+                    crate::primitive::Binary::new(1, vec![1]).unwrap()
+                ),
+                AnchorItem::Binary(
+                    crate::primitive::Binary::new(2, vec![1]).unwrap()
+                ),
+            ])
+        );
+        assert_eq!(
+            anchor.tags,
+            vec![(
+                "mask".to_owned(),
+                AnchorItem::Binary(
+                    crate::primitive::Binary::new(5, vec![1]).unwrap()
+                )
+            )]
+        );
+        assert!(r#"<bits>="3F";"#.parse::<Anchor>().is_err());
     }
 
     #[test]

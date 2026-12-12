@@ -4,10 +4,15 @@ use step_p21::{ast::*, parser::exchange};
 
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 enum MagicaQuartet {
+    #[serde(rename = "MAMI_TOMOE")]
     MamiTomoe,
+    #[serde(rename = "MADOKA_KANAME")]
     MadokaKaname,
+    #[serde(rename = "SAYAKA_MIKI")]
     SayakaMiki,
+    #[serde(rename = "KYOKO_SAKURA")]
     KyokoSakura,
+    #[serde(rename = "HOMURA_AKEMI")]
     HomuraAkemi,
 }
 

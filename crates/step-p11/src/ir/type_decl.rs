@@ -81,10 +81,21 @@ impl Legalize for TypeDecl {
             Type::Enumeration {
                 items,
                 extensibility: _,
-            } => Self::Enumeration(Enumeration {
-                id,
-                items: items.clone(),
-            }),
+            } => {
+                let mut unique = std::collections::HashSet::new();
+                for item in items {
+                    if !unique.insert(item) {
+                        return Err(SemanticError::DuplicateEnumerationItem {
+                            enumeration: id,
+                            item: item.clone(),
+                        });
+                    }
+                }
+                Self::Enumeration(Enumeration {
+                    id,
+                    items: items.clone(),
+                })
+            }
             Type::Select {
                 types,
                 extensibility: _,
@@ -117,5 +128,22 @@ impl Legalize for TypeDecl {
                 });
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        ast::SyntaxTree,
+        ir::{IR, SemanticError},
+    };
+
+    #[test]
+    fn duplicate_enumeration_labels_are_rejected_case_insensitively() {
+        let tree = SyntaxTree::parse("SCHEMA s; TYPE values = ENUMERATION OF (a_1, A_1); END_TYPE; END_SCHEMA;").unwrap();
+        assert!(matches!(
+            IR::from_syntax_tree(&tree),
+            Err(SemanticError::DuplicateEnumerationItem { .. })
+        ));
     }
 }

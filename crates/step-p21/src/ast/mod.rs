@@ -45,6 +45,14 @@ use std::str::FromStr;
 fn step_keyword(name: &str) -> String {
     use inflector::Inflector;
 
+    if matches!(
+        crate::parser::token::standard_keyword_span(
+            name.strip_prefix('!').unwrap_or(name)
+        ),
+        Ok(("", _))
+    ) {
+        return name.to_owned();
+    }
     name.strip_prefix('!').map_or_else(
         || name.to_screaming_snake_case(),
         |extension| format!("!{}", extension.to_screaming_snake_case()),
@@ -635,7 +643,7 @@ pub enum Parameter {
     #[from]
     String(String),
 
-    /// Enumeration defined in EXPRESS schema, like `.TRUE.`
+    /// Enumeration defined in EXPRESS schema, like `.PRIMARY_COLOUR.`
     ///
     /// `FromStr`
     /// --------
@@ -852,6 +860,7 @@ pub enum AnchorItem {
     #[from]
     Real(f64),
     String(String),
+    Binary(crate::primitive::Binary),
     Enumeration(String),
     /// The special token dollar sign (`$`) is used to represent an object whose
     /// value is not provided in the exchange structure.

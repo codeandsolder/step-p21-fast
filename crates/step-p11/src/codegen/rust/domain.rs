@@ -106,7 +106,11 @@ pub(super) fn declaration_domain(
         TypeDecl::Rename(rename) => domain_tokens(&rename.ty, path),
         TypeDecl::Enumeration(enumeration) => {
             let keyword = enumeration.id.to_ascii_uppercase();
-            quote!(#domain::Enumeration(#keyword))
+            let members = enumeration
+                .items
+                .iter()
+                .map(|member| member.to_ascii_uppercase());
+            quote!(#domain::Enumeration { name: #keyword, members: &[#(#members),*] })
         }
         TypeDecl::Select(select) => {
             let alternatives =

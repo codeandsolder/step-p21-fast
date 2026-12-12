@@ -81,6 +81,12 @@ pub enum Error {
         expected: bool,
     },
 
+    #[error("Unknown member {member} of enumeration {enumeration}")]
+    UnknownEnumerationMember {
+        enumeration: &'static str,
+        member: String,
+    },
+
     #[error("Expected {0} for the EXPRESS domain")]
     DomainShape(&'static str),
 

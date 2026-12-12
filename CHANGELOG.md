@@ -1,5 +1,12 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Preserve exact EXPRESS enumeration labels through generated Serde mappings,
+  including labels which collide when converted to Rust PascalCase. Reject
+  duplicate declarations and unknown members.
+- Encode BOOLEAN and LOGICAL with the standard T/F/U labels; explicit Serde
+  renames now specify enumeration wire identities, without inflection.
+- Parse EXPRESS binary expression literals and Part 21 binary ANCHOR items.
+
 - Support packed EXPRESS BINARY values, arbitrary bit lengths and Part 21
   hexadecimal encoding; validate bit widths and significant padding.
 - Preserve exact EXPRESS integer literals and evaluate static bounds without
