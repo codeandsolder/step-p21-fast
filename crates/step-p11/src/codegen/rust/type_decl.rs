@@ -107,11 +107,8 @@ impl Enumeration {
             .iter()
             .map(|name| name.to_ascii_uppercase())
             .collect();
-        let bases: Vec<_> = self
-            .items
-            .iter()
-            .map(|name| name.to_pascal_case())
-            .collect();
+        let bases: Vec<_> =
+            self.items.iter().map(Inflector::to_pascal_case).collect();
         let reserved: std::collections::HashSet<_> =
             bases.iter().map(String::as_str).collect();
         let mut used = std::collections::HashSet::new();
