@@ -2,7 +2,7 @@
 
 use super::{Instantiables, Namespace, Path, Scope, SemanticError, SyntaxTree};
 use crate::ast;
-use std::collections::{HashMap, hash_map::Entry};
+use std::collections::{BTreeSet, HashMap, hash_map::Entry};
 
 /// Expression appears in `SUBTYPE_CONSTRAINT` with resolved [Path]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,7 +69,9 @@ impl ConstraintExpr {
     ) -> Result<Self, SemanticError> {
         use ast::SuperTypeExpression::{And, AndOr, OneOf, Reference};
         Ok(match expr {
-            Reference(name) => Self::Reference(ns.resolve(scope, name)?.0),
+            Reference(name) => {
+                Self::Reference(ns.resolve_entity(scope, name)?.0)
+            }
             AndOr { factors } => Self::AndOr(
                 factors
                     .iter()
@@ -91,6 +93,37 @@ impl ConstraintExpr {
         })
     }
 
+    // A singleton can arise from a union only if one operand is a
+    // singleton, and from a product only if all operands admit that same
+    // singleton. Avoid expanding the exponentially many larger sets.
+    fn singleton_indices(
+        &self,
+        ns: &Namespace,
+    ) -> Result<BTreeSet<usize>, SemanticError> {
+        match self {
+            Self::Reference(path) => Ok(BTreeSet::from([ns.get(path)?.1])),
+            Self::AndOr(factors) | Self::OneOf(factors) => {
+                let mut result = BTreeSet::new();
+                for factor in factors {
+                    result.extend(factor.singleton_indices(ns)?);
+                }
+                Ok(result)
+            }
+            Self::And(factors) => {
+                let mut factors = factors.iter();
+                let Some(first) = factors.next() else {
+                    return Ok(BTreeSet::new());
+                };
+                let mut result = first.singleton_indices(ns)?;
+                for factor in factors {
+                    let allowed = factor.singleton_indices(ns)?;
+                    result.retain(|index| allowed.contains(index));
+                }
+                Ok(result)
+            }
+        }
+    }
+
     /// Evaluate the expresion into a list of instantiables
     ///
     /// # Errors
@@ -105,13 +138,13 @@ impl ConstraintExpr {
     }
 }
 
-/// Global constraints in EXPRESS components
+/// Global constraints in EXPRESS components, kept in symbolic form.
+///
+/// Code generation only needs individually instantiable subtypes. Full
+/// combination enumeration is available explicitly to callers that need it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Constraints {
-    /// Each super-type can be instantiable as its subtypes,
-    /// but possible subtypes cannot be determined from local description in
-    /// EXPRESS.
-    pub instantiables: HashMap<Path, Vec<Vec<Path>>>,
+    expressions: HashMap<Path, ConstraintExpr>,
 }
 
 // Execute b), c), and d) steps of the algorithm described in the section B.3
@@ -127,6 +160,7 @@ pub fn gather_constraint_expr(
     st: &SyntaxTree,
 ) -> Result<HashMap<Path, ConstraintExpr>, SemanticError> {
     let root = Scope::root();
+    let super_to_sub = inheritance_edges(ns, st)?;
     let mut exprs: HashMap<Path, ConstraintExpr> = HashMap::new();
 
     // b) Convert `SUPERTYPE OF` into `SUBTYPE_CONSTRAINT`
@@ -175,7 +209,8 @@ pub fn gather_constraint_expr(
         let scope = root.schema(&schema.name);
         for constraint in &schema.subtype_constraints {
             if let Some(expr) = &constraint.expr {
-                let (path, _index) = ns.resolve(&scope, &constraint.entity)?;
+                let (path, _index) =
+                    ns.resolve_entity(&scope, &constraint.entity)?;
                 let expr = ConstraintExpr::from_ast_expr(ns, &scope, expr)?;
                 match exprs.entry(path) {
                     Entry::Occupied(mut e) => {
@@ -197,23 +232,6 @@ pub fn gather_constraint_expr(
     //
     // c-1) Thus, we first read every ENTITY to gather sub- to super-type
     // dependencies,
-    let mut super_to_sub: HashMap<
-        Path,      /* super */
-        Vec<Path>, /* sub */
-    > = HashMap::new();
-    for schema in &st.schemas {
-        let scope = root.schema(&schema.name);
-        for entity in &schema.entities {
-            if let Some(subtype_decl) = &entity.subtype_of {
-                for sup_name in &subtype_decl.entity_references {
-                    let (sup, _) = ns.resolve(&scope, sup_name)?;
-                    let subs = super_to_sub.entry(sup).or_default();
-                    let sub = Path::entity(&scope, &entity.name);
-                    subs.push(sub);
-                }
-            }
-        }
-    }
     // c-2) and reverse it.
     for (sup, subs) in super_to_sub {
         match exprs.entry(sup) {
@@ -245,24 +263,128 @@ pub fn gather_constraint_expr(
     Ok(exprs)
 }
 
+/// Build the inheritance graph and validate it without recursive traversal.
+/// The namespace supplies stable declaration indices; type indices simply have
+/// no inheritance edges. Return the reversed graph used by default ANDOR.
+fn inheritance_edges(
+    ns: &Namespace,
+    st: &SyntaxTree,
+) -> Result<HashMap<Path, Vec<Path>>, SemanticError> {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Visit {
+        New,
+        Active,
+        Done,
+    }
+
+    let mut edges = vec![Vec::new(); ns.len()];
+    let mut reverse = HashMap::<Path, Vec<Path>>::new();
+    let root = Scope::root();
+    for schema in &st.schemas {
+        let scope = root.schema(&schema.name);
+        for entity in &schema.entities {
+            let (path, index) = ns.resolve_entity(&scope, &entity.name)?;
+            if let Some(supertypes) = &entity.subtype_of {
+                for name in &supertypes.entity_references {
+                    let (supertype, parent) =
+                        ns.resolve_entity(&scope, name)?;
+                    if edges[index].contains(&parent) {
+                        return Err(SemanticError::DuplicateSupertype {
+                            entity: path,
+                            supertype,
+                        });
+                    }
+                    edges[index].push(parent);
+                    reverse.entry(supertype).or_default().push(path.clone());
+                }
+            }
+        }
+    }
+
+    let mut visits = vec![Visit::New; edges.len()];
+    let mut stack = Vec::new();
+    for start in 0..edges.len() {
+        if visits[start] != Visit::New {
+            continue;
+        }
+        visits[start] = Visit::Active;
+        stack.push((start, edges[start].iter()));
+        while let Some((node, parents)) = stack.last_mut() {
+            if let Some(&parent) = parents.next() {
+                match visits[parent] {
+                    Visit::New => {
+                        visits[parent] = Visit::Active;
+                        stack.push((parent, edges[parent].iter()));
+                    }
+                    Visit::Active => {
+                        return Err(SemanticError::CyclicInheritance(
+                            ns.at(parent)?.0.clone(),
+                        ));
+                    }
+                    Visit::Done => {}
+                }
+            } else {
+                visits[*node] = Visit::Done;
+                stack.pop();
+            }
+        }
+    }
+    Ok(reverse)
+}
+
 impl Constraints {
     ///
     /// # Errors
     /// Returns a semantic analysis error if types, entities, or constraints
     /// cannot be resolved.
     pub fn new(ns: &Namespace, st: &SyntaxTree) -> Result<Self, SemanticError> {
-        let exprs = gather_constraint_expr(ns, st)?;
         Ok(Self {
-            instantiables: exprs
-                .into_iter()
-                .map(|(path, expr)| Ok((path, expr.as_instantiables(ns)?)))
-                .collect::<Result<_, SemanticError>>()?,
+            expressions: gather_constraint_expr(ns, st)?,
         })
+    }
+
+    /// The symbolic subtype expression, including multi-component alternatives.
+    #[must_use = "the returned expression describes the subtype combinations"]
+    pub fn expression(&self, path: &Path) -> Option<&ConstraintExpr> {
+        self.expressions.get(path)
+    }
+
+    /// Enumerate every legal nonempty subtype combination on demand.
+    ///
+    /// # Errors
+    /// Returns an error if a declaration in the expression cannot be resolved.
+    pub fn instantiables(
+        &self,
+        ns: &Namespace,
+        path: &Path,
+    ) -> Result<Option<Vec<Vec<Path>>>, SemanticError> {
+        self.expression(path)
+            .map(|expr| expr.as_instantiables(ns))
+            .transpose()
+    }
+
+    /// Individually instantiable subtypes in namespace order, without
+    /// enumerating multi-component alternatives.
+    ///
+    /// # Errors
+    /// Returns an error if a declaration in the expression cannot be resolved.
+    pub fn singletons(
+        &self,
+        ns: &Namespace,
+        path: &Path,
+    ) -> Result<Vec<Path>, SemanticError> {
+        let Some(expr) = self.expression(path) else {
+            return Ok(Vec::new());
+        };
+        expr.singleton_indices(ns)?
+            .into_iter()
+            .map(|index| Ok(ns.at(index)?.0.clone()))
+            .collect()
     }
 
     #[must_use = "the returned predicate determines whether the path declares a supertype"]
     pub fn is_supertype(&self, path: &Path) -> bool {
-        self.instantiables.contains_key(path)
+        self.expressions.contains_key(path)
     }
 }
 
@@ -276,6 +398,99 @@ mod tests {
         let a = ConstraintExpr::Reference(Path::entity(&root, "a"));
         assert!(a.is_in(&Path::entity(&root, "a")));
         assert!(!a.is_in(&Path::entity(&root, "b")));
+    }
+
+    #[test]
+    fn rejects_invalid_inheritance_before_codegen() {
+        use crate::ir::IR;
+        for source in [
+            "SCHEMA s; ENTITY a SUBTYPE OF (a); END_ENTITY; END_SCHEMA;",
+            "SCHEMA s; ENTITY a SUBTYPE OF (b); END_ENTITY; ENTITY b SUBTYPE OF (a); END_ENTITY; END_SCHEMA;",
+        ] {
+            let tree = SyntaxTree::parse(source).unwrap();
+            assert!(matches!(
+                IR::from_syntax_tree(&tree),
+                Err(SemanticError::CyclicInheritance(_))
+            ));
+        }
+        let tree = SyntaxTree::parse("SCHEMA s; ENTITY a; END_ENTITY; ENTITY b SUBTYPE OF (a,a); END_ENTITY; END_SCHEMA;").unwrap();
+        assert!(matches!(
+            IR::from_syntax_tree(&tree),
+            Err(SemanticError::DuplicateSupertype { .. })
+        ));
+        for source in [
+            "SCHEMA s; TYPE a = INTEGER; END_TYPE; ENTITY b SUBTYPE OF (a); END_ENTITY; END_SCHEMA;",
+            "SCHEMA s; TYPE a = INTEGER; END_TYPE; ENTITY b SUPERTYPE OF (a); END_ENTITY; END_SCHEMA;",
+            "SCHEMA s; TYPE a = INTEGER; END_TYPE; ENTITY b; END_ENTITY; SUBTYPE_CONSTRAINT c FOR a; b; END_SUBTYPE_CONSTRAINT; END_SCHEMA;",
+        ] {
+            let tree = SyntaxTree::parse(source).unwrap();
+            assert!(matches!(
+                IR::from_syntax_tree(&tree),
+                Err(SemanticError::ExpectedEntity(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn singleton_projection_matches_full_combinations_for_nested_expressions() {
+        let tree = SyntaxTree::parse("SCHEMA s; ENTITY a; END_ENTITY; ENTITY b; END_ENTITY; ENTITY c; END_ENTITY; END_SCHEMA;").unwrap();
+        let ns = Namespace::new(&tree).unwrap();
+        let scope = Scope::root().schema("s");
+        let a = ConstraintExpr::Reference(Path::entity(&scope, "a"));
+        let b = ConstraintExpr::Reference(Path::entity(&scope, "b"));
+        let c = ConstraintExpr::Reference(Path::entity(&scope, "c"));
+        let expressions = [
+            a.clone(),
+            ConstraintExpr::And(vec![a.clone(), b.clone()]),
+            ConstraintExpr::AndOr(vec![a.clone(), b.clone()]),
+            ConstraintExpr::OneOf(vec![a.clone(), c.clone()]),
+            ConstraintExpr::And(vec![a.clone(), a]),
+            ConstraintExpr::AndOr(vec![b, c]),
+        ];
+        for left in &expressions {
+            for right in &expressions {
+                for expr in [
+                    ConstraintExpr::And(vec![left.clone(), right.clone()]),
+                    ConstraintExpr::AndOr(vec![left.clone(), right.clone()]),
+                    ConstraintExpr::OneOf(vec![left.clone(), right.clone()]),
+                ] {
+                    let expected: BTreeSet<_> = expr
+                        .as_instantiables(&ns)
+                        .unwrap()
+                        .into_iter()
+                        .filter(|paths| paths.len() == 1)
+                        .flatten()
+                        .map(|path| ns.get(&path).unwrap().1)
+                        .collect();
+                    assert_eq!(expr.singleton_indices(&ns).unwrap(), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wide_subtype_hierarchy_does_not_expand_all_combinations() {
+        use std::fmt::Write as _;
+        let mut source = String::from("SCHEMA s; ENTITY base; END_ENTITY;");
+        for index in 0..80 {
+            write!(
+                source,
+                "ENTITY child{index} SUBTYPE OF (base); END_ENTITY;"
+            )
+            .unwrap();
+        }
+        source.push_str("END_SCHEMA;");
+        let tree = SyntaxTree::parse(&source).unwrap();
+        let ns = Namespace::new(&tree).unwrap();
+        let constraints = Constraints::new(&ns, &tree).unwrap();
+        let path = Path::entity(&Scope::root().schema("s"), "base");
+        assert_eq!(constraints.singletons(&ns, &path).unwrap().len(), 80);
+        let ir = crate::ir::IR::from_syntax_tree(&tree).unwrap();
+        let base = &ir.schemas[0].entities[0];
+        assert_eq!(base.constraints.len(), 80);
+        assert!(
+            matches!(&base.subtype_constraint, Some(ConstraintExpr::AndOr(parts)) if parts.len() == 80)
+        );
     }
 
     #[test]
@@ -557,18 +772,22 @@ mod tests {
         let ns = Namespace::new(&st).unwrap();
         let c = Constraints::new(&ns, &st).unwrap();
         let scope = Scope::root().schema("test_schema");
+        let path = Path::entity(&scope, "pet");
+        let expected = vec![
+            vec![Path::entity(&scope, "cat")],
+            vec![Path::entity(&scope, "rabbit")],
+            vec![Path::entity(&scope, "dog")],
+        ];
         assert_eq!(
-            c,
-            Constraints {
-                instantiables: maplit::hashmap! {
-                    Path::entity(&scope, "pet") => vec![
-                        vec![Path::entity(&scope, "cat")],
-                        vec![Path::entity(&scope, "rabbit")],
-                        vec![Path::entity(&scope, "dog")],
-                    ]
-                }
-            }
+            c.instantiables(&ns, &path).unwrap(),
+            Some(expected.clone())
         );
+        let singletons: Vec<_> = expected
+            .into_iter()
+            .filter(|part| part.len() == 1)
+            .flatten()
+            .collect();
+        assert_eq!(c.singletons(&ns, &path).unwrap(), singletons);
     }
 
     #[test]
@@ -577,17 +796,21 @@ mod tests {
         let ns = Namespace::new(&st).unwrap();
         let c = Constraints::new(&ns, &st).unwrap();
         let scope = Scope::root().schema("test_schema");
+        let path = Path::entity(&scope, "base");
+        let expected = vec![
+            vec![Path::entity(&scope, "sub1")],
+            vec![Path::entity(&scope, "sub2")],
+        ];
         assert_eq!(
-            c,
-            Constraints {
-                instantiables: maplit::hashmap! {
-                    Path::entity(&scope, "base") => vec![
-                        vec![Path::entity(&scope, "sub1")],
-                        vec![Path::entity(&scope, "sub2")],
-                    ]
-                }
-            }
+            c.instantiables(&ns, &path).unwrap(),
+            Some(expected.clone())
         );
+        let singletons: Vec<_> = expected
+            .into_iter()
+            .filter(|part| part.len() == 1)
+            .flatten()
+            .collect();
+        assert_eq!(c.singletons(&ns, &path).unwrap(), singletons);
     }
 
     #[test]
@@ -596,18 +819,25 @@ mod tests {
         let ns = Namespace::new(&st).unwrap();
         let c = Constraints::new(&ns, &st).unwrap();
         let scope = Scope::root().schema("test_schema");
+        let path = Path::entity(&scope, "person");
+        let expected = vec![
+            vec![Path::entity(&scope, "employee")],
+            vec![Path::entity(&scope, "student")],
+            vec![
+                Path::entity(&scope, "employee"),
+                Path::entity(&scope, "student"),
+            ],
+        ];
         assert_eq!(
-            c,
-            Constraints {
-                instantiables: maplit::hashmap! {
-                    Path::entity(&scope, "person") => vec![
-                        vec![Path::entity(&scope, "employee")],
-                        vec![Path::entity(&scope, "student")],
-                        vec![Path::entity(&scope, "employee"), Path::entity(&scope, "student")],
-                    ]
-                }
-            }
+            c.instantiables(&ns, &path).unwrap(),
+            Some(expected.clone())
         );
+        let singletons: Vec<_> = expected
+            .into_iter()
+            .filter(|part| part.len() == 1)
+            .flatten()
+            .collect();
+        assert_eq!(c.singletons(&ns, &path).unwrap(), singletons);
     }
 
     #[test]
@@ -616,19 +846,32 @@ mod tests {
         let ns = Namespace::new(&st).unwrap();
         let c = Constraints::new(&ns, &st).unwrap();
         let scope = Scope::root().schema("test_schema");
+        let path = Path::entity(&scope, "person");
+        let expected = vec![
+            vec![
+                Path::entity(&scope, "male"),
+                Path::entity(&scope, "citizen"),
+            ],
+            vec![Path::entity(&scope, "male"), Path::entity(&scope, "alien")],
+            vec![
+                Path::entity(&scope, "female"),
+                Path::entity(&scope, "citizen"),
+            ],
+            vec![
+                Path::entity(&scope, "female"),
+                Path::entity(&scope, "alien"),
+            ],
+        ];
         assert_eq!(
-            c,
-            Constraints {
-                instantiables: maplit::hashmap! {
-                    Path::entity(&scope, "person") => vec![
-                        vec![Path::entity(&scope, "male"), Path::entity(&scope, "citizen")],
-                        vec![Path::entity(&scope, "male"), Path::entity(&scope, "alien")],
-                        vec![Path::entity(&scope, "female"), Path::entity(&scope, "citizen")],
-                        vec![Path::entity(&scope, "female"), Path::entity(&scope, "alien")],
-                    ]
-                }
-            }
+            c.instantiables(&ns, &path).unwrap(),
+            Some(expected.clone())
         );
+        let singletons: Vec<_> = expected
+            .into_iter()
+            .filter(|part| part.len() == 1)
+            .flatten()
+            .collect();
+        assert_eq!(c.singletons(&ns, &path).unwrap(), singletons);
     }
 
     #[test]
@@ -637,17 +880,24 @@ mod tests {
         let ns = Namespace::new(&st).unwrap();
         let c = Constraints::new(&ns, &st).unwrap();
         let scope = Scope::root().schema("test_schema");
+        let path = Path::entity(&scope, "person");
+        let expected = vec![
+            vec![Path::entity(&scope, "employee")],
+            vec![Path::entity(&scope, "student")],
+            vec![
+                Path::entity(&scope, "employee"),
+                Path::entity(&scope, "student"),
+            ],
+        ];
         assert_eq!(
-            c,
-            Constraints {
-                instantiables: maplit::hashmap! {
-                    Path::entity(&scope, "person") => vec![
-                        vec![Path::entity(&scope, "employee")],
-                        vec![Path::entity(&scope, "student")],
-                        vec![Path::entity(&scope, "employee"), Path::entity(&scope, "student")],
-                    ]
-                }
-            }
+            c.instantiables(&ns, &path).unwrap(),
+            Some(expected.clone())
         );
+        let singletons: Vec<_> = expected
+            .into_iter()
+            .filter(|part| part.len() == 1)
+            .flatten()
+            .collect();
+        assert_eq!(c.singletons(&ns, &path).unwrap(), singletons);
     }
 }

@@ -127,6 +127,22 @@ impl<'st> Namespace<'st> {
         }
     }
 
+    /// Resolve a reference that is required to name an ENTITY declaration.
+    ///
+    /// # Errors
+    /// Returns an error if the reference is absent or names another kind.
+    pub fn resolve_entity(
+        &self,
+        scope: &Scope,
+        name: &str,
+    ) -> Result<(Path, usize), SemanticError> {
+        let (path, index) = self.resolve(scope, name)?;
+        if path.ty != ScopeType::Entity {
+            return Err(SemanticError::ExpectedEntity(path));
+        }
+        Ok((path, index))
+    }
+
     /// Get an AST portion and its index corresponding the [Path]
     ///
     /// Error
@@ -215,6 +231,20 @@ mod tests {
         );
         assert!(ns.resolve(&root, "count").is_err());
         assert!(ns.at(ns.len()).is_err());
+    }
+
+    #[test]
+    fn express_identifiers_resolve_case_insensitively() {
+        let source = "SCHEMA MiXeD; TYPE Count = INTEGER; END_TYPE; ENTITY Item; n : COUNT; END_ENTITY; END_SCHEMA;";
+        let tree = SyntaxTree::parse(source).unwrap();
+        let ir = crate::ir::IR::from_syntax_tree(&tree).unwrap();
+        assert_eq!(ir.schemas[0].name, "mixed");
+        assert_eq!(ir.schemas[0].entities[0].name, "item");
+        let duplicate = SyntaxTree::parse("SCHEMA s; ENTITY Thing; END_ENTITY; ENTITY THING; END_ENTITY; END_SCHEMA;").unwrap();
+        assert!(matches!(
+            Namespace::new(&duplicate),
+            Err(SemanticError::DuplicatedDeclaration(_))
+        ));
     }
 
     #[test]

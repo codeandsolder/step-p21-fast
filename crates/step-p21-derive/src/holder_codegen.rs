@@ -52,6 +52,9 @@ pub fn impl_entity_table(
             fn resolve_entity(&self, entity_id: u64, context: &mut #step_p21::tables::ResolutionContext) -> #step_p21::error::Result<Option<#ident>> {
                 #step_p21::tables::resolve_entity(self, &self.#field, entity_id, context)
             }
+            fn entity_ids(&self) -> Box<dyn Iterator<Item = u64> + '_> {
+                Box::new(self.#field.keys().copied())
+            }
             fn owned_iter<'table>(&'table self) -> Box<dyn Iterator<Item = #step_p21::error::Result<#ident>> + 'table> {
                 #step_p21::tables::owned_iter(self, &self.#field)
             }

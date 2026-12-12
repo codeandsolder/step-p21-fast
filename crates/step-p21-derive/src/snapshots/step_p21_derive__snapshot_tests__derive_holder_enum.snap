@@ -115,14 +115,20 @@ impl ::step_p21::tables::EntityTable<S1Holder> for Table {
         Ok(None)
     }
 
-    fn owned_iter<'table>(
-        &'table self,
-    ) -> Box<dyn Iterator<Item = ::step_p21::error::Result<S1>> + 'table> {
-        Box::new(::step_p21::itertools::chain![
-            ::step_p21::tables::EntityTable::<AHolder>::owned_iter(self)
-                .map(|owned| owned.map(|owned| S1::A(Box::new(owned.into())))),
-            ::step_p21::tables::EntityTable::<BHolder>::owned_iter(self)
-                .map(|owned| owned.map(|owned| S1::B(Box::new(owned.into()))))
-        ])
+    fn entity_ids(&self) -> Box<dyn Iterator<Item = u64> + '_> {
+        {
+            use step_p21::itertools::Itertools as _;
+            Box::new(
+                ::step_p21::itertools::chain![
+                    ::step_p21::tables::EntityTable::<AHolder>::entity_ids(
+                        self
+                    ),
+                    ::step_p21::tables::EntityTable::<BHolder>::entity_ids(
+                        self
+                    ),
+                ]
+                .unique(),
+            )
+        }
     }
 }

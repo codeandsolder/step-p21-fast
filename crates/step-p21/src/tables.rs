@@ -103,7 +103,7 @@
 //! These are automated by [`step_p21_derive::Holder`] proc-macro.
 
 use crate::{
-    ast::{DataSection, Name, Record},
+    ast::{DataSection, Name, Record, SubSuperRecord},
     error::{Error, Result},
 };
 use serde::{
@@ -115,6 +115,9 @@ use std::{
     fmt,
     marker::PhantomData,
 };
+
+mod entity_mapping;
+pub use entity_mapping::{EntityHolder, EntityLayout, EntityParts};
 
 /// Trait for resolving a reference through entity id
 pub trait IntoOwned: Clone + 'static {
@@ -182,6 +185,34 @@ impl ResolutionContext {
 pub trait Holder: IntoOwned {
     fn name() -> &'static str;
     fn attr_len() -> usize;
+
+    /// Schema layout for an EXPRESS entity, rather than a defined type.
+    #[must_use = "the returned layout describes the holder's wire mapping"]
+    fn layout() -> Option<&'static EntityLayout> {
+        None
+    }
+
+    /// Decode a STEP simple record with the holder's wire mapping.
+    ///
+    /// # Errors
+    /// Returns an error when the record cannot be decoded into this holder.
+    fn decode_record(record: &Record) -> Result<Self>
+    where
+        Self: de::DeserializeOwned,
+    {
+        Deserialize::deserialize(record)
+    }
+
+    /// Decode an externally mapped instance into this holder.
+    ///
+    /// # Errors
+    /// Returns an error for an incompatible or malformed complex instance.
+    fn decode_complex(id: u64, _record: &SubSuperRecord) -> Result<Self>
+    where
+        Self: de::DeserializeOwned,
+    {
+        Err(Error::UnsupportedComplexEntity(id))
+    }
 }
 
 pub trait WithVisitor {
@@ -212,10 +243,95 @@ pub trait EntityTable<T: Holder<Table = Self>> {
         context: &mut ResolutionContext,
     ) -> Result<Option<T::Owned>>;
 
-    /// Get owned entities as an iterator
+    /// Iterate over the distinct instance IDs represented by this type.
+    fn entity_ids(&self) -> Box<dyn Iterator<Item = u64> + '_>;
+
+    /// Get each owned entity exactly once, with the same variant selection
+    /// as an individual lookup. Concrete tables may iterate their map directly.
     fn owned_iter<'table>(
         &'table self,
-    ) -> Box<dyn Iterator<Item = Result<T::Owned>> + 'table>;
+    ) -> Box<dyn Iterator<Item = Result<T::Owned>> + 'table> {
+        Box::new(self.entity_ids().map(|id| self.get_owned(id)))
+    }
+}
+
+/// Keyword-to-storage dispatch shared by named and positional tables.
+/// The map's actual value type determines its STEP identity.
+pub struct TableDispatch {
+    slots: HashMap<&'static str, (usize, Option<&'static EntityLayout>)>,
+}
+
+impl TableDispatch {
+    #[must_use = "the dispatch index is used for data section hydration"]
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            slots: HashMap::with_capacity(capacity),
+        }
+    }
+
+    /// Register the actual holder type, independently of the Rust field name.
+    ///
+    /// # Errors
+    /// Returns an error if another storage map claims the same keyword.
+    pub fn register<T: Holder>(
+        &mut self,
+        _map: &HashMap<u64, T, impl std::hash::BuildHasher>,
+        index: usize,
+    ) -> Result<()> {
+        match self.slots.entry(T::name()) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert((index, T::layout()));
+                Ok(())
+            }
+            std::collections::hash_map::Entry::Occupied(_) => {
+                Err(Error::DuplicateEntityName(T::name()))
+            }
+        }
+    }
+
+    /// Look up the selected storage slot.
+    #[must_use = "the returned slot selects a holder map"]
+    pub fn slot(&self, keyword: &str) -> Option<usize> {
+        self.slots.get(keyword).map(|(index, _)| *index)
+    }
+
+    /// Select a single concrete entity whose complete inheritance layout
+    /// matches the externally mapped component names.
+    ///
+    /// # Errors
+    /// Returns an error for unknown or duplicate components, or an instance
+    /// requiring multiple independent leaf entity types.
+    pub fn complex_slot(
+        &self,
+        id: u64,
+        record: &SubSuperRecord,
+        table: &'static str,
+    ) -> Result<usize> {
+        let mut names = HashSet::with_capacity(record.0.len());
+        for component in &record.0 {
+            if !self.slots.contains_key(component.name.as_str()) {
+                return Err(Error::UnknownEntityName {
+                    entity_name: component.name.clone(),
+                    table,
+                });
+            }
+            if !names.insert(component.name.as_str()) {
+                return Err(Error::DuplicateEntityComponent(
+                    component.name.clone(),
+                ));
+            }
+        }
+        let mut selected = None;
+        for &name in &names {
+            let Some((index, Some(layout))) = self.slots.get(name) else {
+                continue;
+            };
+            if layout.matches(&names) && selected.replace(*index).is_some() {
+                return Err(Error::UnsupportedComplexEntity(id));
+            }
+        }
+        selected.ok_or(Error::UnsupportedComplexEntity(id))
+    }
 }
 
 /// Create Table from [`DataSection`]

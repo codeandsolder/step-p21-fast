@@ -32,6 +32,8 @@ pub mod test_schema {
     #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder)]
     # [holder (table = Tables)]
     # [holder (field = base)]
+    #[holder(entity)]
+    #[holder(name = "BASE")]
     #[holder(generate_deserialize)]
     pub struct Base {
         pub x: f64,
@@ -41,8 +43,10 @@ pub mod test_schema {
     #[holder(generate_deserialize)]
     pub enum BaseAny {
         #[holder(use_place_holder)]
+        #[holder(name = "BASE")]
         Base(Box<Base>),
         #[holder(use_place_holder)]
+        #[holder(name = "SUB")]
         Sub(Box<SubAny>),
     }
     impl Into<BaseAny> for Base {
@@ -76,13 +80,15 @@ pub mod test_schema {
     )]
     # [holder (table = Tables)]
     # [holder (field = sub)]
+    #[holder(entity)]
+    #[holder(name = "SUB")]
     #[holder(generate_deserialize)]
     pub struct Sub {
         #[as_ref]
         #[as_mut]
         #[deref]
         #[deref_mut]
-        #[holder(use_place_holder)]
+        #[holder(supertype)]
         pub base: Base,
         pub y: f64,
     }
@@ -91,8 +97,10 @@ pub mod test_schema {
     #[holder(generate_deserialize)]
     pub enum SubAny {
         #[holder(use_place_holder)]
+        #[holder(name = "SUB")]
         Sub(Box<Sub>),
         #[holder(use_place_holder)]
+        #[holder(name = "SUBSUB")]
         Subsub(Box<Subsub>),
     }
     impl Into<SubAny> for Sub {
@@ -134,13 +142,15 @@ pub mod test_schema {
     )]
     # [holder (table = Tables)]
     # [holder (field = subsub)]
+    #[holder(entity)]
+    #[holder(name = "SUBSUB")]
     #[holder(generate_deserialize)]
     pub struct Subsub {
         #[as_ref]
         #[as_mut]
         #[deref]
         #[deref_mut]
-        #[holder(use_place_holder)]
+        #[holder(supertype)]
         pub sub: Sub,
         pub z: f64,
     }

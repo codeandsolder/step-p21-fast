@@ -138,6 +138,11 @@ fn derive_deserialize(ast: &syn::DeriveInput) -> syn::Result<TokenStream2> {
 /// - `#[holder(use_place_holder)]`
 ///   - This can be both in field or variant attribute
 ///   - Specify the field is not a simple type
+/// - `#[holder(entity)]` on an EXPRESS entity enables schema-aware wire
+///   hydration.
+/// - `#[holder(supertype)]` on a field embeds a concrete inherited holder.
+/// - `#[holder(name = "STEP_KEYWORD")]`
+///   - Specify the exact STEP keyword on a container or SELECT variant.
 /// - `#[holder(eq)]`
 ///   - This is a container attribute
 ///   - Derive `Eq` for the generated `Holder` type when its fields implement
@@ -311,14 +316,10 @@ mod diagnostic_tests {
     }
 
     #[test]
-    fn malformed_positional_table_returns_diagnostic() {
-        let input = syn::parse_str("struct T(Vec<u8>);").unwrap();
+    fn unit_table_returns_diagnostic() {
+        let input = syn::parse_str("struct T;").unwrap();
         let paths = CratePaths::resolve().unwrap();
         let error = derive_table_init(&input, &paths).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("tuple TableInit fields must be HashMap")
-        );
+        assert!(error.to_string().contains("Unit struct is not supported"));
     }
 }

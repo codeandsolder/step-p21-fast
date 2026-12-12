@@ -251,11 +251,11 @@ mod tests {
 
         let (residual, (entity, _remark)) =
             super::entity_decl(exp_str).finish().unwrap();
-        assert_eq!(entity.name, "fiRst");
+        assert_eq!(entity.name, "first");
 
         assert_eq!(entity.attributes.len(), 2);
         // check `m_ref`
-        assert_eq!(entity.attributes[0].name, "m_Ref");
+        assert_eq!(entity.attributes[0].name, "m_ref");
         assert!(matches!(entity.attributes[0].ty, Type::Named(_)));
         // check `fattr`
         assert_eq!(entity.attributes[1].name, "fattr");

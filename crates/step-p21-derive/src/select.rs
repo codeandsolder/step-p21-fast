@@ -1,6 +1,7 @@
 use super::{
     CratePaths, FieldType, HolderAttr, as_holder_ident, as_visitor_ident,
 };
+use crate::holder_attr::FieldMapping;
 use inflector::Inflector;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
@@ -26,15 +27,15 @@ impl Input {
         e: &syn::DataEnum,
         attr: &HolderAttr,
     ) -> syn::Result<Self> {
-        let name = ident.to_string().to_screaming_snake_case();
+        let name = attr
+            .name
+            .clone()
+            .unwrap_or_else(|| ident.to_string().to_screaming_snake_case());
         let holder_ident = as_holder_ident(ident);
         let holder_visitor_ident = as_visitor_ident(&holder_ident);
         let variants: Vec<syn::Ident> =
             e.variants.iter().map(|var| var.ident.clone()).collect();
-        let variant_names: Vec<_> = variants
-            .iter()
-            .map(|id| id.to_string().to_screaming_snake_case())
-            .collect();
+        let mut variant_names = Vec::new();
         let table = attr.table.clone().ok_or_else(|| {
             syn::Error::new(ident.span(), "table attribute is lacked")
         })?;
@@ -45,8 +46,25 @@ impl Input {
         let mut variant_into_exprs = Vec::new();
         let mut place_holders = Vec::new();
         for var in &e.variants {
-            let HolderAttr { place_holder, .. } =
+            let HolderAttr { mapping, name, .. } =
                 HolderAttr::parse(&var.attrs)?;
+            if mapping == FieldMapping::Supertype {
+                return Err(syn::Error::new_spanned(
+                    var,
+                    "SELECT variants cannot be supertypes",
+                ));
+            }
+            let place_holder = mapping == FieldMapping::Reference;
+            let name = name.unwrap_or_else(|| {
+                var.ident.to_string().to_screaming_snake_case()
+            });
+            if variant_names.contains(&name) {
+                return Err(syn::Error::new_spanned(
+                    var,
+                    "duplicate SELECT wire keyword",
+                ));
+            }
+            variant_names.push(name);
             place_holders.push(place_holder);
 
             if !matches!(&var.fields, syn::Fields::Unnamed(fields) if fields.unnamed.len() == 1)
@@ -269,6 +287,18 @@ impl Input {
             }
         }
 
+        let ids = if holders.is_empty() {
+            quote!(Box::new(::std::iter::empty()))
+        } else {
+            quote! {
+                {
+                    use #itertools::Itertools as _;
+                    Box::new(#itertools::chain![
+                        #(#step_p21::tables::EntityTable::<#holders>::entity_ids(self),)*
+                    ].unique())
+                }
+            }
+        };
         Ok(quote! {
             impl #step_p21::tables::EntityTable<#holder_ident> for #table {
                 fn resolve_entity(&self, entity_id: u64, context: &mut #step_p21::tables::ResolutionContext) -> #step_p21::error::Result<Option<#ident>> {
@@ -279,13 +309,8 @@ impl Input {
                     )*
                     Ok(None)
                 }
-                fn owned_iter<'table>(&'table self) -> Box<dyn Iterator<Item = #step_p21::error::Result<#ident>> + 'table> {
-                    Box::new(#itertools::chain![
-                        #(
-                        #step_p21::tables::EntityTable::<#holders>::owned_iter(self)
-                            .map(|owned| owned.map(|owned| #ident::#vars(#exprs)))
-                        ),*
-                    ])
+                fn entity_ids(&self) -> Box<dyn Iterator<Item = u64> + '_> {
+                    #ids
                 }
             }
         }) // quote!

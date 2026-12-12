@@ -50,6 +50,7 @@ pub mod test_schema {
     #[holder(generate_deserialize)]
     #[derive(Eq)]
     #[holder(eq)]
+    #[holder(name = "A")]
     pub struct A(pub String);
     #[derive(Debug, Clone, PartialEq, :: serde :: Deserialize, Eq)]
     pub enum B {
@@ -73,6 +74,7 @@ pub mod test_schema {
     #[holder(generate_deserialize)]
     #[derive(Eq)]
     #[holder(eq)]
+    #[holder(name = "C")]
     pub struct C(#[holder(use_place_holder)] pub A);
     #[derive(
         Clone,
@@ -90,11 +92,14 @@ pub mod test_schema {
     #[holder(generate_deserialize)]
     #[derive(Eq)]
     #[holder(eq)]
+    #[holder(name = "D")]
     pub struct D(pub B);
     #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder, Eq)]
     #[holder(eq)]
     # [holder (table = Tables)]
     # [holder (field = e)]
+    #[holder(entity)]
+    #[holder(name = "E")]
     #[holder(generate_deserialize)]
     pub struct E {
         #[holder(use_place_holder)]

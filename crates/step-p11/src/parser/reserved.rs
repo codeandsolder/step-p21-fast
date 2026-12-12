@@ -131,7 +131,7 @@ pub const KEYWORDS: &[&str] = &[
 pub fn is_reserved(input: &str) -> bool {
     KEYWORDS
         .iter()
-        .any(|&keyword| keyword == input.to_lowercase())
+        .any(|&keyword| keyword.eq_ignore_ascii_case(input))
 }
 
 #[cfg(test)]

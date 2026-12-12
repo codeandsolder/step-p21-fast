@@ -1,5 +1,5 @@
 use super::{
-    Constraints, Legalize, SemanticError,
+    ConstraintExpr, Constraints, Legalize, SemanticError,
     namespace::Namespace,
     scope::{Path, Scope},
     type_ref::TypeRef,
@@ -15,6 +15,10 @@ pub struct Entity {
     /// List of constraints corresponding to `SUBTYPE_CONSTRAINTS`
     /// and `SUPERTYPE OF` declaration in EXPRESS schema
     pub constraints: Vec<TypeRef>,
+
+    /// Full symbolic constraint; unlike the singleton projection above this
+    /// retains simultaneous subtypes for external mapping.
+    pub subtype_constraint: Option<ConstraintExpr>,
 
     /// List of types to be inherited by this entity
     ///
@@ -81,7 +85,11 @@ impl Legalize for Entity {
                 .entity_references
                 .iter()
                 .map(|sup| {
-                    TypeRef::from_path(ns, ss, &ns.resolve(scope, sup)?.0)
+                    TypeRef::from_path(
+                        ns,
+                        ss,
+                        &ns.resolve_entity(scope, sup)?.0,
+                    )
                 })
                 .collect::<Result<Vec<TypeRef>, _>>()?
         } else {
@@ -89,24 +97,18 @@ impl Legalize for Entity {
         };
 
         let path = Path::entity(scope, &entity.name);
-        let constraints =
-            if let Some(instantiables) = ss.instantiables.get(&path) {
-                instantiables
-                    .iter()
-                    .filter_map(|pce| match pce.len() {
-                        // FIXME ignore complex entity case
-                        1 => Some(TypeRef::from_path(ns, ss, &pce[0])),
-                        _ => None,
-                    })
-                    .collect::<Result<Vec<TypeRef>, SemanticError>>()?
-            } else {
-                Vec::new()
-            };
+        let constraints = ss
+            .singletons(ns, &path)?
+            .iter()
+            .map(|path| TypeRef::from_path(ns, ss, path))
+            .collect::<Result<Vec<_>, _>>()?;
+        let subtype_constraint = ss.expression(&path).cloned();
 
         Ok(Self {
             name,
             attributes,
             constraints,
+            subtype_constraint,
             supertypes,
         })
     }

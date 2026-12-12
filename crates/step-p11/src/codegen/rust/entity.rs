@@ -95,6 +95,7 @@ impl Entity {
             vec![format_ident!("{}", self.name.to_pascal_case())];
         let mut constraints =
             vec![format_ident!("{}", self.name.to_pascal_case())];
+        let mut wire_names = vec![self.name.to_ascii_uppercase()];
 
         for ty in &self.constraints {
             match ty {
@@ -102,6 +103,7 @@ impl Entity {
                     name, is_supertype, ..
                 } => {
                     variants.push(format_ident!("{}", name.to_pascal_case()));
+                    wire_names.push(name.to_ascii_uppercase());
                     if *is_supertype {
                         constraints.push(format_ident!(
                             "{}Any",
@@ -124,6 +126,7 @@ impl Entity {
             pub enum #any {
                 #(
                 #[holder(use_place_holder)]
+                #[holder(name = #wire_names)]
                 #variants(Box<#constraints>)
                 ),*
             }
@@ -219,7 +222,7 @@ impl Entity {
                     attributes.push(parse_quote! { #[deref] });
                     attributes.push(parse_quote! { #[deref_mut] });
                 }
-                attributes.push(parse_quote! { #[holder(use_place_holder)] });
+                attributes.push(parse_quote! { #[holder(supertype)] });
                 let (name, ty) = match ty {
                     TypeRef::Named { name, .. }
                     | TypeRef::Entity { name, .. } => {
@@ -271,6 +274,7 @@ impl Entity {
         let eq = supports_eq.then(|| quote! { #[derive(Eq)] #[holder(eq)] });
         let name = self.name_ident();
         let field_name = self.field_ident();
+        let wire_name = self.name.to_ascii_uppercase();
 
         // Each component of struct is called "field" in Rust,
         // and "attribute" refers other items
@@ -290,6 +294,8 @@ impl Entity {
             #eq
             #[holder(table = Tables)]
             #[holder(field = #field_name)]
+            #[holder(entity)]
+            #[holder(name = #wire_name)]
             #[holder(generate_deserialize)]
             pub struct #name {
                 #(#supertype_fields,)*
@@ -298,7 +304,7 @@ impl Entity {
         });
 
         // Generate `Any` enum if this entity is a supertype of other entities
-        if !self.constraints.is_empty() {
+        if self.subtype_constraint.is_some() {
             self.generate_any_enum(tokens, any_eq);
             // Generate `impl Into<XxxAny> for Yyy` for self and all constraints
             self.generate_into_any(tokens);

@@ -119,17 +119,20 @@ impl ::step_p21::tables::EntityTable<BaseAnyHolder> for Tables {
         Ok(None)
     }
 
-    fn owned_iter<'table>(
-        &'table self,
-    ) -> Box<dyn Iterator<Item = ::step_p21::error::Result<BaseAny>> + 'table>
-    {
-        Box::new(::step_p21::itertools::chain![
-            ::step_p21::tables::EntityTable::<BaseHolder>::owned_iter(self)
-                .map(|owned| owned
-                    .map(|owned| BaseAny::Base(Box::new(owned.into())))),
-            ::step_p21::tables::EntityTable::<SubAnyHolder>::owned_iter(self)
-                .map(|owned| owned
-                    .map(|owned| BaseAny::Sub(Box::new(owned.into()))))
-        ])
+    fn entity_ids(&self) -> Box<dyn Iterator<Item = u64> + '_> {
+        {
+            use step_p21::itertools::Itertools as _;
+            Box::new(
+                ::step_p21::itertools::chain![
+                    ::step_p21::tables::EntityTable::<BaseHolder>::entity_ids(
+                        self
+                    ),
+                    ::step_p21::tables::EntityTable::<SubAnyHolder>::entity_ids(
+                        self
+                    ),
+                ]
+                .unique(),
+            )
+        }
     }
 }

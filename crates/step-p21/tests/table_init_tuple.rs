@@ -69,7 +69,7 @@ fn positional_table_reports_unknown_entities_without_panicking() {
 fn positional_table_rejects_complex_entities_with_an_error() {
     let result =
         "DATA; #1=(ALPHA(1) BETA(2.5)); ENDSEC;".parse::<PositionalTable>();
-    assert!(matches!(result, Err(Error::DeserializeFailed(_))));
+    assert!(matches!(result, Err(Error::UnsupportedComplexEntity(1))));
 }
 
 #[test]
@@ -122,8 +122,8 @@ fn entity_ids_must_be_unique_across_appended_sections() {
 
 #[derive(Default, TableInit)]
 struct NamedTable {
-    alpha: HashMap<u64, AlphaHolder>,
-    beta: HashMap<u64, BetaHolder>,
+    arbitrary_storage: HashMap<u64, AlphaHolder>,
+    other_storage: HashMap<u64, BetaHolder>,
 }
 
 #[test]
@@ -143,15 +143,46 @@ fn failed_sections_leave_both_table_shapes_unchanged() {
         assert!(positional.append_data_section(&section).is_err());
         assert!(named.append_data_section(&section).is_err());
         assert_eq!(positional.0.len(), 1);
-        assert_eq!(named.alpha.len(), 1);
+        assert_eq!(named.arbitrary_storage.len(), 1);
         assert_eq!(positional.0.get(&1), Some(&AlphaHolder { value: 10 }));
-        assert_eq!(named.alpha.get(&1), Some(&AlphaHolder { value: 10 }));
+        assert_eq!(
+            named.arbitrary_storage.get(&1),
+            Some(&AlphaHolder { value: 10 })
+        );
         assert!(positional.1.is_empty());
-        assert!(named.beta.is_empty());
+        assert!(named.other_storage.is_empty());
     }
     let valid = "DATA; #2=BETA(2.5); ENDSEC;".parse().unwrap();
     positional.append_data_section(&valid).unwrap();
     named.append_data_section(&valid).unwrap();
     assert_eq!(positional.1.get(&2), Some(&BetaHolder { value: 2.5 }));
-    assert_eq!(named.beta.get(&2), Some(&BetaHolder { value: 2.5 }));
+    assert_eq!(
+        named.other_storage.get(&2),
+        Some(&BetaHolder { value: 2.5 })
+    );
+}
+
+type AlphaMap = HashMap<u64, AlphaHolder>;
+
+#[derive(Default, TableInit)]
+struct AliasTable(AlphaMap, HashMap<u64, step_p21::as_holder!(Beta)>);
+
+#[test]
+fn tuple_dispatch_accepts_type_aliases_and_holder_macros() {
+    let table: AliasTable =
+        "DATA; #1=ALPHA(4); #2=BETA(5.5); ENDSEC;".parse().unwrap();
+    assert_eq!(table.0.get(&1), Some(&AlphaHolder { value: 4 }));
+    assert_eq!(table.1.get(&2), Some(&BetaHolder { value: 5.5 }));
+}
+
+#[derive(Default, TableInit)]
+struct AmbiguousTable {
+    first: AlphaMap,
+    second: AlphaMap,
+}
+
+#[test]
+fn duplicate_wire_names_are_rejected_before_hydration() {
+    let result = "DATA; #1=ALPHA(4); ENDSEC;".parse::<AmbiguousTable>();
+    assert!(matches!(result, Err(Error::DuplicateEntityName("ALPHA"))));
 }

@@ -41,8 +41,43 @@ pub enum Error {
     #[error("Entity ID #{0} is duplicated")]
     DuplicatedEntity(u64),
 
-    #[error("Entity '{entity_name}' is not a member of the schema '{schema}'")]
-    UnknownEntityName { entity_name: String, schema: String },
+    #[error("Entity '{entity_name}' has no storage in table '{table}'")]
+    UnknownEntityName {
+        entity_name: String,
+        table: &'static str,
+    },
+
+    #[error("Multiple storage maps declare entity keyword '{0}'")]
+    DuplicateEntityName(&'static str),
+
+    #[error(
+        "Expected {expected} entity attributes for {entity}, found {actual}"
+    )]
+    EntityAttributeCount {
+        entity: String,
+        expected: usize,
+        actual: usize,
+    },
+
+    #[error("Invalid attribute {index} in entity {entity}: {source}")]
+    EntityAttribute {
+        entity: &'static str,
+        index: usize,
+        #[source]
+        source: Box<Self>,
+    },
+
+    #[error("Missing partial entity record {0}")]
+    MissingEntityComponent(&'static str),
+
+    #[error("Duplicate partial entity record {0}")]
+    DuplicateEntityComponent(String),
+
+    #[error("Expected a list of entity attributes for {0}")]
+    ExpectedEntityAttributes(String),
+
+    #[error("Complex entity #{0} cannot be represented by this typed table")]
+    UnsupportedComplexEntity(u64),
 }
 
 impl de::Error for Error {

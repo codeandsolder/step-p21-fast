@@ -45,6 +45,10 @@ impl ::step_p21::tables::EntityTable<Sub1Holder> for Tables {
         ::step_p21::tables::resolve_entity(self, &self.sub1, entity_id, context)
     }
 
+    fn entity_ids(&self) -> Box<dyn Iterator<Item = u64> + '_> {
+        Box::new(self.sub1.keys().copied())
+    }
+
     fn owned_iter<'table>(
         &'table self,
     ) -> Box<dyn Iterator<Item = ::step_p21::error::Result<Sub1>> + 'table>

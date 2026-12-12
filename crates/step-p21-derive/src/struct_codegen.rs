@@ -7,7 +7,7 @@ use quote::{format_ident, quote};
 use crate::{
     common::{CratePaths, as_holder_ident},
     field_type::FieldType,
-    holder_attr::HolderAttr,
+    holder_attr::{FieldMapping, HolderAttr},
     holder_codegen,
 };
 
@@ -80,6 +80,7 @@ impl<'a> RecordShape<'a> {
 struct LoweredField {
     ty: syn::Type,
     owned: TokenStream2,
+    mapping: FieldMapping,
 }
 
 fn lower_field(
@@ -90,29 +91,38 @@ fn lower_field(
     paths: &CratePaths,
 ) -> syn::Result<LoweredField> {
     let attributes = HolderAttr::parse(&field.attrs)?;
-    if attributes.place_holder {
-        let field_type = FieldType::try_from(field.ty.clone())?;
-        let expression = holder_codegen::into_owned_value(
-            &field_type,
-            value,
-            table_arg,
-            context_arg,
-        );
-        let ty = field_type
-            .into_holder()?
-            .into_place_holder(&paths.step)
-            .into();
-        let owned = match &field.ident {
-            Some(ident) => quote! { #ident: #expression },
-            None => expression,
-        };
-        Ok(LoweredField { ty, owned })
-    } else {
-        Ok(LoweredField {
+    let mapping = attributes.mapping;
+    if mapping == FieldMapping::Direct {
+        return Ok(LoweredField {
             ty: field.ty.clone(),
             owned: value.clone(),
-        })
+            mapping,
+        });
     }
+    let field_type = FieldType::try_from(field.ty.clone())?;
+    let expression = holder_codegen::into_owned_value(
+        &field_type,
+        value,
+        table_arg,
+        context_arg,
+    );
+    let holder_type = field_type.into_holder()?;
+    let ty = if mapping == FieldMapping::Supertype {
+        if !matches!(holder_type, FieldType::Path(_)) {
+            return Err(syn::Error::new_spanned(
+                field,
+                "supertype must be a concrete entity, not a placeholder or aggregate",
+            ));
+        }
+        holder_type.into()
+    } else {
+        holder_type.into_place_holder(&paths.step).into()
+    };
+    let owned = match &field.ident {
+        Some(ident) => quote! { #ident: #expression },
+        None => expression,
+    };
+    Ok(LoweredField { ty, owned, mapping })
 }
 
 pub fn derive_deserialize(
@@ -132,6 +142,141 @@ pub fn derive_deserialize(
     })
 }
 
+struct EntityMappingCode {
+    trait_impl: TokenStream2,
+    methods: TokenStream2,
+}
+
+fn entity_mapping(
+    holder_ident: &syn::Ident,
+    name: &str,
+    shape: &RecordShape<'_>,
+    bindings: &[syn::Ident],
+    fields: &[LoweredField],
+    attr: &HolderAttr,
+    paths: &CratePaths,
+) -> syn::Result<EntityMappingCode> {
+    if !attr.entity {
+        if let Some((binding, _)) = bindings
+            .iter()
+            .zip(fields)
+            .find(|(_, field)| field.mapping == FieldMapping::Supertype)
+        {
+            return Err(syn::Error::new_spanned(
+                binding,
+                "supertype requires an entity holder",
+            ));
+        }
+        return Ok(EntityMappingCode {
+            trait_impl: TokenStream2::new(),
+            methods: TokenStream2::new(),
+        });
+    }
+    if !attr.generate_deserialize || !matches!(shape, RecordShape::Named(_)) {
+        return Err(syn::Error::new_spanned(
+            holder_ident,
+            "entity mapping requires a named struct with generated deserialization",
+        ));
+    }
+    let step_p21 = &paths.step;
+    let mut parent_layouts = Vec::new();
+    let mut parent_fields = Vec::new();
+    let mut local_fields = Vec::new();
+    let mut local_index = 0usize;
+    for (binding, lowered) in bindings.iter().zip(fields) {
+        if lowered.mapping == FieldMapping::Supertype {
+            let ty = &lowered.ty;
+            parent_layouts.push(
+                quote!(&<#ty as #step_p21::tables::EntityHolder>::LAYOUT),
+            );
+            parent_fields.push(quote!(let #binding = <#ty as #step_p21::tables::EntityHolder>::decode_parts(_parts)?;));
+        } else {
+            let index = syn::Index::from(local_index);
+            local_fields.push(quote!(let #binding = #step_p21::tables::EntityParts::attribute(&<Self as #step_p21::tables::EntityHolder>::LAYOUT, _values, #index)?;));
+            local_index += 1;
+        }
+    }
+    let trait_impl = quote! {
+            #[automatically_derived]
+            impl #step_p21::tables::EntityHolder for #holder_ident {
+                const LAYOUT: #step_p21::tables::EntityLayout = #step_p21::tables::EntityLayout {
+                    name: #name,
+                    attribute_count: #local_index,
+                    parents: &[#(#parent_layouts),*],
+                };
+                fn decode_parts(_parts: &mut #step_p21::tables::EntityParts<'_>) -> #step_p21::error::Result<Self> {
+                    #(#parent_fields)*
+                    let _values = _parts.take(&Self::LAYOUT)?;
+                    #(#local_fields)*
+                    Ok(Self { #(#bindings),* })
+                }
+            }
+    };
+    let methods = quote! {
+        fn layout() -> Option<&'static #step_p21::tables::EntityLayout> {
+            Some(&<Self as #step_p21::tables::EntityHolder>::LAYOUT)
+        }
+        fn decode_record(record: &#step_p21::ast::Record) -> #step_p21::error::Result<Self> {
+            <Self as #step_p21::tables::EntityHolder>::decode_internal(record)
+        }
+        fn decode_complex(_id: u64, record: &#step_p21::ast::SubSuperRecord) -> #step_p21::error::Result<Self> {
+            <Self as #step_p21::tables::EntityHolder>::decode_external(record)
+        }
+    };
+    Ok(EntityMappingCode {
+        trait_impl,
+        methods,
+    })
+}
+
+fn holder_deserialization(
+    ident: &syn::Ident,
+    holder_ident: &syn::Ident,
+    name: &str,
+    shape: &RecordShape<'_>,
+    bindings: &[syn::Ident],
+    paths: &CratePaths,
+) -> TokenStream2 {
+    let def_visitor_tt = shape.visitor(holder_ident, name, bindings, paths);
+    let impl_deserialize_tt = holder_codegen::impl_deserialize(
+        holder_ident,
+        name,
+        bindings.len(),
+        paths,
+    );
+    let impl_with_visitor_tt = holder_codegen::impl_with_visitor(ident, paths);
+    quote! {
+        #def_visitor_tt
+        #impl_deserialize_tt
+        #impl_with_visitor_tt
+    }
+}
+
+fn lower_fields(
+    shape: &RecordShape<'_>,
+    bindings: &[syn::Ident],
+    table_arg: &syn::Ident,
+    context_arg: &syn::Ident,
+    paths: &CratePaths,
+) -> syn::Result<Vec<LoweredField>> {
+    shape
+        .fields()
+        .iter()
+        .zip(bindings)
+        .enumerate()
+        .map(|(i, (field, binding))| {
+            let value = match shape {
+                RecordShape::Named(_) => quote!(#binding),
+                RecordShape::Positional(_) => {
+                    let index = syn::Index::from(i);
+                    quote!(self.#index)
+                }
+            };
+            lower_field(field, &value, table_arg, context_arg, paths)
+        })
+        .collect::<syn::Result<Vec<_>>>()
+}
+
 pub fn derive_holder(
     ident: &syn::Ident,
     st: &syn::DataStruct,
@@ -145,24 +290,13 @@ pub fn derive_holder(
     })?;
     let table_arg = holder_codegen::table_arg();
     let context_arg = holder_codegen::context_arg();
-    let fields = shape
-        .fields()
-        .iter()
-        .zip(&bindings)
-        .enumerate()
-        .map(|(i, (field, binding))| {
-            let value = match shape {
-                RecordShape::Named(_) => quote!(#binding),
-                RecordShape::Positional(_) => {
-                    let index = syn::Index::from(i);
-                    quote!(self.#index)
-                }
-            };
-            lower_field(field, &value, &table_arg, &context_arg, paths)
-        })
-        .collect::<syn::Result<Vec<_>>>()?;
+    let fields =
+        lower_fields(&shape, &bindings, &table_arg, &context_arg, paths)?;
     let holder_ident = as_holder_ident(ident);
-    let name = ident.to_string().to_screaming_snake_case();
+    let name = attr
+        .name
+        .clone()
+        .unwrap_or_else(|| ident.to_string().to_screaming_snake_case());
     let holder_derives =
         holder_codegen::holder_derive_attrs(attr.derive_eq, false);
     let holder_types = fields.iter().map(|field| &field.ty);
@@ -186,6 +320,18 @@ pub fn derive_holder(
     };
     let step_p21 = &paths.step;
     let field_count = fields.len();
+    let EntityMappingCode {
+        trait_impl: entity_impl,
+        methods: mapping_methods,
+    } = entity_mapping(
+        &holder_ident,
+        &name,
+        &shape,
+        &bindings,
+        &fields,
+        attr,
+        paths,
+    )?;
     let impl_holder_tt = quote! {
         #[automatically_derived]
         impl #step_p21::tables::IntoOwned for #holder_ident {
@@ -204,32 +350,27 @@ pub fn derive_holder(
             fn attr_len() -> usize {
                 #field_count
             }
+            #mapping_methods
         }
     };
     let impl_entity_table_tt =
         holder_codegen::impl_entity_table(ident, attr, paths)?;
     let deserialize = if attr.generate_deserialize {
-        let def_visitor_tt =
-            shape.visitor(&holder_ident, &name, &bindings, paths);
-        let impl_deserialize_tt = holder_codegen::impl_deserialize(
+        holder_deserialization(
+            ident,
             &holder_ident,
             &name,
-            field_count,
+            &shape,
+            &bindings,
             paths,
-        );
-        let impl_with_visitor_tt =
-            holder_codegen::impl_with_visitor(ident, paths);
-        quote! {
-            #def_visitor_tt
-            #impl_deserialize_tt
-            #impl_with_visitor_tt
-        }
+        )
     } else {
         TokenStream2::new()
     };
     Ok(quote! {
         #def_holder_tt
         #impl_holder_tt
+        #entity_impl
         #impl_entity_table_tt
         #deserialize
     })
