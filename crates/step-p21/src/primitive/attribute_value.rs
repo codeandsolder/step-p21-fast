@@ -27,7 +27,7 @@ impl<T> AttributeValue<T> {
     }
 }
 
-pub(crate) const ATTRIBUTE_VALUE_MARKER: &str = "step_p21::AttributeValue";
+pub const ATTRIBUTE_VALUE_MARKER: &str = "step_p21::AttributeValue";
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for AttributeValue<T> {
     fn deserialize<D: Deserializer<'de>>(

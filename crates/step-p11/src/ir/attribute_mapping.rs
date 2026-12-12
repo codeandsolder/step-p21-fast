@@ -176,7 +176,7 @@ fn resolve(
 }
 
 fn has_redeclarations(entity: &ast::Entity) -> bool {
-    fn qualified(decl: &AttributeDecl) -> bool {
+    const fn qualified(decl: &AttributeDecl) -> bool {
         matches!(decl, AttributeDecl::Qualified { .. })
     }
     entity.attributes.iter().any(|attr| qualified(&attr.name))
