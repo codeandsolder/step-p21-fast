@@ -270,6 +270,13 @@ fn inheritance_edges(
     ns: &Namespace,
     st: &SyntaxTree,
 ) -> Result<HashMap<Path, Vec<Path>>, SemanticError> {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Visit {
+        New,
+        Active,
+        Done,
+    }
+
     let mut edges = vec![Vec::new(); ns.len()];
     let mut reverse = HashMap::<Path, Vec<Path>>::new();
     let root = Scope::root();
@@ -294,12 +301,6 @@ fn inheritance_edges(
         }
     }
 
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum Visit {
-        New,
-        Active,
-        Done,
-    }
     let mut visits = vec![Visit::New; edges.len()];
     let mut stack = Vec::new();
     for start in 0..edges.len() {
