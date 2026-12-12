@@ -202,6 +202,7 @@ fn entity_mapping(
         .as_ref()
         .map_or_else(|| quote!(None), |expr| quote!(Some(#expr)));
     let total_over = &attr.total_over;
+    let derived_slots = &attr.derived_slots;
     let trait_impl = quote! {
             #[automatically_derived]
             impl #step_p21::tables::EntityHolder for #holder_ident {
@@ -212,10 +213,15 @@ fn entity_mapping(
                     abstract_entity: #abstract_entity,
                     constraint: #constraint,
                     total_over: &[#(#total_over),*],
+                    derived_slots: &[#(#derived_slots),*],
                 };
                 fn validate_internal() -> #step_p21::error::Result<()> {
                     static VALIDATION: #step_p21::tables::InternalValidation = #step_p21::tables::InternalValidation::new();
                     VALIDATION.check(&Self::LAYOUT)
+                }
+                fn derived_slots() -> &'static [#step_p21::tables::AttributeSlot] {
+                    static SLOTS: ::std::sync::OnceLock<Vec<#step_p21::tables::AttributeSlot>> = ::std::sync::OnceLock::new();
+                    SLOTS.get_or_init(|| Self::LAYOUT.all_derived_slots())
                 }
                 fn decode_parts(_parts: &mut #step_p21::tables::EntityParts<'_>) -> #step_p21::error::Result<Self> {
                     #(#parent_fields)*
@@ -235,8 +241,8 @@ fn entity_mapping(
         fn decode_complex(_id: u64, record: &#step_p21::ast::SubSuperRecord) -> #step_p21::error::Result<Self> {
             <Self as #step_p21::tables::EntityHolder>::decode_external(record)
         }
-        fn decode_projection(_id: u64, record: &#step_p21::ast::SubSuperRecord) -> #step_p21::error::Result<Self> {
-            <Self as #step_p21::tables::EntityHolder>::decode_projection(record)
+        fn decode_projection(_id: u64, record: &#step_p21::ast::SubSuperRecord, derived: &[#step_p21::tables::AttributeSlot]) -> #step_p21::error::Result<Self> {
+            <Self as #step_p21::tables::EntityHolder>::decode_projection(record, derived)
         }
     };
     Ok(EntityMappingCode {

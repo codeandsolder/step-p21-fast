@@ -124,7 +124,7 @@ pub use complex_instances::{
     ComplexInstance, ComplexInstances, ComplexPlan, ComplexSlot,
 };
 pub use entity_mapping::{
-    EntityHolder, EntityLayout, EntityParts, InternalValidation,
+    AttributeSlot, EntityHolder, EntityLayout, EntityParts, InternalValidation,
 };
 pub use subtype_constraint::SubtypeConstraint;
 
@@ -227,7 +227,11 @@ pub trait Holder: IntoOwned {
     ///
     /// # Errors
     /// Returns an error if the requested projection cannot be hydrated.
-    fn decode_projection(id: u64, _record: &SubSuperRecord) -> Result<Self>
+    fn decode_projection(
+        id: u64,
+        _record: &SubSuperRecord,
+        _derived: &[AttributeSlot],
+    ) -> Result<Self>
     where
         Self: de::DeserializeOwned,
     {
@@ -428,7 +432,10 @@ impl TableDispatch {
         if leaves.is_empty() || !EntityLayout::connected(&layouts) {
             return Err(Error::InvalidComplexEntity(id));
         }
-        Ok(ComplexPlan { leaves })
+        Ok(ComplexPlan {
+            leaves,
+            derived: EntityLayout::collect_derived(layouts.values().copied()),
+        })
     }
 }
 
@@ -486,7 +493,12 @@ pub fn find_holder<'table, T: Holder + de::DeserializeOwned>(
         .and_then(|store| store.get(id))
         .filter(|instance| instance.has_leaf(T::name()))
         .map(|instance| {
-            T::decode_projection(id, instance.record()).map(Cow::Owned)
+            T::decode_projection(
+                id,
+                instance.record(),
+                instance.derived_slots(),
+            )
+            .map(Cow::Owned)
         })
         .transpose()
 }
@@ -511,8 +523,9 @@ pub fn validate_projection<T: Holder + de::DeserializeOwned>(
     _map: &HashMap<u64, T, impl std::hash::BuildHasher>,
     id: u64,
     record: &SubSuperRecord,
+    derived: &[AttributeSlot],
 ) -> Result<()> {
-    T::decode_projection(id, record).map(drop)
+    T::decode_projection(id, record, derived).map(drop)
 }
 
 /// Helper function to implement `TableInit` trait

@@ -25,11 +25,12 @@ impl Legalize for Schema {
     ) -> Result<Self, SemanticError> {
         let name = schema.name.clone();
         let here = scope.pushed(ScopeType::Schema, &name);
-        let entities = schema
+        let mut entities = schema
             .entities
             .iter()
             .map(|entity| Entity::legalize(ns, ss, &here, entity))
             .collect::<Result<Vec<Entity>, _>>()?;
+        super::attribute_mapping::apply(schema, &mut entities)?;
         let types = schema
             .types
             .iter()

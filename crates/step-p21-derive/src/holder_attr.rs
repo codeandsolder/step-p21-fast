@@ -35,6 +35,7 @@ pub struct HolderAttr {
     pub entity: EntityKind,
     pub subtype_constraint: Option<syn::Expr>,
     pub total_over: Vec<syn::Expr>,
+    pub derived_slots: Vec<syn::Expr>,
     pub mapping: FieldMapping,
     pub generate_deserialize: bool,
     pub derive_eq: bool,
@@ -48,6 +49,7 @@ impl HolderAttr {
         let mut entity = EntityKind::None;
         let mut subtype_constraint = None;
         let mut total_over = Vec::new();
+        let mut derived_slots = Vec::new();
         let mut mapping = FieldMapping::Direct;
         let mut generate_deserialize = false;
         let mut derive_eq = false;
@@ -93,6 +95,7 @@ impl HolderAttr {
                     }
                 }
                 Attr::TotalOver(expr) => total_over.push(expr),
+                Attr::DerivedSlot(expr) => derived_slots.push(expr),
                 kind @ (Attr::Supertype | Attr::PlaceHolder) => {
                     if mapping != FieldMapping::Direct {
                         return Err(syn::Error::new_spanned(
@@ -121,6 +124,7 @@ impl HolderAttr {
             entity,
             subtype_constraint,
             total_over,
+            derived_slots,
             mapping,
             generate_deserialize,
             derive_eq,
@@ -137,6 +141,7 @@ enum Attr {
     AbstractEntity,
     SubtypeConstraint(syn::Expr),
     TotalOver(syn::Expr),
+    DerivedSlot(syn::Expr),
     Supertype,
     PlaceHolder,
     GenerateDeserialize,
@@ -182,6 +187,10 @@ impl syn::parse::Parse for Attr {
             "total_over" => {
                 let _: syn::Token![=] = input.parse()?;
                 Ok(Self::TotalOver(input.parse()?))
+            }
+            "derived_slot" => {
+                let _: syn::Token![=] = input.parse()?;
+                Ok(Self::DerivedSlot(input.parse()?))
             }
             "supertype" => Ok(Self::Supertype),
             "use_place_holder" => Ok(Self::PlaceHolder),

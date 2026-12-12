@@ -31,22 +31,35 @@ fn use_place_holder(ty: &TypeRef) -> bool {
     }
 }
 
-impl From<EntityAttribute> for Field {
-    fn from(attr: EntityAttribute) -> Self {
-        let EntityAttribute { name, ty, optional } = attr;
+impl Field {
+    fn from_attribute(
+        attr: &EntityAttribute,
+        step_p21_path: &syn::Path,
+    ) -> Self {
+        let EntityAttribute {
+            name,
+            ty,
+            optional,
+            may_be_derived,
+        } = attr;
 
-        let name = format_ident!("{}", name.into_safe());
-        let attributes = if use_place_holder(&ty) {
+        let name = format_ident!("{}", name.as_str().into_safe());
+        let attributes = if use_place_holder(ty) {
             vec![parse_quote! { #[holder(use_place_holder)] }]
         } else {
             Vec::new()
         };
-        let ty = if optional {
+        let ty = if *optional {
             parse_quote! { Option<#ty> }
         } else {
             parse_quote! { #ty }
         };
 
+        let ty = if *may_be_derived {
+            parse_quote! { #step_p21_path::primitive::AttributeValue<#ty> }
+        } else {
+            ty
+        };
         Self {
             name,
             ty,
@@ -316,6 +329,12 @@ impl Entity {
             quote!(#[holder(total_over = &[#(#names),*])])
         });
 
+        let derived_slots = self.derived_slots.iter().map(|slot| {
+            let entity = slot.entity.to_ascii_uppercase();
+            let index = slot.index;
+            quote!(#[holder(derived_slot = #step_p21_path::tables::AttributeSlot { entity: #entity, index: #index })])
+        });
+
         // Each component of struct is called "field" in Rust,
         // and "attribute" refers other items
         //
@@ -323,7 +342,7 @@ impl Entity {
         let fields = self
             .attributes
             .iter()
-            .map(|attr| Field::from(attr.clone()))
+            .map(|attr| Field::from_attribute(attr, step_p21_path))
             .collect::<Vec<Field>>();
         let supertype_fields = self.supertype_fields();
 
@@ -337,6 +356,7 @@ impl Entity {
             #entity_kind
             #constraint
             #(#total_over)*
+            #(#derived_slots)*
             #[holder(name = #wire_name)]
             #[holder(generate_deserialize)]
             pub struct #name {

@@ -1,5 +1,10 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Resolve redeclared explicit attributes to their original wire slots; derived
+  redeclarations require the asterisk marker, distinct from optional unset
+  values. Preserve derived state in generated holders and owned values,
+  including sibling projections of complex instances.
+
 - Retain multi-leaf external instances under one file-wide ID, validate all
   partial records atomically, and index concrete leaf projections.
 - Expose nonrecursive graph access through `EntityTable::get_holder`,

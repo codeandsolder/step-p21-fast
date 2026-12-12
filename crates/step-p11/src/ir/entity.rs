@@ -11,6 +11,7 @@ pub struct Entity {
     /// Name of entity in `snake_case`
     pub name: String,
     pub attributes: Vec<EntityAttribute>,
+    pub derived_slots: Vec<AttributeSlot>,
 
     /// List of constraints corresponding to `SUBTYPE_CONSTRAINTS`
     /// and `SUPERTYPE OF` declaration in EXPRESS schema
@@ -36,11 +37,19 @@ pub struct Entity {
     pub supertypes: Vec<TypeRef>,
 }
 
+/// Identity of an explicit attribute in the original declaration's wire layout.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AttributeSlot {
+    pub entity: String,
+    pub index: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntityAttribute {
     pub name: String,
     pub ty: TypeRef,
     pub optional: bool,
+    pub may_be_derived: bool,
 }
 
 impl Legalize for EntityAttribute {
@@ -63,6 +72,7 @@ impl Legalize for EntityAttribute {
             name,
             ty,
             optional: attr.optional,
+            may_be_derived: false,
         })
     }
 }
@@ -80,6 +90,9 @@ impl Legalize for Entity {
         let attributes = entity
             .attributes
             .iter()
+            .filter(|attr| {
+                matches!(attr.name, ast::AttributeDecl::Reference(_))
+            })
             .map(|attr| EntityAttribute::legalize(ns, ss, scope, attr))
             .collect::<Result<Vec<_>, _>>()?;
 
@@ -115,6 +128,7 @@ impl Legalize for Entity {
         Ok(Self {
             name,
             attributes,
+            derived_slots: Vec::new(),
             constraints,
             subtypes,
             is_abstract: ss.is_abstract(&path),

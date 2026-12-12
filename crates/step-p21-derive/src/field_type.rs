@@ -14,6 +14,8 @@ pub enum FieldType {
     List(Box<Self>),
     /// Like `Box<T>`
     Boxed(Box<Self>),
+    /// An explicit value that can be derived, retaining its qualified path.
+    Attribute(Box<Self>, syn::Path),
 }
 
 impl FieldType {
@@ -36,6 +38,9 @@ impl FieldType {
             Self::Optional(ty) => Self::Optional(Box::new(ty.into_holder()?)),
             Self::List(ty) => Self::List(Box::new(ty.into_holder()?)),
             Self::Boxed(ty) => Self::Boxed(Box::new(ty.into_holder()?)),
+            Self::Attribute(ty, path) => {
+                Self::Attribute(Box::new(ty.into_holder()?), path)
+            }
         })
     }
 
@@ -53,6 +58,9 @@ impl FieldType {
             Self::List(ty) => {
                 let place_holder = ty.into_place_holder(step_p21);
                 Self::List(Box::new(place_holder))
+            }
+            Self::Attribute(ty, path) => {
+                Self::Attribute(Box::new(ty.into_place_holder(step_p21)), path)
             }
             Self::Boxed(ty) => {
                 let place_holder = ty.into_place_holder(step_p21);
@@ -77,6 +85,10 @@ impl From<FieldType> for syn::Type {
             FieldType::Boxed(ty) => {
                 let ty: Self = (*ty).into();
                 syn::parse_quote! { Box<#ty> }
+            }
+            FieldType::Attribute(ty, path) => {
+                let ty: Self = (*ty).into();
+                syn::parse_quote! { #path<#ty> }
             }
         };
         // syn 3 added `attrs` to `TypePath`; a synthesised type carries none.
@@ -121,6 +133,13 @@ impl TryFrom<syn::Type> for FieldType {
                     }
                     if last_seg.ident == "Vec" {
                         return Ok(Self::List(ty));
+                    }
+                    if last_seg.ident == "AttributeValue" {
+                        let mut wrapper = path.clone();
+                        if let Some(last) = wrapper.segments.last_mut() {
+                            last.arguments = syn::PathArguments::None;
+                        }
+                        return Ok(Self::Attribute(ty, wrapper));
                     }
                     if last_seg.ident == "Box" {
                         return Ok(Self::Boxed(ty));

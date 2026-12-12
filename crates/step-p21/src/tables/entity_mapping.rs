@@ -19,7 +19,15 @@ pub struct EntityLayout {
     pub parents: &'static [&'static Self],
     pub abstract_entity: bool,
     pub constraint: Option<SubtypeConstraint>,
+    pub derived_slots: &'static [AttributeSlot],
     pub total_over: &'static [&'static [&'static str]],
+}
+
+/// Original position of a redeclared explicit attribute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AttributeSlot {
+    pub entity: &'static str,
+    pub index: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -101,6 +109,23 @@ impl EntityLayout {
         layouts
     }
 
+    /// Collect all inherited derived redeclarations, deduplicating diamonds.
+    #[must_use = "the returned slots determine the legal omitted parameters"]
+    pub fn all_derived_slots(&'static self) -> Vec<AttributeSlot> {
+        Self::collect_derived(self.ancestry().values().copied())
+    }
+
+    pub(super) fn collect_derived(
+        layouts: impl Iterator<Item = &'static Self>,
+    ) -> Vec<AttributeSlot> {
+        let mut slots: Vec<_> = layouts
+            .flat_map(|layout| layout.derived_slots.iter().copied())
+            .collect();
+        slots.sort_unstable();
+        slots.dedup();
+        slots
+    }
+
     pub(super) fn connected(
         layouts: &HashMap<&'static str, &'static Self>,
     ) -> bool {
@@ -175,10 +200,15 @@ pub struct EntityParts<'a> {
     replay: bool,
     consumed: usize,
     total: usize,
+    derived: &'a [AttributeSlot],
 }
 
 impl<'a> EntityParts<'a> {
-    fn internal(record: &'a Record, replay: bool) -> Result<Self> {
+    fn internal(
+        record: &'a Record,
+        replay: bool,
+        derived: &'a [AttributeSlot],
+    ) -> Result<Self> {
         let Parameter::List(values) = &record.parameter else {
             return Err(Error::ExpectedEntityAttributes(record.name.clone()));
         };
@@ -188,16 +218,21 @@ impl<'a> EntityParts<'a> {
             replay,
             consumed: 0,
             total: values.len(),
+            derived,
         })
     }
 
-    const fn external(record: &'a SubSuperRecord) -> Self {
+    const fn external(
+        record: &'a SubSuperRecord,
+        derived: &'a [AttributeSlot],
+    ) -> Self {
         Self {
             source: Source::External(record),
             seen: Vec::new(),
             replay: true,
             consumed: 0,
             total: record.0.len(),
+            derived,
         }
     }
 
@@ -254,6 +289,22 @@ impl<'a> EntityParts<'a> {
                 values
             }
         };
+        for (index, value) in values.iter().enumerate() {
+            let expected = self
+                .derived
+                .binary_search(&AttributeSlot {
+                    entity: layout.name,
+                    index,
+                })
+                .is_ok();
+            if expected != matches!(value, Parameter::Omitted) {
+                return Err(Error::DerivedMarkerMismatch {
+                    entity: layout.name,
+                    index,
+                    expected,
+                });
+            }
+        }
         if self.replay {
             self.seen.push((layout.name, values));
         }
@@ -310,6 +361,9 @@ impl<'a> EntityParts<'a> {
 pub trait EntityHolder: Holder {
     const LAYOUT: EntityLayout;
 
+    /// Cached complete set of derived slots for this concrete entity.
+    fn derived_slots() -> &'static [AttributeSlot];
+
     /// Decode the parent components, then the local explicit attributes.
     ///
     /// # Errors
@@ -337,8 +391,11 @@ pub trait EntityHolder: Holder {
             });
         }
         Self::validate_internal()?;
-        let mut parts =
-            EntityParts::internal(record, Self::LAYOUT.needs_replay())?;
+        let mut parts = EntityParts::internal(
+            record,
+            Self::LAYOUT.needs_replay(),
+            Self::derived_slots(),
+        )?;
         let value = Self::decode_parts(&mut parts)?;
         parts.finish(Self::LAYOUT.name)?;
         Ok(value)
@@ -350,7 +407,7 @@ pub trait EntityHolder: Holder {
     /// Returns an error for incomplete, surplus or invalid components.
     fn decode_external(record: &SubSuperRecord) -> Result<Self> {
         Self::validate_internal()?;
-        let mut parts = EntityParts::external(record);
+        let mut parts = EntityParts::external(record, Self::derived_slots());
         let value = Self::decode_parts(&mut parts)?;
         parts.finish(Self::LAYOUT.name)?;
         Ok(value)
@@ -359,7 +416,10 @@ pub trait EntityHolder: Holder {
     ///
     /// # Errors
     /// Returns an error if its required components cannot be decoded.
-    fn decode_projection(record: &SubSuperRecord) -> Result<Self> {
-        Self::decode_parts(&mut EntityParts::external(record))
+    fn decode_projection(
+        record: &SubSuperRecord,
+        derived: &[AttributeSlot],
+    ) -> Result<Self> {
+        Self::decode_parts(&mut EntityParts::external(record, derived))
     }
 }

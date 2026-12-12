@@ -487,7 +487,7 @@ derive_ast_from_str!(DataSection, parser::exchange::data_section);
 /// | String      | string           |
 /// | List        | seq              |
 /// | NotProvided | option (always none)|
-/// | Omitted     | option (always none)|
+/// | Omitted     | derived attribute (AttributeValue only)|
 /// | Enumeration | unit_variant (through [serde::de::value::StringDeserializer])|
 /// | Typed       | map (through [de::RecordDeserializer])|
 /// | Ref         | newtype_variant  |
