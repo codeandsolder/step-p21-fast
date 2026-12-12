@@ -215,7 +215,7 @@ pub(super) fn evaluate(
     program: &[NumericInstruction],
     context: Option<&dyn NumericContext>,
 ) -> Result<NumericValue> {
-    let mut stack = Vec::new();
+    let mut stack = Vec::<NumericValue>::new();
     let invalid = || Error::NumericEvaluation("invalid expression program");
     for instruction in program {
         let value = match *instruction {

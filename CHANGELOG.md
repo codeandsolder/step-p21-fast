@@ -1,6 +1,10 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
-- Compile instance-dependent numeric specifications to typed postfix instructions\n  referring to original attribute slots. Share constant folding and runtime\n  arithmetic; validate forward/inherited attributes in both Part 21 mappings.\n  Support arithmetic, ABS, SIZEOF, LENGTH, BLENGTH and qualified SELF reads.\n
+- Compile instance-dependent numeric specifications to typed postfix instructions
+  referring to original attribute slots. Share constant folding and runtime
+  arithmetic; validate forward/inherited attributes in both Part 21 mappings.
+  Support arithmetic, ABS, SIZEOF, LENGTH, BLENGTH and qualified SELF reads.
+
 - Parse expression-based STRING/BINARY widths and REAL precision; resolve
   arithmetic and schema constants with a shared checked numeric evaluator.
   Resolve inherited attribute visibility before folding constants. Preserve
