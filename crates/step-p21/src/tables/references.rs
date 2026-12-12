@@ -4,7 +4,7 @@ use super::{
     numeric::{NumericAttribute, NumericContext, NumericRead, NumericValue},
 };
 use crate::{
-    ast::Name,
+    ast::{Name, Parameter},
     error::{Error, Result},
 };
 use std::{
@@ -79,11 +79,122 @@ impl ReferenceTypes {
     }
 }
 
+/// Capture the numeric inputs needed by a deferred domain check. Values
+/// are evaluated in the referring entity, not the target's declaration.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct ValueRestriction {
+    original: Domain,
+    narrowed: Domain,
+    reads: BTreeMap<(NumericAttribute, NumericRead), Option<NumericValue>>,
+    path: Vec<u64>,
+}
+
+impl ValueRestriction {
+    fn new(
+        original: Domain,
+        narrowed: Domain,
+        context: &dyn NumericContext,
+    ) -> Self {
+        let reads = original
+            .numeric_reads()
+            .chain(narrowed.numeric_reads())
+            .map(|(attribute, read)| {
+                ((attribute, read), context.read(attribute, read).ok())
+            })
+            .collect();
+        Self {
+            original,
+            narrowed,
+            reads,
+            path: Vec::new(),
+        }
+    }
+
+    fn validate(
+        &self,
+        id: u64,
+        name: &'static str,
+        value: &DefinedValue,
+        obligation: &Obligation,
+    ) -> Result<Vec<(Name, Obligation)>> {
+        if self.path.contains(&id) {
+            return Err(Error::CyclicDefinedValue(id));
+        }
+        let narrowed = if self.original.select_reference() {
+            self.narrowed.selected_domain(name).ok_or_else(|| {
+                Error::UnknownSelectAlternative(name.to_owned())
+            })?
+        } else {
+            self.narrowed
+        };
+        let context = DeferredContext {
+            reads: &self.reads,
+            collector: ReferenceCollector::new(obligation.source),
+            slot: obligation.slot,
+        };
+        narrowed
+            .validate_restriction(value.domain, &value.parameter, &context)
+            .map_err(|source| Error::ReferencedValueDomain {
+                source_id: obligation.source,
+                slot: obligation.slot,
+                target: id,
+                source: Box::new(source),
+            })?;
+        let mut edges = context.collector.edges.into_inner();
+        for (_, edge) in &mut edges {
+            if let Some(restriction) = &mut edge.restriction {
+                restriction.path.clone_from(&self.path);
+                restriction.path.push(id);
+            }
+        }
+        Ok(edges)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct DefinedValue {
+    domain: Domain,
+    parameter: Parameter,
+}
+
+struct DeferredContext<'a> {
+    reads: &'a BTreeMap<(NumericAttribute, NumericRead), Option<NumericValue>>,
+    collector: ReferenceCollector,
+    slot: Option<AttributeSlot>,
+}
+
+impl NumericContext for DeferredContext<'_> {
+    fn read(
+        &self,
+        attribute: NumericAttribute,
+        read: NumericRead,
+    ) -> Result<NumericValue> {
+        self.reads.get(&(attribute, read)).copied().flatten().ok_or(
+            Error::NumericEvaluation("unavailable captured numeric input"),
+        )
+    }
+
+    fn reference(&self, domain: Domain, name: &Name) {
+        self.collector.record(self.slot, domain, name);
+    }
+
+    fn restricted_reference(
+        &self,
+        original: Domain,
+        narrowed: Domain,
+        name: &Name,
+    ) {
+        self.collector
+            .record_restriction(self.slot, original, narrowed, name, self);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Obligation {
     source: u64,
     slot: Option<AttributeSlot>,
     expected: ReferenceTypes,
+    restriction: Option<Box<ValueRestriction>>,
 }
 
 impl Obligation {
@@ -112,6 +223,7 @@ impl Obligation {
 pub struct ReferenceCollector {
     edges: RefCell<Vec<(Name, Obligation)>>,
     source: u64,
+    value: RefCell<Option<DefinedValue>>,
 }
 
 impl ReferenceCollector {
@@ -120,6 +232,7 @@ impl ReferenceCollector {
         Self {
             source,
             edges: RefCell::new(Vec::new()),
+            value: RefCell::new(None),
         }
     }
 
@@ -132,7 +245,44 @@ impl ReferenceCollector {
         self.record_types(slot, domain.reference_types(), name);
     }
 
-    pub(super) fn record_types(
+    pub(super) fn retain_value(&self, domain: Domain, parameter: &Parameter) {
+        *self.value.borrow_mut() = Some(DefinedValue {
+            domain,
+            parameter: parameter.clone(),
+        });
+    }
+
+    pub(super) fn record_restriction(
+        &self,
+        slot: Option<AttributeSlot>,
+        original: Domain,
+        narrowed: Domain,
+        name: &Name,
+        context: &dyn NumericContext,
+    ) {
+        let Some(expected) = narrowed.restricted_reference_types(original)
+        else {
+            return;
+        };
+        let restriction = expected
+            .as_slice()
+            .iter()
+            .any(|kind| matches!(kind, ReferenceType::Defined(_)))
+            .then(|| {
+                Box::new(ValueRestriction::new(original, narrowed, context))
+            });
+        self.edges.borrow_mut().push((
+            name.clone(),
+            Obligation {
+                source: self.source,
+                slot,
+                expected,
+                restriction,
+            },
+        ));
+    }
+
+    fn record_types(
         &self,
         slot: Option<AttributeSlot>,
         expected: Option<ReferenceTypes>,
@@ -147,6 +297,7 @@ impl ReferenceCollector {
                 source: self.source,
                 slot,
                 expected,
+                restriction: None,
             },
         ));
     }
@@ -169,9 +320,10 @@ impl NumericContext for ReferenceCollector {
 /// Reference metadata committed atomically alongside the typed maps.
 /// Pending local edges are indexed by target ID, so appending a section only
 /// revisits obligations for newly arrived targets.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ReferenceIndex {
     targets: HashMap<u64, ReferenceTarget>,
+    values: HashMap<u64, DefinedValue>,
     pending: BTreeMap<u64, BTreeSet<Obligation>>,
     external: BTreeSet<(Name, Obligation)>,
 }
@@ -200,24 +352,61 @@ impl ReferenceIndex {
         if self.contains(id) || existing.contains(id) {
             return Err(Error::DuplicatedEntity(id));
         }
-        for edge in existing.pending.get(&id).into_iter().flatten() {
-            edge.check(id, &target)?;
-        }
-        for edge in self.pending.remove(&id).into_iter().flatten() {
-            edge.check(id, &target)?;
-        }
+        let mut edges = collector.edges.into_inner();
+        edges.extend(
+            existing
+                .pending
+                .get(&id)
+                .into_iter()
+                .flatten()
+                .cloned()
+                .map(|edge| (Name::Entity(id), edge)),
+        );
+        edges.extend(
+            self.pending
+                .remove(&id)
+                .into_iter()
+                .flatten()
+                .map(|edge| (Name::Entity(id), edge)),
+        );
         self.targets.insert(id, target);
-        for (name, obligation) in collector.edges.into_inner() {
-            if let Name::Entity(id) = name {
-                if let Some(target) =
-                    self.targets.get(&id).or_else(|| existing.targets.get(&id))
-                {
-                    obligation.check(id, target)?;
-                } else {
-                    self.pending.entry(id).or_default().insert(obligation);
-                }
-            } else {
+        if let Some(value) = collector.value.into_inner() {
+            self.values.insert(id, value);
+        }
+        self.resolve_edges(existing, edges)
+    }
+
+    fn resolve_edges(
+        &mut self,
+        existing: &Self,
+        mut edges: Vec<(Name, Obligation)>,
+    ) -> Result<()> {
+        while let Some((name, obligation)) = edges.pop() {
+            let Name::Entity(id) = name else {
                 self.external.insert((name, obligation));
+                continue;
+            };
+            let Some(target) =
+                self.targets.get(&id).or_else(|| existing.targets.get(&id))
+            else {
+                self.pending.entry(id).or_default().insert(obligation);
+                continue;
+            };
+            obligation.check(id, target)?;
+            if let ReferenceTarget::Defined(name) = target
+                && let Some(restriction) = &obligation.restriction
+            {
+                let value = self
+                    .values
+                    .get(&id)
+                    .or_else(|| existing.values.get(&id))
+                    .ok_or(Error::MissingDefinedValue(id))?;
+                edges.extend(restriction.validate(
+                    id,
+                    name,
+                    value,
+                    &obligation,
+                )?);
             }
         }
         Ok(())
@@ -231,6 +420,7 @@ impl ReferenceIndex {
             self.pending.remove(id);
         }
         self.targets.extend(staged.targets);
+        self.values.extend(staged.values);
         for (id, edges) in staged.pending {
             self.pending.entry(id).or_default().extend(edges);
         }

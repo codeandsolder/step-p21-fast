@@ -11,7 +11,7 @@ use std::collections::HashSet;
 
 /// Aggregate bounds may be constant, unbounded, or depend on EXPRESS
 /// expressions.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum BoundValue {
     Integer(i64),
     Unbounded,
@@ -42,7 +42,7 @@ impl BoundValue {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AggregateKind {
     List,
     Set,
@@ -53,7 +53,7 @@ pub enum AggregateKind {
 /// Structural constraints on a wire value. Named references use function
 /// pointers so recursive SELECT and aggregate declarations need not expand
 /// their entire schema at code generation time.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Domain {
     Unconstrained,
     Scalar(ScalarDomain),
@@ -79,15 +79,48 @@ pub enum Domain {
         unique: bool,
         element: &'static Self,
     },
-    Named {
-        keyword: &'static str,
-        domain: fn() -> Self,
-    },
+    Named(NamedDomain),
     Select(&'static [Self]),
 }
 
-/// Primitive scalar domains, distinct from an unconstrained manual holder.
+/// A named schema declaration. Its keyword identifies it within a generated
+/// schema; the resolver is an implementation detail, not part of equality.
 #[derive(Debug, Clone, Copy)]
+pub struct NamedDomain {
+    keyword: &'static str,
+    resolve: fn() -> Domain,
+}
+
+impl NamedDomain {
+    #[must_use = "the named domain describes a schema declaration"]
+    pub const fn new(keyword: &'static str, resolve: fn() -> Domain) -> Self {
+        Self { keyword, resolve }
+    }
+
+    fn domain(self) -> Domain {
+        (self.resolve)()
+    }
+}
+
+impl PartialEq for NamedDomain {
+    fn eq(&self, other: &Self) -> bool {
+        self.keyword == other.keyword
+    }
+}
+impl Eq for NamedDomain {}
+impl PartialOrd for NamedDomain {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for NamedDomain {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.keyword.cmp(other.keyword)
+    }
+}
+
+/// Primitive scalar domains, distinct from an unconstrained manual holder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ScalarDomain {
     Integer,
     Number,
@@ -154,7 +187,7 @@ impl Domain {
             context.restricted_reference(original, self, name);
             return Ok(());
         }
-        let original = original.fundamental();
+        let (original, value) = original.unwrap_wire(value);
         let narrowed = self.fundamental();
         if matches!(value, Parameter::NotProvided) {
             return if matches!(narrowed, Self::Optional(_)) {
@@ -207,9 +240,24 @@ impl Domain {
         }
     }
 
+    fn unwrap_wire<'a>(
+        mut self,
+        mut value: &'a Parameter,
+    ) -> (Self, &'a Parameter) {
+        while let Self::Named(named) = self {
+            if let Parameter::Typed { keyword, parameter } = value
+                && keyword.as_ref() == named.keyword
+            {
+                value = parameter;
+            }
+            self = named.domain();
+        }
+        (self, value)
+    }
+
     fn fundamental(mut self) -> Self {
-        while let Self::Named { domain, .. } = self {
-            self = domain();
+        while let Self::Named(named) = self {
+            self = named.domain();
         }
         self
     }
@@ -225,19 +273,21 @@ impl Domain {
                 Some(ReferenceTypes::One(ReferenceType::Entity(name)))
             }
             Self::Optional(inner) => inner.reference_types(),
-            Self::Named { keyword, domain } => match domain() {
+            Self::Named(named) => match named.domain() {
                 Self::Select(alternatives) => {
                     Self::Select(alternatives).reference_types()
                 }
-                _ => Some(ReferenceTypes::One(ReferenceType::Defined(keyword))),
+                _ => Some(ReferenceTypes::One(ReferenceType::Defined(
+                    named.keyword,
+                ))),
             },
             Self::Select(alternatives) => Some(ReferenceTypes::alternatives(
                 alternatives
                     .iter()
                     .filter_map(|alternative| match alternative {
                         Self::Entity(name) => Some(ReferenceType::Entity(name)),
-                        Self::Named { keyword, .. } => {
-                            Some(ReferenceType::Defined(keyword))
+                        Self::Named(named) => {
+                            Some(ReferenceType::Defined(named.keyword))
                         }
                         _ => None,
                     })
@@ -271,10 +321,10 @@ impl Domain {
             .filter(|kind| matches!(kind, ReferenceType::Entity(_)))
             .collect();
         // Defined values retain their original wire identity under a
-        // redeclaration. Value-level restrictions need a separate resolver.
+        // redeclaration; the resolver checks their payload separately.
         for &kind in original_types.as_slice() {
             if let ReferenceType::Defined(name) = kind
-                && (!matches!(original.fundamental(), Self::Select(_))
+                && (!original.select_reference()
                     || self.selected_domain(name).is_some())
             {
                 narrowed.push(kind);
@@ -283,7 +333,19 @@ impl Domain {
         Some(ReferenceTypes::alternatives(narrowed))
     }
 
-    fn selected_domain(self, wire: &str) -> Option<Self> {
+    pub(super) fn select_reference(self) -> bool {
+        match self {
+            Self::Select(_) => true,
+            Self::Named(named) => matches!(named.domain(), Self::Select(_)),
+            Self::Optional(inner) => inner.select_reference(),
+            _ => false,
+        }
+    }
+
+    pub(super) fn selected_domain(self, wire: &str) -> Option<Self> {
+        if let Self::Optional(inner) = self {
+            return inner.selected_domain(wire);
+        }
         // Only direct SELECT declarations flatten. Aliases which are
         // themselves alternatives keep their keyword, including aliases of
         // a recursive SELECT.
@@ -301,14 +363,68 @@ impl Domain {
     }
 
     fn named_alternative(mut self, wire: &str) -> Option<Self> {
-        while let Self::Named { keyword, domain } = self {
-            let inner = domain();
-            if keyword == wire {
+        while let Self::Named(named) = self {
+            let inner = named.domain();
+            if named.keyword == wire {
                 return Some(inner);
             }
             self = inner;
         }
         None
+    }
+
+    pub(super) fn numeric_reads(
+        self,
+    ) -> impl Iterator<Item = (numeric::NumericAttribute, numeric::NumericRead)>
+    {
+        let mut pending = vec![self];
+        let mut seen = HashSet::new();
+        let mut reads = std::collections::BTreeSet::new();
+        while let Some(domain) = pending.pop() {
+            let bounds = match domain {
+                Self::RealPrecision(precision) => [Some(precision), None],
+                Self::String { width, .. } | Self::Binary { width, .. } => {
+                    [width, None]
+                }
+                Self::Aggregate {
+                    lower,
+                    upper,
+                    element,
+                    ..
+                } => {
+                    pending.push(*element);
+                    [Some(lower), Some(upper)]
+                }
+                Self::Named(named) => {
+                    if seen.insert(named.keyword) {
+                        pending.push(named.domain());
+                    }
+                    [None, None]
+                }
+                Self::Optional(inner) => {
+                    pending.push(*inner);
+                    [None, None]
+                }
+                Self::Select(alternatives) => {
+                    pending.extend(alternatives.iter().copied());
+                    [None, None]
+                }
+                _ => [None, None],
+            };
+            for bound in bounds.into_iter().flatten() {
+                if let BoundValue::Dynamic(program) = bound {
+                    reads.extend(program.iter().filter_map(|instruction| {
+                        match instruction {
+                            NumericInstruction::Read(attribute, read) => {
+                                Some((*attribute, *read))
+                            }
+                            _ => None,
+                        }
+                    }));
+                }
+            }
+        }
+        reads.into_iter()
     }
 
     fn check<'a>(
@@ -390,15 +506,15 @@ impl Domain {
                 check_count(kind, lower, upper, values.len(), context)?;
                 check_elements(kind, element, unique, values, key, context)
             }
-            Self::Named { keyword, domain } => {
+            Self::Named(named) => {
                 let inner = match value {
                     Parameter::Typed {
                         keyword: actual,
                         parameter,
-                    } if actual.as_ref() == keyword => parameter,
+                    } if actual.as_ref() == named.keyword => parameter,
                     _ => value,
                 };
-                domain().check(inner, key, context)
+                named.domain().check(inner, key, context)
             }
             Self::Select(alternatives) => {
                 let Parameter::Typed { keyword, parameter } = value else {
@@ -424,10 +540,9 @@ fn select_wire_domain(
     alternatives
         .iter()
         .find_map(|candidate| match candidate {
-            Domain::Named {
-                keyword: name,
-                domain,
-            } if *name == keyword => Some(domain()),
+            Domain::Named(named) if named.keyword == keyword => {
+                Some(named.domain())
+            }
             _ => None,
         })
         .ok_or_else(|| Error::UnknownSelectAlternative(keyword.to_owned()))

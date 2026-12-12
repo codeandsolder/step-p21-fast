@@ -119,7 +119,9 @@ use std::{
 
 mod complex_instances;
 mod domain;
-pub use domain::{AggregateKind, BoundValue, Domain, ScalarDomain};
+pub use domain::{
+    AggregateKind, BoundValue, Domain, NamedDomain, ScalarDomain,
+};
 
 mod entity_mapping;
 mod references;
@@ -256,6 +258,7 @@ pub trait Holder: IntoOwned {
             };
             if let Some(collector) = collector {
                 domain.validate_in(value, Some(collector))?;
+                collector.retain_value(domain, value);
             } else {
                 domain.validate(value)?;
             }

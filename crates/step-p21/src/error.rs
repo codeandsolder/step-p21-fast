@@ -58,6 +58,23 @@ pub enum Error {
         target: u64,
     },
 
+    #[error("Referenced defined value #{0} has no retained payload")]
+    MissingDefinedValue(u64),
+
+    #[error("Cyclic defined-value reference at #{0}")]
+    CyclicDefinedValue(u64),
+
+    #[error(
+        "Referenced value #{target} violates a restriction from #{source_id} at {slot:?}: {source}"
+    )]
+    ReferencedValueDomain {
+        source_id: u64,
+        slot: Option<crate::tables::AttributeSlot>,
+        target: u64,
+        #[source]
+        source: Box<Self>,
+    },
+
     #[error("This table does not retain schema reference metadata")]
     ReferenceMetadataUnavailable,
 

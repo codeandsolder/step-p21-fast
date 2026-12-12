@@ -86,10 +86,10 @@ pub mod test_schema {
         Dore,
     }
     const fn __step_domain_c() -> ::step_p21::tables::Domain {
-        ::step_p21::tables::Domain::Named {
-            keyword: "A",
-            domain: __step_domain_a,
-        }
+        ::step_p21::tables::Domain::Named(::step_p21::tables::NamedDomain::new(
+            "A",
+            __step_domain_a,
+        ))
     }
     #[derive(
         Clone,
@@ -108,13 +108,13 @@ pub mod test_schema {
     #[derive(Eq)]
     #[holder(eq)]
     #[holder(name = "C")]
-    # [holder (domain = :: step_p21 :: tables :: Domain :: Named { keyword : "A" , domain : __step_domain_a })]
+    # [holder (domain = :: step_p21 :: tables :: Domain :: Named (:: step_p21 :: tables :: NamedDomain :: new ("A" , __step_domain_a)))]
     pub struct C(#[holder(use_place_holder)] pub A);
     const fn __step_domain_d() -> ::step_p21::tables::Domain {
-        ::step_p21::tables::Domain::Named {
-            keyword: "B",
-            domain: __step_domain_b,
-        }
+        ::step_p21::tables::Domain::Named(::step_p21::tables::NamedDomain::new(
+            "B",
+            __step_domain_b,
+        ))
     }
     #[derive(
         Clone,
@@ -133,7 +133,7 @@ pub mod test_schema {
     #[derive(Eq)]
     #[holder(eq)]
     #[holder(name = "D")]
-    # [holder (domain = :: step_p21 :: tables :: Domain :: Named { keyword : "B" , domain : __step_domain_b })]
+    # [holder (domain = :: step_p21 :: tables :: Domain :: Named (:: step_p21 :: tables :: NamedDomain :: new ("B" , __step_domain_b)))]
     pub struct D(pub B);
     #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder, Eq)]
     #[holder(eq)]
@@ -144,15 +144,15 @@ pub mod test_schema {
     #[holder(generate_deserialize)]
     pub struct E {
         #[holder(use_place_holder)]
-        # [holder (domain = :: step_p21 :: tables :: Domain :: Named { keyword : "A" , domain : __step_domain_a })]
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Named (:: step_p21 :: tables :: NamedDomain :: new ("A" , __step_domain_a)))]
         pub a: A,
-        # [holder (domain = :: step_p21 :: tables :: Domain :: Named { keyword : "B" , domain : __step_domain_b })]
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Named (:: step_p21 :: tables :: NamedDomain :: new ("B" , __step_domain_b)))]
         pub b: B,
         #[holder(use_place_holder)]
-        # [holder (domain = :: step_p21 :: tables :: Domain :: Named { keyword : "C" , domain : __step_domain_c })]
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Named (:: step_p21 :: tables :: NamedDomain :: new ("C" , __step_domain_c)))]
         pub c: C,
         #[holder(use_place_holder)]
-        # [holder (domain = :: step_p21 :: tables :: Domain :: Named { keyword : "D" , domain : __step_domain_d })]
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Named (:: step_p21 :: tables :: NamedDomain :: new ("D" , __step_domain_d)))]
         pub d: D,
     }
 }
