@@ -1,115 +1,129 @@
-//! Resolution distinguishes absent IDs from invalid matching entities.
+//! Constraint membership and abstract coverage at the exchange boundary.
+use step_p21::{
+    error::Error,
+    tables::{EntityTable, TableInit},
+};
 
-use std::collections::HashMap;
-use step_p21::{error::Error, tables::EntityTable};
-use step_p21_derive::{Holder, TableInit};
-
-#[derive(Debug, Clone, PartialEq, Eq, Holder)]
-#[holder(table = Graph)]
-#[holder(eq)]
-#[holder(field = node)]
-#[holder(generate_deserialize)]
-pub struct Node {
-    #[holder(use_place_holder)]
-    children: Vec<Choice>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Holder)]
-#[holder(table = Graph)]
-#[holder(eq)]
-#[holder(field = leaf)]
-#[holder(generate_deserialize)]
-pub struct Leaf {
-    value: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Holder)]
-#[holder(table = Graph)]
-#[holder(eq)]
-#[holder(generate_deserialize)]
-pub enum Choice {
-    #[holder(use_place_holder)]
-    Node(Box<Node>),
-    #[holder(use_place_holder)]
-    Leaf(Box<Leaf>),
-}
-
-#[derive(Default, TableInit)]
-pub struct Graph {
-    node: HashMap<u64, NodeHolder>,
-    leaf: HashMap<u64, LeafHolder>,
-}
+step_p11_derive::inline_express!(
+    r"
+    SCHEMA rules;
+      ENTITY person ABSTRACT SUPERTYPE OF (ONEOF (employee, student) AND ONEOF (citizen, visitor));
+        name : STRING;
+      END_ENTITY;
+      ENTITY employee SUBTYPE OF (person);
+        salary : INTEGER;
+      END_ENTITY;
+      ENTITY student SUBTYPE OF (person);
+        school : STRING;
+      END_ENTITY;
+      ENTITY citizen SUBTYPE OF (person);
+      END_ENTITY;
+      ENTITY visitor SUBTYPE OF (person);
+      END_ENTITY;
+      ENTITY worker SUBTYPE OF (employee, citizen);
+      END_ENTITY;
+      ENTITY entity_ref;
+        who : person;
+      END_ENTITY;
+      ENTITY pet;
+      END_ENTITY;
+      ENTITY dog SUBTYPE OF (pet);
+      END_ENTITY;
+      ENTITY cat SUBTYPE OF (pet);
+      END_ENTITY;
+      SUBTYPE_CONSTRAINT pet_rule FOR pet;
+        ABSTRACT SUPERTYPE;
+        ONEOF(dog, cat);
+      END_SUBTYPE_CONSTRAINT;
+      ENTITY object;
+      END_ENTITY;
+      ENTITY covered SUBTYPE OF (object);
+      END_ENTITY;
+      ENTITY other SUBTYPE OF (object);
+      END_ENTITY;
+      SUBTYPE_CONSTRAINT coverage FOR object;
+        TOTAL_OVER(covered);
+      END_SUBTYPE_CONSTRAINT;
+    END_SCHEMA;
+    "
+);
+use rules::*;
 
 #[test]
-fn shared_references_are_not_cycles() {
-    let graph: Graph = "DATA; #1=NODE((#2,#2)); #2=LEAF(7); ENDSEC;"
-        .parse()
+fn conjunction_accepts_multiple_leaf_instances_and_single_leaf_multiple_inheritance()
+ {
+    let table: Tables = "DATA; #1=(PERSON('A') EMPLOYEE(12) CITIZEN()); #2=WORKER('B',34); #3=ENTITY_REF(#1); ENDSEC;".parse().unwrap();
+    let complex = table.complex_instances().unwrap().get(1).unwrap();
+    assert_eq!(complex.leaves(), &["CITIZEN", "EMPLOYEE"]);
+    assert_eq!(
+        EntityTable::<EmployeeHolder>::get_owned(&table, 1)
+            .unwrap()
+            .salary,
+        12
+    );
+    assert_eq!(
+        EntityTable::<WorkerHolder>::get_owned(&table, 2)
+            .unwrap()
+            .employee
+            .salary,
+        34
+    );
+    let view = EntityTable::<EntityRefHolder>::get_holder(&table, 3)
+        .unwrap()
         .unwrap();
-    let expected = Choice::Leaf(Box::new(Leaf { value: 7 }));
-    let node = EntityTable::<NodeHolder>::get_owned(&graph, 1).unwrap();
-    assert_eq!(node.children, [expected.clone(), expected]);
+    let projections = view.who.resolve_holders(&table).unwrap();
+    assert_eq!(projections.len(), 2);
+    assert!(
+        projections
+            .iter()
+            .any(|projection| projection.type_name == "CITIZEN")
+    );
+    assert!(
+        projections
+            .iter()
+            .any(|projection| projection.type_name == "EMPLOYEE")
+    );
+    let matches =
+        EntityTable::<PersonAnyHolder>::matching_holders(&table, 2).unwrap();
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].type_name, "WORKER");
 }
 
 #[test]
-fn self_and_indirect_cycles_return_typed_errors() {
+fn illegal_subtype_combinations_rejected_before_commit() {
     for source in [
-        "DATA; #1=NODE((#1)); ENDSEC;",
-        "DATA; #1=NODE((#2)); #2=NODE((#1)); ENDSEC;",
+        "PERSON('A')",
+        "EMPLOYEE('A',1)",
+        "STUDENT('A','s')",
+        "(PERSON('A') EMPLOYEE(1) STUDENT('s') CITIZEN())",
+        "(PERSON('A') EMPLOYEE(1) CITIZEN() VISITOR())",
+        "(PERSON('A') CITIZEN())",
     ] {
-        let graph: Graph = source.parse().unwrap();
-        assert!(matches!(
-            EntityTable::<NodeHolder>::get_owned(&graph, 1),
-            Err(Error::CyclicEntityReference(1))
-        ));
-        assert!(matches!(
-            EntityTable::<ChoiceHolder>::get_owned(&graph, 1),
-            Err(Error::CyclicEntityReference(1))
-        ));
+        let result = format!("DATA; #1={source}; ENDSEC;").parse::<Tables>();
         assert!(
-            EntityTable::<NodeHolder>::owned_iter(&graph).all(|item| matches!(
-                item,
-                Err(Error::CyclicEntityReference(_))
-            ))
+            matches!(
+                result,
+                Err(Error::AbstractEntity(_)
+                    | Error::InvalidSubtypeCombination { .. })
+            ),
+            "{source}: {result:?}"
         );
     }
 }
 
 #[test]
-fn select_preserves_the_error_from_a_matching_entity() {
-    let graph: Graph = "DATA; #1=NODE((#99)); ENDSEC;".parse().unwrap();
-    assert!(matches!(
-        EntityTable::<ChoiceHolder>::get_owned(&graph, 1),
-        Err(Error::UnknownEntity(99))
-    ));
-    assert!(matches!(
-        EntityTable::<ChoiceHolder>::get_owned(&graph, 2),
-        Err(Error::UnknownEntity(2))
-    ));
-}
-
-#[test]
-fn nonrecursive_holder_access_preserves_shared_edges_and_cycles() {
-    use std::borrow::Cow;
-    let graph: Graph = "DATA; #1=NODE((#2,#2)); #2=NODE((#1)); ENDSEC;"
-        .parse()
-        .unwrap();
-    let holder = EntityTable::<NodeHolder>::get_holder(&graph, 1)
-        .unwrap()
-        .unwrap();
-    assert!(matches!(holder, Cow::Borrowed(_)));
-    let first = &holder.children[0];
-    let second = &holder.children[1];
-    let projections = first.resolve_holders(&graph).unwrap();
-    assert_eq!(projections.len(), 1);
-    assert_eq!(projections[0].type_name, "NODE");
-    let ChoiceHolder::Node(node) = projections[0].holder.as_ref() else {
-        panic!("expected node")
-    };
-    assert_eq!(node.children, vec![step_p21::ast::Name::Entity(1).into()]);
-    assert_eq!(first, second);
-    let loop_back = node.children[0].resolve_holders(&graph).unwrap();
-    let ChoiceHolder::Node(node) = loop_back[0].holder.as_ref() else {
-        panic!("expected node")
-    };
-    assert_eq!(node.children.len(), 2);
+fn separate_abstract_and_total_coverage_constraints_are_enforced() {
+    for source in ["PET()", "(PET() DOG() CAT())", "OBJECT()", "OTHER()"] {
+        let result = format!("DATA; #1={source}; ENDSEC;").parse::<Tables>();
+        assert!(result.is_err(), "{source}");
+    }
+    for source in [
+        "DOG()",
+        "CAT()",
+        "COVERED()",
+        "(OBJECT() COVERED() OTHER())",
+    ] {
+        let result = format!("DATA; #1={source}; ENDSEC;").parse::<Tables>();
+        assert!(result.is_ok(), "{source}: {result:?}");
+    }
 }

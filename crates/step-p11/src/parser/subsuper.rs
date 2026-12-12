@@ -1,7 +1,7 @@
 use super::{
     combinator::{
-        EsprParser, ParseResult, alt, char, comma_separated, many0, many1, opt,
-        tag, tuple,
+        EsprParser, ParseResult, alt, char, comma_separated, many0, opt, tag,
+        tuple,
     },
     identifier::{entity_ref, subtype_constraint_id},
 };
@@ -265,7 +265,7 @@ pub fn total_over(input: &str) -> ParseResult<'_, Vec<String>> {
     tuple((
         tag("TOTAL_OVER"),
         char('('),
-        many1(entity_ref),
+        comma_separated(entity_ref),
         char(')'),
         char(';'),
     ))

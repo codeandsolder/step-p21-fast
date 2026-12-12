@@ -3,6 +3,58 @@ use quote::quote;
 
 use crate::common::CratePaths;
 
+struct ComplexCode {
+    methods: Option<TokenStream2>,
+    stage: Option<TokenStream2>,
+    commit: Option<TokenStream2>,
+    multi_leaf: TokenStream2,
+}
+
+fn complex_code(
+    complex: Option<&syn::Member>,
+    members: &[syn::Member],
+    indices: &[syn::Index],
+    step_p21: &syn::Path,
+) -> ComplexCode {
+    let complex_methods = complex.map(|member| quote! {
+        fn complex_instances(&self) -> Option<&#step_p21::tables::ComplexInstances> {
+            Some(&self.#member)
+        }
+    });
+    let stage_complex = complex.map(|member| quote! {
+        for id in self.#member.ids() {
+            if !seen_ids.insert(id) {
+                return Err(Error::DuplicatedEntity(id));
+            }
+        }
+        let mut staged_complex = #step_p21::tables::ComplexInstances::default();
+    });
+    let commit_complex = complex.map(|member| {
+        quote! {
+            self.#member.extend(staged_complex);
+        }
+    });
+    let multi_leaf = if complex.is_some() {
+        quote! {
+            for slot in &plan.leaves {
+                match slot.index {
+                    #(#indices => #step_p21::tables::validate_projection(&self.#members, *id, subsuper)?,)*
+                    _ => return Err(Error::UnsupportedComplexEntity(*id)),
+                }
+            }
+            staged_complex.insert(*id, subsuper.clone(), plan);
+        }
+    } else {
+        quote!(return Err(Error::UnsupportedComplexEntity(*id));)
+    };
+    ComplexCode {
+        methods: complex_methods,
+        stage: stage_complex,
+        commit: commit_complex,
+        multi_leaf,
+    }
+}
+
 pub fn derive_table_init(
     ast: &syn::DeriveInput,
     paths: &CratePaths,
@@ -24,33 +76,12 @@ pub fn derive_table_init(
     let count = members.len();
     let indices: Vec<_> = (0..members.len()).map(syn::Index::from).collect();
     let buffers = members.iter().map(|_| quote!(::std::vec::Vec::new()));
-    let complex_methods = complex.as_ref().map(|member| quote! {
-        fn complex_instances(&self) -> Option<&#step_p21::tables::ComplexInstances> {
-            Some(&self.#member)
-        }
-    });
-    let stage_complex = complex.as_ref().map(|member| quote! {
-        seen_ids.extend(self.#member.ids());
-        let mut staged_complex = #step_p21::tables::ComplexInstances::default();
-    });
-    let commit_complex = complex.as_ref().map(|member| {
-        quote! {
-            self.#member.extend(staged_complex);
-        }
-    });
-    let multi_leaf = if complex.is_some() {
-        quote! {
-            for slot in &plan.leaves {
-                match slot.index {
-                    #(#indices => #step_p21::tables::validate_projection(&self.#members, *id, subsuper)?,)*
-                    _ => return Err(Error::UnsupportedComplexEntity(*id)),
-                }
-            }
-            staged_complex.insert(*id, subsuper.clone(), plan);
-        }
-    } else {
-        quote!(return Err(Error::UnsupportedComplexEntity(*id));)
-    };
+    let ComplexCode {
+        methods: complex_methods,
+        stage: stage_complex,
+        commit: commit_complex,
+        multi_leaf,
+    } = complex_code(complex.as_ref(), &members, &indices, step_p21);
     Ok(quote! {
         #[automatically_derived]
         impl #step_p21::tables::TableInit for #ident {

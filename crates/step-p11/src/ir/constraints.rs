@@ -545,7 +545,7 @@ mod tests {
         for source in [
             "SCHEMA s; ENTITY a SUPERTYPE OF (b); END_ENTITY; ENTITY b; END_ENTITY; END_SCHEMA;",
             "SCHEMA s; ENTITY a SUPERTYPE OF (c); END_ENTITY; ENTITY b SUBTYPE OF (a); END_ENTITY; ENTITY c SUBTYPE OF (b); END_ENTITY; END_SCHEMA;",
-            "SCHEMA s; ENTITY a; END_ENTITY; ENTITY b; END_ENTITY; SUBTYPE_CONSTRAINT rule FOR a; TOTAL_OVER(b); END_SUBTYPE_CONSTRAINT; END_SCHEMA;",
+            "SCHEMA s; ENTITY a; END_ENTITY; ENTITY b; END_ENTITY; SUBTYPE_CONSTRAINT coverage FOR a; TOTAL_OVER(b); END_SUBTYPE_CONSTRAINT; END_SCHEMA;",
         ] {
             let tree = SyntaxTree::parse(source).unwrap();
             assert!(matches!(
