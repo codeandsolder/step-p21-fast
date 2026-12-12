@@ -39,7 +39,7 @@ pub mod test_schema {
     #[holder(name = "BASE")]
     #[holder(generate_deserialize)]
     pub struct Base {
-        # [holder (domain = :: step_p21 :: tables :: Domain :: Unconstrained)]
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Scalar (:: step_p21 :: tables :: ScalarDomain :: Number))]
         pub x: f64,
     }
     #[derive(Debug, Clone, PartialEq, Holder)]
@@ -103,7 +103,7 @@ pub mod test_schema {
         #[deref_mut]
         #[holder(supertype)]
         pub base: Base,
-        # [holder (domain = :: step_p21 :: tables :: Domain :: Unconstrained)]
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Scalar (:: step_p21 :: tables :: ScalarDomain :: Number))]
         pub y1: f64,
     }
     #[derive(
@@ -129,7 +129,7 @@ pub mod test_schema {
         #[deref_mut]
         #[holder(supertype)]
         pub base: Base,
-        # [holder (domain = :: step_p21 :: tables :: Domain :: Unconstrained)]
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Scalar (:: step_p21 :: tables :: ScalarDomain :: Number))]
         pub y2: f64,
     }
 }

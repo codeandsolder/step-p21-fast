@@ -339,6 +339,18 @@ impl Entity {
             quote!(#[holder(numeric_derivation = #definition)])
         });
 
+        let restrictions = self.redeclarations.iter().map(|restriction| {
+            let entity = restriction.slot.entity.to_ascii_uppercase();
+            let index = restriction.slot.index;
+            let original = super::domain::domain_tokens(&restriction.original, step_p21_path);
+            let narrowed = super::domain::domain_tokens(&restriction.narrowed, step_p21_path);
+            let optional = restriction.optional;
+            quote!(#[holder(attribute_restriction = #step_p21_path::tables::AttributeRestriction {
+                slot: #step_p21_path::tables::AttributeSlot { entity: #entity, index: #index },
+                original: #original, narrowed: #narrowed, optional: #optional,
+            })])
+        });
+
         // Each component of struct is called "field" in Rust,
         // and "attribute" refers other items
         //
@@ -375,6 +387,7 @@ impl Entity {
             #(#total_over)*
             #(#derived_slots)*
             #(#derivations)*
+            #(#restrictions)*
             #[holder(name = #wire_name)]
             #[holder(generate_deserialize)]
             pub struct #name {

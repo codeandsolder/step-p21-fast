@@ -13,6 +13,7 @@ pub struct Entity {
     pub attributes: Vec<EntityAttribute>,
     pub derived_slots: Vec<AttributeSlot>,
     pub derivations: Vec<super::Derivation>,
+    pub redeclarations: Vec<AttributeRestriction>,
 
     /// List of constraints corresponding to `SUBTYPE_CONSTRAINTS`
     /// and `SUPERTYPE OF` declaration in EXPRESS schema
@@ -43,6 +44,15 @@ pub struct Entity {
 pub struct AttributeSlot {
     pub entity: String,
     pub index: usize,
+}
+
+/// A narrowed domain applied to an original explicit wire slot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttributeRestriction {
+    pub slot: AttributeSlot,
+    pub original: TypeRef,
+    pub narrowed: TypeRef,
+    pub optional: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,6 +143,12 @@ impl Legalize for Entity {
             derived_slots: Vec::new(),
             derivations: super::numeric_spec::derivations(
                 ns,
+                &entity_scope,
+                entity,
+            )?,
+            redeclarations: super::attribute_mapping::restrictions(
+                ns,
+                ss,
                 &entity_scope,
                 entity,
             )?,

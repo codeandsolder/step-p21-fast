@@ -42,7 +42,9 @@ pub mod test_schema {
             lower: ::step_p21::tables::BoundValue::Integer(0i64),
             upper: ::step_p21::tables::BoundValue::Unbounded,
             unique: false,
-            element: &::step_p21::tables::Domain::Unconstrained,
+            element: &::step_p21::tables::Domain::Scalar(
+                ::step_p21::tables::ScalarDomain::Number,
+            ),
         }
     }
     #[derive(
@@ -60,7 +62,7 @@ pub mod test_schema {
     # [holder (field = c)]
     #[holder(generate_deserialize)]
     #[holder(name = "C")]
-    # [holder (domain = :: step_p21 :: tables :: Domain :: Aggregate { kind : :: step_p21 :: tables :: AggregateKind :: List , lower : :: step_p21 :: tables :: BoundValue :: Integer (0i64) , upper : :: step_p21 :: tables :: BoundValue :: Unbounded , unique : false , element : & :: step_p21 :: tables :: Domain :: Unconstrained , })]
+    # [holder (domain = :: step_p21 :: tables :: Domain :: Aggregate { kind : :: step_p21 :: tables :: AggregateKind :: List , lower : :: step_p21 :: tables :: BoundValue :: Integer (0i64) , upper : :: step_p21 :: tables :: BoundValue :: Unbounded , unique : false , element : & :: step_p21 :: tables :: Domain :: Scalar (:: step_p21 :: tables :: ScalarDomain :: Number) , })]
     pub struct C(pub Vec<f64>);
     const fn __step_domain_d() -> ::step_p21::tables::Domain {
         ::step_p21::tables::Domain::Aggregate {
@@ -95,7 +97,7 @@ pub mod test_schema {
     #[holder(name = "A")]
     #[holder(generate_deserialize)]
     pub struct A {
-        # [holder (domain = :: step_p21 :: tables :: Domain :: Aggregate { kind : :: step_p21 :: tables :: AggregateKind :: List , lower : :: step_p21 :: tables :: BoundValue :: Integer (0i64) , upper : :: step_p21 :: tables :: BoundValue :: Unbounded , unique : false , element : & :: step_p21 :: tables :: Domain :: Unconstrained , })]
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Aggregate { kind : :: step_p21 :: tables :: AggregateKind :: List , lower : :: step_p21 :: tables :: BoundValue :: Integer (0i64) , upper : :: step_p21 :: tables :: BoundValue :: Unbounded , unique : false , element : & :: step_p21 :: tables :: Domain :: Scalar (:: step_p21 :: tables :: ScalarDomain :: Number) , })]
         pub x: Vec<f64>,
     }
     #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder)]

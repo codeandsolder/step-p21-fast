@@ -20,11 +20,17 @@ pub struct ComplexPlan {
 }
 
 /// Multi-leaf instance data is retained once, not copied into independent maps.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct ComplexInstance {
     record: SubSuperRecord,
     leaves: Vec<&'static str>,
     mapping: InstanceLayout,
+}
+
+impl PartialEq for ComplexInstance {
+    fn eq(&self, other: &Self) -> bool {
+        self.record == other.record && self.leaves == other.leaves
+    }
 }
 
 impl ComplexInstance {

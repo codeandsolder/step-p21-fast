@@ -37,7 +37,10 @@ pub mod test_schema {
         }
     }
     const fn __step_domain_a() -> ::step_p21::tables::Domain {
-        ::step_p21::tables::Domain::Unconstrained
+        ::step_p21::tables::Domain::String {
+            width: None,
+            fixed: false,
+        }
     }
     #[derive(
         Clone,
@@ -56,7 +59,7 @@ pub mod test_schema {
     #[derive(Eq)]
     #[holder(eq)]
     #[holder(name = "A")]
-    # [holder (domain = :: step_p21 :: tables :: Domain :: Unconstrained)]
+    # [holder (domain = :: step_p21 :: tables :: Domain :: String { width : None , fixed : false })]
     pub struct A(pub String);
     const fn __step_domain_b() -> ::step_p21::tables::Domain {
         ::step_p21::tables::Domain::Enumeration {

@@ -1,8 +1,8 @@
 //! Resolve redeclarations to the original explicit wire slot. The Part 21
 //! mapping always uses the original explicit declaration's type and position.
 use super::{
-    Namespace, Scope, SemanticError,
-    entity::{AttributeSlot, Entity},
+    Constraints, Legalize, Namespace, Scope, SemanticError, TypeRef,
+    entity::{AttributeRestriction, AttributeSlot, Entity},
 };
 use crate::ast::{self, AttributeDecl};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -264,6 +264,62 @@ pub(super) fn resolve_all(
         });
     }
     Ok(resolved)
+}
+
+/// Explicit redeclarations narrow the semantic domain, never the wire layout.
+pub(super) fn restrictions(
+    ns: &Namespace,
+    ss: &Constraints,
+    scope: &Scope,
+    entity: &ast::Entity,
+) -> Result<Vec<AttributeRestriction>, SemanticError> {
+    let mut result = Vec::new();
+    for attr in &entity.attributes {
+        let AttributeDecl::Qualified {
+            group, attribute, ..
+        } = &attr.name
+        else {
+            continue;
+        };
+        let invalid = || SemanticError::InvalidAttributeRedeclaration {
+            entity: entity.name.clone(),
+            group: group.clone(),
+            attribute: attribute.clone(),
+        };
+        let Some(Origin::Explicit(slot)) =
+            ns.attribute_origin(scope, Some(group), attribute)?
+        else {
+            return Err(invalid());
+        };
+        let schema = scope.popped().ok_or_else(invalid)?;
+        let (_, index) = ns.resolve_entity(&schema, &slot.entity)?;
+        let super::Named::Entity(declaration) = ns.at(index)?.1 else {
+            return Err(invalid());
+        };
+        let original = declaration
+            .attributes
+            .iter()
+            .filter(|attr| matches!(attr.name, AttributeDecl::Reference(_)))
+            .nth(slot.index)
+            .ok_or_else(invalid)?;
+        if attr.optional && !original.optional {
+            return Err(invalid());
+        }
+        let original = TypeRef::legalize(
+            ns,
+            ss,
+            &schema.entity(&slot.entity),
+            &original.ty,
+        )?;
+        let narrowed = TypeRef::legalize(ns, ss, scope, &attr.ty)?;
+        result.push(AttributeRestriction {
+            slot,
+            original,
+            narrowed,
+            optional: attr.optional,
+        });
+    }
+    Ok(result)
 }
 
 pub(super) fn apply(

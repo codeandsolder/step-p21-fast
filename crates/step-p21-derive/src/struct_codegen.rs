@@ -216,6 +216,7 @@ fn entity_mapping(
     let total_over = &attr.total_over;
     let derived_slots = &attr.derived_slots;
     let numeric_derivations = &attr.numeric_derivations;
+    let attribute_restrictions = &attr.attribute_restrictions;
     let trait_impl = quote! {
             #[automatically_derived]
             impl #step_p21::tables::EntityHolder for #holder_ident {
@@ -228,6 +229,7 @@ fn entity_mapping(
                     total_over: &[#(#total_over),*],
                     derived_slots: &[#(#derived_slots),*],
                     numeric_derivations: &[#(#numeric_derivations),*],
+                    attribute_restrictions: &[#(#attribute_restrictions),*],
                 };
                 fn validate_internal() -> #step_p21::error::Result<()> {
                     static VALIDATION: #step_p21::tables::InternalValidation = #step_p21::tables::InternalValidation::new();

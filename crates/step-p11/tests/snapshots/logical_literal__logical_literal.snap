@@ -33,7 +33,7 @@ pub mod ifc4x3_dev_6a23ae8 {
     #[holder(name = "IFCGEOMETRICREPRESENTATIONCONTEXT")]
     #[holder(generate_deserialize)]
     pub struct Ifcgeometricrepresentationcontext {
-        # [holder (domain = :: step_p21 :: tables :: Domain :: Optional (& :: step_p21 :: tables :: Domain :: Unconstrained))]
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Optional (& :: step_p21 :: tables :: Domain :: Scalar (:: step_p21 :: tables :: ScalarDomain :: Boolean)))]
         pub truenorth: Option<bool>,
     }
 }

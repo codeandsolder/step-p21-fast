@@ -20,13 +20,7 @@ pub(super) fn simple_domain(ty: &SimpleType, path: &syn::Path) -> TokenStream {
                 },
             );
             if matches!(ty, SimpleType::String { .. }) {
-                // Unconstrained STRING was already checked by the typed
-                // deserializer. Retain the compact descriptor in that case.
-                if width.is_none() {
-                    quote!(#domain::Unconstrained)
-                } else {
-                    quote!(#domain::String { width: #bound, fixed: #fixed })
-                }
+                quote!(#domain::String { width: #bound, fixed: #fixed })
             } else {
                 quote!(#domain::Binary { width: #bound, fixed: #fixed })
             }
@@ -37,7 +31,18 @@ pub(super) fn simple_domain(ty: &SimpleType, path: &syn::Path) -> TokenStream {
             let precision = bound_tokens(precision, path);
             quote!(#domain::RealPrecision(#precision))
         }
-        _ => quote!(#domain::Unconstrained),
+        SimpleType::Number | SimpleType::Real { precision: None } => {
+            quote!(#domain::Scalar(#path::tables::ScalarDomain::Number))
+        }
+        SimpleType::Integer => {
+            quote!(#domain::Scalar(#path::tables::ScalarDomain::Integer))
+        }
+        SimpleType::Logical => {
+            quote!(#domain::Scalar(#path::tables::ScalarDomain::Logical))
+        }
+        SimpleType::Boolean => {
+            quote!(#domain::Scalar(#path::tables::ScalarDomain::Boolean))
+        }
     }
 }
 
