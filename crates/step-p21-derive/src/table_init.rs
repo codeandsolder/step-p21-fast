@@ -88,12 +88,7 @@ fn reference_code(
 }
 
 fn identity_code(members: &TableMembers) -> TokenStream2 {
-    if let Some(index) = &members.references {
-        quote! {
-            let mut seen_ids = ::std::collections::HashSet::with_capacity(data_sec.entities.len());
-            let mut insert_id = |id| !self.#index.contains(id) && seen_ids.insert(id);
-        }
-    } else {
+    members.references.as_ref().map_or_else(|| {
         let maps = &members.maps;
         let complex = members.complex.as_ref().map(|member| quote! {
             for id in self.#member.ids() {
@@ -110,7 +105,12 @@ fn identity_code(members: &TableMembers) -> TokenStream2 {
             #complex
             let mut insert_id = |id| seen_ids.insert(id);
         }
-    }
+    }, |index| {
+        quote! {
+            let mut seen_ids = ::std::collections::HashSet::with_capacity(data_sec.entities.len());
+            let mut insert_id = |id| !self.#index.contains(id) && seen_ids.insert(id);
+        }
+    })
 }
 
 pub fn derive_table_init(
