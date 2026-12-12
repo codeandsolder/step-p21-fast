@@ -1,6 +1,7 @@
 use super::{
     CratePaths, FieldType, HolderAttr, as_holder_ident, as_visitor_ident,
 };
+use crate::holder_attr::FieldMapping;
 use inflector::Inflector;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
@@ -45,9 +46,15 @@ impl Input {
         let mut variant_into_exprs = Vec::new();
         let mut place_holders = Vec::new();
         for var in &e.variants {
-            let HolderAttr {
-                place_holder, name, ..
-            } = HolderAttr::parse(&var.attrs)?;
+            let HolderAttr { mapping, name, .. } =
+                HolderAttr::parse(&var.attrs)?;
+            if mapping == FieldMapping::Supertype {
+                return Err(syn::Error::new_spanned(
+                    var,
+                    "SELECT variants cannot be supertypes",
+                ));
+            }
+            let place_holder = mapping == FieldMapping::Reference;
             let name = name.unwrap_or_else(|| {
                 var.ident.to_string().to_screaming_snake_case()
             });
@@ -280,6 +287,18 @@ impl Input {
             }
         }
 
+        let ids = if holders.is_empty() {
+            quote!(Box::new(::std::iter::empty()))
+        } else {
+            quote! {
+                {
+                    use #itertools::Itertools as _;
+                    Box::new(#itertools::chain![
+                        #(#step_p21::tables::EntityTable::<#holders>::entity_ids(self),)*
+                    ].unique())
+                }
+            }
+        };
         Ok(quote! {
             impl #step_p21::tables::EntityTable<#holder_ident> for #table {
                 fn resolve_entity(&self, entity_id: u64, context: &mut #step_p21::tables::ResolutionContext) -> #step_p21::error::Result<Option<#ident>> {
@@ -290,13 +309,8 @@ impl Input {
                     )*
                     Ok(None)
                 }
-                fn owned_iter<'table>(&'table self) -> Box<dyn Iterator<Item = #step_p21::error::Result<#ident>> + 'table> {
-                    Box::new(#itertools::chain![
-                        #(
-                        #step_p21::tables::EntityTable::<#holders>::owned_iter(self)
-                            .map(|owned| owned.map(|owned| #ident::#vars(#exprs)))
-                        ),*
-                    ])
+                fn entity_ids(&self) -> Box<dyn Iterator<Item = u64> + '_> {
+                    #ids
                 }
             }
         }) // quote!

@@ -27,6 +27,7 @@ pub mod ifc4x3_dev_6a23ae8 {
     #[holder(eq)]
     # [holder (table = Tables)]
     # [holder (field = ifcgeometricrepresentationcontext)]
+    #[holder(entity)]
     #[holder(name = "IFCGEOMETRICREPRESENTATIONCONTEXT")]
     #[holder(generate_deserialize)]
     pub struct Ifcgeometricrepresentationcontext {

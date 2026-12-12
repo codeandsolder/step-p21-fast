@@ -222,7 +222,7 @@ impl Entity {
                     attributes.push(parse_quote! { #[deref] });
                     attributes.push(parse_quote! { #[deref_mut] });
                 }
-                attributes.push(parse_quote! { #[holder(use_place_holder)] });
+                attributes.push(parse_quote! { #[holder(supertype)] });
                 let (name, ty) = match ty {
                     TypeRef::Named { name, .. }
                     | TypeRef::Entity { name, .. } => {
@@ -294,6 +294,7 @@ impl Entity {
             #eq
             #[holder(table = Tables)]
             #[holder(field = #field_name)]
+            #[holder(entity)]
             #[holder(name = #wire_name)]
             #[holder(generate_deserialize)]
             pub struct #name {

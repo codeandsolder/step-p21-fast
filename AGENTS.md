@@ -35,11 +35,11 @@ cargo fmt --all
 cargo clippy --workspace --all-targets
 ```
 
-`crates/step-p11/tests/*.rs` use **inline** `insta` snapshots, which live in the test source
-rather than in `.snap` files. `INSTA_UPDATE` will not rewrite them; use
-`cargo insta` or edit the literal. A rename that changes how `rustfmt` sorts the
-generated `use` lines will move those snapshots -- that is expected, but read the
-diff to confirm nothing else moved with it.
+`crates/step-p11/tests/snapshots/` and
+`crates/step-p21-derive/src/snapshots/` contain generated-code snapshots.
+Review actual source diffs before accepting changes. Application-protocol schema
+sources are retained under `schemas/`; do not commit unused generated Rust AP
+modules, which are not part of the published runtime API.
 
 ## Naming
 

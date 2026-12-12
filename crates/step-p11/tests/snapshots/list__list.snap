@@ -69,6 +69,7 @@ pub mod test_schema {
     #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder)]
     # [holder (table = Tables)]
     # [holder (field = a)]
+    #[holder(entity)]
     #[holder(name = "A")]
     #[holder(generate_deserialize)]
     pub struct A {
@@ -77,6 +78,7 @@ pub mod test_schema {
     #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder)]
     # [holder (table = Tables)]
     # [holder (field = b)]
+    #[holder(entity)]
     #[holder(name = "B")]
     #[holder(generate_deserialize)]
     pub struct B {

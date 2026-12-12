@@ -1,5 +1,14 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Decode flat STEP inheritance records directly into generated entity holders,
+  sharing borrowed attribute slices for diamond inheritance. Support external
+  mapping of an entity with a single concrete leaf and reject malformed partial
+  records atomically. Inherited fields are concrete holders, not references.
+- Deduplicate instance IDs in polymorphic table iteration, using the same
+  selection semantics as individual lookups.
+- Remove unused generated AP201/AP203 Rust files; retain the EXPRESS sources
+  and generate typed schemas on demand.
+
 - Keep EXPRESS subtype constraints symbolic, project singleton alternatives
   without exponential expansion, and reject invalid inheritance graphs.
 - Canonicalize EXPRESS identifiers case-insensitively and retain exact STEP

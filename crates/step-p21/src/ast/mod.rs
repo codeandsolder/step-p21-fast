@@ -244,8 +244,9 @@ derive_ast_from_str!(Name, parser::token::rhs_occurrence_name);
 ///
 /// In terms of serde data model, [Record] is not self-describing
 /// when using internal mapping rule.
-/// Structs using internal mapping should implement [`serde::Deserialize`]
-/// as described in subtype-supertype constraint in EXPRESS schema.
+/// Schema-generated entity holders decode internal mapping through
+/// [`crate::tables::Holder::decode_record`]. This accounts for inherited
+/// attributes and shared ancestors, unlike a schema-agnostic Serde struct.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Record {
     pub name: String,

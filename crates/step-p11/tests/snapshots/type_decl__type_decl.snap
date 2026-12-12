@@ -98,6 +98,7 @@ pub mod test_schema {
     #[holder(eq)]
     # [holder (table = Tables)]
     # [holder (field = e)]
+    #[holder(entity)]
     #[holder(name = "E")]
     #[holder(generate_deserialize)]
     pub struct E {

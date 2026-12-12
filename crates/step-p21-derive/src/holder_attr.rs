@@ -1,20 +1,31 @@
 //! Parse the associated attribute `#[holder(...)]` with `#[derive(Holder)]`
 //!
-//! There are three options:
+//! Supported attributes:
 //!
 //! - `#[holder(table = {path::to::table::struct})]`
 //! - `#[holder(field = {field_ident})]`
+//! - `#[holder(entity)]` for schema-aware entity hydration
+//! - `#[holder(supertype)]` for an embedded inherited holder
 //! - `#[holder(use_place_holder)]`
 //! - `#[holder(generate_deserialize)]`
 //! - `#[holder(name = "STEP_KEYWORD")]` to preserve wire identity
 //! - `#[holder(eq)]` to derive `Eq` on the generated holder
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FieldMapping {
+    #[default]
+    Direct,
+    Reference,
+    Supertype,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HolderAttr {
     pub table: Option<syn::Path>,
     pub field: Option<syn::Member>,
     pub name: Option<String>,
-    pub place_holder: bool,
+    pub entity: bool,
+    pub mapping: FieldMapping,
     pub generate_deserialize: bool,
     pub derive_eq: bool,
 }
@@ -24,7 +35,8 @@ impl HolderAttr {
         let mut table = None;
         let mut field = None;
         let mut name = None;
-        let mut place_holder = false;
+        let mut entity = false;
+        let mut mapping = FieldMapping::Direct;
         let mut generate_deserialize = false;
         let mut derive_eq = false;
 
@@ -58,8 +70,19 @@ impl HolderAttr {
                         ));
                     }
                 }
-                Attr::PlaceHolder => {
-                    place_holder = true;
+                Attr::Entity => entity = true,
+                kind @ (Attr::Supertype | Attr::PlaceHolder) => {
+                    if mapping != FieldMapping::Direct {
+                        return Err(syn::Error::new_spanned(
+                            attr,
+                            "a field can have only one holder mapping",
+                        ));
+                    }
+                    mapping = if matches!(kind, Attr::Supertype) {
+                        FieldMapping::Supertype
+                    } else {
+                        FieldMapping::Reference
+                    };
                 }
                 Attr::GenerateDeserialize => {
                     generate_deserialize = true;
@@ -73,7 +96,8 @@ impl HolderAttr {
             table,
             field,
             name,
-            place_holder,
+            entity,
+            mapping,
             generate_deserialize,
             derive_eq,
         })
@@ -85,6 +109,8 @@ enum Attr {
     Table(syn::Path),
     Field(syn::Member),
     Name(syn::LitStr),
+    Entity,
+    Supertype,
     PlaceHolder,
     GenerateDeserialize,
     Eq,
@@ -120,12 +146,14 @@ impl syn::parse::Parse for Attr {
                 }
                 Ok(Self::Name(name))
             }
+            "entity" => Ok(Self::Entity),
+            "supertype" => Ok(Self::Supertype),
             "use_place_holder" => Ok(Self::PlaceHolder),
             "generate_deserialize" => Ok(Self::GenerateDeserialize),
             "eq" => Ok(Self::Eq),
             _ => Err(syn::parse::Error::new(
                 ident.span(),
-                "expected `table`, `field`, `name`, `eq`, `generate_deserialize`, or `use_place_holder`",
+                "expected holder table, field, name, entity, supertype, eq, generate_deserialize, or use_place_holder",
             )),
         }
     }

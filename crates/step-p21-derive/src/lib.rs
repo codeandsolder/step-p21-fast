@@ -138,6 +138,9 @@ fn derive_deserialize(ast: &syn::DeriveInput) -> syn::Result<TokenStream2> {
 /// - `#[holder(use_place_holder)]`
 ///   - This can be both in field or variant attribute
 ///   - Specify the field is not a simple type
+/// - `#[holder(entity)]` on an EXPRESS entity enables schema-aware wire
+///   hydration.
+/// - `#[holder(supertype)]` on a field embeds a concrete inherited holder.
 /// - `#[holder(name = "STEP_KEYWORD")]`
 ///   - Specify the exact STEP keyword on a container or SELECT variant.
 /// - `#[holder(eq)]`

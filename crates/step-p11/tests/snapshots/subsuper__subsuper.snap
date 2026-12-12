@@ -32,6 +32,7 @@ pub mod test_schema {
     #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder)]
     # [holder (table = Tables)]
     # [holder (field = base)]
+    #[holder(entity)]
     #[holder(name = "BASE")]
     #[holder(generate_deserialize)]
     pub struct Base {
@@ -79,6 +80,7 @@ pub mod test_schema {
     )]
     # [holder (table = Tables)]
     # [holder (field = sub)]
+    #[holder(entity)]
     #[holder(name = "SUB")]
     #[holder(generate_deserialize)]
     pub struct Sub {
@@ -86,7 +88,7 @@ pub mod test_schema {
         #[as_mut]
         #[deref]
         #[deref_mut]
-        #[holder(use_place_holder)]
+        #[holder(supertype)]
         pub base: Base,
         pub y: f64,
     }
@@ -140,6 +142,7 @@ pub mod test_schema {
     )]
     # [holder (table = Tables)]
     # [holder (field = subsub)]
+    #[holder(entity)]
     #[holder(name = "SUBSUB")]
     #[holder(generate_deserialize)]
     pub struct Subsub {
@@ -147,7 +150,7 @@ pub mod test_schema {
         #[as_mut]
         #[deref]
         #[deref_mut]
-        #[holder(use_place_holder)]
+        #[holder(supertype)]
         pub sub: Sub,
         pub z: f64,
     }

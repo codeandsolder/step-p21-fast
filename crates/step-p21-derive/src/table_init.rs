@@ -21,7 +21,6 @@ pub fn derive_table_init(
     let members = table_members(&st.fields)?;
 
     let step_p21 = &paths.step;
-    let serde = &paths.serde;
     let count = members.len();
     let indices: Vec<_> = (0..members.len()).map(syn::Index::from).collect();
     let buffers = members.iter().map(|_| quote!(::std::vec::Vec::new()));
@@ -58,18 +57,21 @@ pub fn derive_table_init(
                                 return Err(Error::DuplicatedEntity(*id));
                             }
                             match dispatch.slot(&record.name) {
-                                #(Some(#indices) => staged.#indices.push((*id, #serde::Deserialize::deserialize(record)?)),)*
+                                #(Some(#indices) => staged.#indices.push((*id, #step_p21::tables::Holder::decode_record(record)?)),)*
                                 _ => return Err(Error::UnknownEntityName {
                                     entity_name: record.name.clone(),
                                     table: stringify!(#ident),
                                 }),
                             }
                         }
-                        EntityInstance::Complex { id, .. } => {
+                        EntityInstance::Complex { id, subsuper } => {
                             if !seen_ids.insert(*id) {
                                 return Err(Error::DuplicatedEntity(*id));
                             }
-                            return Err(Error::UnsupportedComplexEntity(*id));
+                            match dispatch.complex_slot(*id, subsuper, stringify!(#ident))? {
+                                #(#indices => staged.#indices.push((*id, #step_p21::tables::Holder::decode_complex(*id, subsuper)?)),)*
+                                _ => return Err(Error::UnsupportedComplexEntity(*id)),
+                            }
                         }
                     }
                 }
