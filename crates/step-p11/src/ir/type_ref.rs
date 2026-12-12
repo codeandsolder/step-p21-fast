@@ -1,108 +1,77 @@
 use super::{
-    Constraints, Legalize, SemanticError,
+    BoundValue, Constraints, Legalize, SemanticError,
     namespace::{Named, Namespace},
     scope::{Path, Scope, ScopeType},
 };
 use crate::ast;
 
+/// Resolved primitive domain, separate from the expression-bearing syntax.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct SimpleType(pub ast::SimpleType);
+pub enum SimpleType {
+    Number,
+    Real { precision: Option<BoundValue> },
+    Integer,
+    Logical,
+    Boolean,
+    String { width: Option<Width> },
+    Binary { width: Option<Width> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Width {
+    pub count: BoundValue,
+    pub fixed: bool,
+}
 
 impl Legalize for SimpleType {
     type Input = ast::SimpleType;
 
     fn legalize(
-        _ns: &Namespace,
+        ns: &Namespace,
         _ss: &Constraints,
-        _scope: &Scope,
+        scope: &Scope,
         input: &Self::Input,
     ) -> Result<Self, SemanticError> {
-        Ok(Self(*input))
+        let width = |spec: &ast::WidthSpec| -> Result<Width, SemanticError> {
+            Ok(Width {
+                count: positive_spec(ns, scope, &spec.width)?,
+                fixed: spec.fixed,
+            })
+        };
+        Ok(match input {
+            ast::SimpleType::Number => Self::Number,
+            ast::SimpleType::Real { precision } => Self::Real {
+                precision: precision
+                    .as_ref()
+                    .map(|expr| positive_spec(ns, scope, expr))
+                    .transpose()?,
+            },
+            ast::SimpleType::Integer => Self::Integer,
+            ast::SimpleType::Logical => Self::Logical,
+            ast::SimpleType::Boolen => Self::Boolean,
+            ast::SimpleType::String_ { width_spec } => Self::String {
+                width: width_spec.as_ref().map(width).transpose()?,
+            },
+            ast::SimpleType::Binary { width_spec } => Self::Binary {
+                width: width_spec.as_ref().map(width).transpose()?,
+            },
+        })
     }
 }
 
-/// A bound that can be checked statically, is unbounded, or requires EXPRESS
-/// evaluation.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum BoundValue {
-    Integer(i64),
-    Unbounded,
-    Dynamic(String),
-}
-
-impl BoundValue {
-    fn from_expression(expr: &ast::Expression) -> Result<Self, SemanticError> {
-        use ast::{BuiltInConstant, Expression, QualifiableFactor};
-        if matches!(expr, Expression::QualifiableFactor { factor: QualifiableFactor::BuiltInConstant(BuiltInConstant::Indeterminate), qualifiers } if qualifiers.is_empty())
-        {
-            Ok(Self::Unbounded)
-        } else if let Some(value) = integer_expression(expr)? {
-            i64::try_from(value)
-                .map(Self::Integer)
-                .map_err(|_| invalid_bound(expr))
-        } else {
-            Ok(Self::Dynamic(format!("{expr:?}")))
-        }
-    }
-}
-
-fn invalid_bound(expr: &ast::Expression) -> SemanticError {
-    SemanticError::UnsupportedConstruct {
-        context: "aggregate bound integer evaluation",
-        detail: format!("{expr:?}"),
-    }
-}
-
-fn integer_expression(
+fn positive_spec(
+    ns: &Namespace,
+    scope: &Scope,
     expr: &ast::Expression,
-) -> Result<Option<i128>, SemanticError> {
-    use ast::{BinaryOperator, Expression, Literal, UnaryOperator};
-    let checked = |value: Option<i128>| {
-        value.map(Some).ok_or_else(|| invalid_bound(expr))
-    };
-    match expr {
-        Expression::Literal(Literal::Integer(value)) => {
-            Ok(Some(i128::from(*value)))
-        }
-        Expression::Literal(_) => Err(invalid_bound(expr)),
-        Expression::Unary { op, arg } => {
-            let Some(value) = integer_expression(arg)? else {
-                return Ok(None);
-            };
-            match op {
-                UnaryOperator::Plus => Ok(Some(value)),
-                UnaryOperator::Minus => checked(value.checked_neg()),
-                UnaryOperator::Not => Err(invalid_bound(expr)),
-            }
-        }
-        Expression::Binary { op, arg1, arg2 }
-            if matches!(
-                op,
-                BinaryOperator::Add
-                    | BinaryOperator::Sub
-                    | BinaryOperator::Mul
-                    | BinaryOperator::Power
-            ) =>
-        {
-            let (Some(lhs), Some(rhs)) =
-                (integer_expression(arg1)?, integer_expression(arg2)?)
-            else {
-                return Ok(None);
-            };
-            match op {
-                BinaryOperator::Add => checked(lhs.checked_add(rhs)),
-                BinaryOperator::Sub => checked(lhs.checked_sub(rhs)),
-                BinaryOperator::Mul => checked(lhs.checked_mul(rhs)),
-                BinaryOperator::Power => checked(
-                    u32::try_from(rhs)
-                        .ok()
-                        .and_then(|power| lhs.checked_pow(power)),
-                ),
-                _ => Ok(None),
-            }
-        }
-        _ => Ok(None),
+) -> Result<BoundValue, SemanticError> {
+    let value = BoundValue::from_expression(ns, scope, expr)?;
+    if matches!(value, BoundValue::Unbounded | BoundValue::Integer(..=0)) {
+        return Err(SemanticError::UnsupportedConstruct {
+            context: "positive integer type specification",
+            detail: format!("{expr:?}"),
+        });
     }
+    Ok(value)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -111,13 +80,15 @@ pub struct Bound {
     pub upper: BoundValue,
 }
 
-impl TryFrom<&ast::Bound> for Bound {
-    type Error = SemanticError;
-
-    fn try_from(bound: &ast::Bound) -> Result<Self, Self::Error> {
+impl Bound {
+    fn legalize(
+        ns: &Namespace,
+        scope: &Scope,
+        bound: &ast::Bound,
+    ) -> Result<Self, SemanticError> {
         Ok(Self {
-            lower: BoundValue::from_expression(&bound.lower)?,
-            upper: BoundValue::from_expression(&bound.upper)?,
+            lower: BoundValue::from_expression(ns, scope, &bound.lower)?,
+            upper: BoundValue::from_expression(ns, scope, &bound.upper)?,
         })
     }
 }
@@ -296,7 +267,9 @@ impl Legalize for TypeRef {
     ) -> Result<Self, SemanticError> {
         use ast::Type::{Array, Bag, List, Named, Set, Simple};
         Ok(match ty {
-            Simple(ty) => Self::SimpleType(SimpleType(*ty)),
+            Simple(ty) => {
+                Self::SimpleType(SimpleType::legalize(ns, ss, scope, ty)?)
+            }
             Named(name) => {
                 let (path, _index) = ns.resolve(scope, name)?;
                 Self::from_path(ns, ss, &path)?
@@ -316,7 +289,10 @@ impl Legalize for TypeRef {
                     } => (AggregateKind::Array, *unique, *optional),
                     _ => unreachable!(),
                 };
-                let bound = bound.as_ref().map(Bound::try_from).transpose()?;
+                let bound = bound
+                    .as_ref()
+                    .map(|bound| Bound::legalize(ns, scope, bound))
+                    .transpose()?;
                 if let Some(bound) = &bound {
                     bound.validate(kind)?;
                 }
@@ -408,6 +384,94 @@ mod alias_cycle_tests {
                 }),
                 ..
             }
+        ));
+    }
+
+    #[test]
+    fn width_and_precision_expressions_reject_invalid_constants() {
+        for ty in [
+            "REAL(0)",
+            "REAL(-1)",
+            "REAL(?)",
+            "STRING(1.5)",
+            "BINARY(0)",
+            "STRING(2**128)",
+            "BINARY(4 DIV 0)",
+        ] {
+            let source = format!(
+                "SCHEMA s; ENTITY item; attr : {ty}; END_ENTITY; END_SCHEMA;"
+            );
+            let tree = SyntaxTree::parse(&source).unwrap();
+            assert!(IR::from_syntax_tree(&tree).is_err(), "{ty}");
+        }
+        let source = "SCHEMA s; CONSTANT a : INTEGER := b; b : INTEGER := a; END_CONSTANT; TYPE text = STRING(a); END_TYPE; END_SCHEMA;";
+        let tree = SyntaxTree::parse(source).unwrap();
+        assert!(matches!(
+            IR::from_syntax_tree(&tree),
+            Err(crate::ir::SemanticError::CyclicConstant(_))
+        ));
+    }
+
+    #[test]
+    fn constant_indeterminate_and_divisor_signed_remainders() {
+        use super::{Bound, BoundValue, TypeRef};
+        let source = "SCHEMA s; CONSTANT limit : INTEGER := ?; END_CONSTANT; ENTITY item; a : LIST [(-7 DIV 3)+3:limit] OF INTEGER; b : LIST [(-7 MOD 3):7 MOD -3 + 5] OF INTEGER; END_ENTITY; END_SCHEMA;";
+        let tree = SyntaxTree::parse(source).unwrap();
+        let ir = IR::from_syntax_tree(&tree).unwrap();
+        let attributes = &ir.schemas[0].entities[0].attributes;
+        assert!(matches!(
+            &attributes[0].ty,
+            TypeRef::Aggregate {
+                bound: Some(Bound {
+                    lower: BoundValue::Integer(0),
+                    upper: BoundValue::Unbounded
+                }),
+                ..
+            }
+        ));
+        assert!(matches!(
+            &attributes[1].ty,
+            TypeRef::Aggregate {
+                bound: Some(Bound {
+                    lower: BoundValue::Integer(2),
+                    upper: BoundValue::Integer(3)
+                }),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn attribute_visibility_controls_constant_folding_after_renaming() {
+        use super::{BoundValue, SimpleType, TypeRef, Width};
+        let source = r"SCHEMA s;
+          CONSTANT n : INTEGER := 3; END_CONSTANT;
+          ENTITY base; n : INTEGER; END_ENTITY;
+          ENTITY shadow SUBTYPE OF (base); text : STRING(n); END_ENTITY;
+          ENTITY renamed_branch SUBTYPE OF (base);
+            SELF\base.n RENAMED length_hint : INTEGER;
+            text : STRING(n);
+          END_ENTITY;
+        END_SCHEMA;";
+        let tree = SyntaxTree::parse(source).unwrap();
+        let ir = IR::from_syntax_tree(&tree).unwrap();
+        assert!(matches!(
+            &ir.schemas[0].entities[1].attributes[0].ty,
+            TypeRef::SimpleType(SimpleType::String {
+                width: Some(Width {
+                    count: BoundValue::Dynamic(_),
+                    ..
+                })
+            })
+        ));
+        assert!(matches!(
+            &ir.schemas[0].entities[2].attributes[0].ty,
+            TypeRef::SimpleType(SimpleType::String {
+                width: Some(Width {
+                    count: BoundValue::Integer(3),
+                    ..
+                })
+            })
         ));
     }
 

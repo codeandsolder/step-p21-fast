@@ -1,7 +1,7 @@
 //! Resolve redeclarations to the original explicit wire slot. The Part 21
 //! mapping always uses the original explicit declaration's type and position.
 use super::{
-    SemanticError,
+    Namespace, Scope, SemanticError,
     entity::{AttributeSlot, Entity},
 };
 use crate::ast::{self, AttributeDecl};
@@ -14,14 +14,20 @@ enum Origin {
     Inverse { entity: String, name: String },
 }
 
-#[derive(Default)]
-struct Visible {
+#[derive(Debug, Clone, Default)]
+pub(super) struct Visible {
     names: HashMap<String, HashSet<Origin>>,
     ancestors: HashSet<String>,
     derived: BTreeSet<AttributeSlot>,
 }
 
 impl Visible {
+    pub(super) fn contains(&self, name: &str) -> bool {
+        self.names
+            .get(name)
+            .is_some_and(|origins| !origins.is_empty())
+    }
+
     fn inherit(&mut self, parent: &Self, name: &str) {
         self.ancestors.insert(name.to_owned());
         self.ancestors.extend(parent.ancestors.iter().cloned());
@@ -190,17 +196,13 @@ fn has_redeclarations(entity: &ast::Entity) -> bool {
 
 /// The inheritance graph has already been checked for cycles and missing
 /// declarations. Visit parents before children, independent of source order.
-pub(super) fn apply(
+pub(super) fn resolve_all(
     schema: &ast::Schema,
-    entities: &mut [Entity],
-) -> Result<(), SemanticError> {
-    if !schema.entities.iter().any(has_redeclarations) {
-        return Ok(());
-    }
+) -> Result<HashMap<String, Visible>, SemanticError> {
     // Kahn traversal gives a linear-time ordering even for reverse-declared
     // deep hierarchies. Names and ancestor visibility are computed once.
-    let mut resolved = HashMap::with_capacity(entities.len());
-    let mut pending = HashMap::with_capacity(entities.len());
+    let mut resolved = HashMap::with_capacity(schema.entities.len());
+    let mut pending = HashMap::with_capacity(schema.entities.len());
     let mut children = HashMap::<&str, Vec<&ast::Entity>>::new();
     let mut ready = Vec::new();
     for entity in &schema.entities {
@@ -230,12 +232,25 @@ pub(super) fn apply(
             }
         }
     }
-    if resolved.len() != entities.len() {
+    if resolved.len() != schema.entities.len() {
         return Err(SemanticError::UnsupportedConstruct {
             context: "attribute mapping",
             detail: "unresolved inheritance graph".to_owned(),
         });
     }
+    Ok(resolved)
+}
+
+pub(super) fn apply(
+    ns: &Namespace,
+    scope: &Scope,
+    schema: &ast::Schema,
+    entities: &mut [Entity],
+) -> Result<(), SemanticError> {
+    if !schema.entities.iter().any(has_redeclarations) {
+        return Ok(());
+    }
+    let resolved = ns.attribute_layouts(scope)?;
     let mut derivable = HashSet::new();
     for entity in entities.iter_mut() {
         if let Some(visible) = resolved.get(&entity.name) {

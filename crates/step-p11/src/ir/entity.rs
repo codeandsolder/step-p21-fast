@@ -87,13 +87,14 @@ impl Legalize for Entity {
         entity: &ast::Entity,
     ) -> Result<Self, SemanticError> {
         let name = entity.name.clone();
+        let entity_scope = scope.entity(&name);
         let attributes = entity
             .attributes
             .iter()
             .filter(|attr| {
                 matches!(attr.name, ast::AttributeDecl::Reference(_))
             })
-            .map(|attr| EntityAttribute::legalize(ns, ss, scope, attr))
+            .map(|attr| EntityAttribute::legalize(ns, ss, &entity_scope, attr))
             .collect::<Result<Vec<_>, _>>()?;
 
         let supertypes = if let Some(supertypes) = &entity.subtype_of {

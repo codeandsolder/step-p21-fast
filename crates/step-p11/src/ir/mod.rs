@@ -174,6 +174,7 @@ mod complex_entity;
 mod constraints;
 mod entity;
 mod namespace;
+mod numeric_spec;
 mod schema;
 mod scope;
 mod type_decl;
@@ -183,6 +184,7 @@ pub use complex_entity::*;
 pub use constraints::*;
 pub use entity::*;
 pub use namespace::*;
+pub use numeric_spec::BoundValue;
 pub use schema::*;
 pub use scope::*;
 pub use type_decl::*;
@@ -192,7 +194,7 @@ use crate::ast::SyntaxTree;
 use thiserror::Error;
 
 /// Semantic errors
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, Error)]
 pub enum SemanticError {
     #[error("Not found the Type {name} referred in scope {scope}")]
     TypeNotFound { name: String, scope: Scope },
@@ -217,6 +219,9 @@ pub enum SemanticError {
 
     #[error("Enumeration {enumeration} declares {item} more than once")]
     DuplicateEnumerationItem { enumeration: String, item: String },
+
+    #[error("Cyclic constant expression: {0}")]
+    CyclicConstant(String),
 
     #[error("Cyclic type alias: {0}")]
     CyclicTypeAlias(Path),

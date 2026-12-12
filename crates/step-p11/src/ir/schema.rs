@@ -30,7 +30,7 @@ impl Legalize for Schema {
             .iter()
             .map(|entity| Entity::legalize(ns, ss, &here, entity))
             .collect::<Result<Vec<Entity>, _>>()?;
-        super::attribute_mapping::apply(schema, &mut entities)?;
+        super::attribute_mapping::apply(ns, &here, schema, &mut entities)?;
         let types = schema
             .types
             .iter()

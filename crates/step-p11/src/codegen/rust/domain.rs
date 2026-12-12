@@ -1,7 +1,4 @@
-use crate::{
-    ast::SimpleType,
-    ir::{AggregateKind, BoundValue, TypeDecl, TypeRef},
-};
+use crate::ir::{AggregateKind, BoundValue, SimpleType, TypeDecl, TypeRef};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
@@ -9,27 +6,36 @@ pub(super) fn domain_ident(name: &str) -> syn::Ident {
     format_ident!("__step_domain_{name}")
 }
 
-pub(super) fn simple_domain(ty: SimpleType, path: &syn::Path) -> TokenStream {
+pub(super) fn simple_domain(ty: &SimpleType, path: &syn::Path) -> TokenStream {
+    let domain = quote!(#path::tables::Domain);
     match ty {
-        SimpleType::String_ {
-            width_spec: Some(spec),
-        } => {
-            let width = spec.width;
-            let fixed = spec.fixed;
-            quote!(#path::tables::Domain::String { width: #width, fixed: #fixed })
-        }
-        SimpleType::Binary { width_spec } => {
-            let width = width_spec.map_or_else(
-                || quote!(None),
+        SimpleType::String { width } | SimpleType::Binary { width } => {
+            let (bound, fixed) = width.as_ref().map_or_else(
+                || (quote!(None), false),
                 |spec| {
-                    let width = spec.width;
-                    quote!(Some(#width))
+                    let bound = bound_tokens(&spec.count, path);
+                    (quote!(Some(#bound)), spec.fixed)
                 },
             );
-            let fixed = width_spec.is_some_and(|spec| spec.fixed);
-            quote!(#path::tables::Domain::Binary { width: #width, fixed: #fixed })
+            if matches!(ty, SimpleType::String { .. }) {
+                // Unconstrained STRING was already checked by the typed
+                // deserializer. Retain the compact descriptor in that case.
+                if width.is_none() {
+                    quote!(#domain::Unconstrained)
+                } else {
+                    quote!(#domain::String { width: #bound, fixed: #fixed })
+                }
+            } else {
+                quote!(#domain::Binary { width: #bound, fixed: #fixed })
+            }
         }
-        _ => quote!(#path::tables::Domain::Unconstrained),
+        SimpleType::Real {
+            precision: Some(precision),
+        } => {
+            let precision = bound_tokens(precision, path);
+            quote!(#domain::RealPrecision(#precision))
+        }
+        _ => quote!(#domain::Unconstrained),
     }
 }
 
@@ -45,7 +51,7 @@ fn bound_tokens(value: &BoundValue, path: &syn::Path) -> TokenStream {
 pub(super) fn domain_tokens(ty: &TypeRef, path: &syn::Path) -> TokenStream {
     let domain = quote!(#path::tables::Domain);
     match ty {
-        TypeRef::SimpleType(ty) => simple_domain(ty.0, path),
+        TypeRef::SimpleType(ty) => simple_domain(ty, path),
         TypeRef::Entity { .. } => quote!(#domain::Entity),
         TypeRef::Named { name, .. } => {
             let keyword = name.to_ascii_uppercase();
@@ -102,7 +108,7 @@ pub(super) fn declaration_domain(
 ) -> TokenStream {
     let domain = quote!(#path::tables::Domain);
     match decl {
-        TypeDecl::Simple(simple) => simple_domain(simple.ty.0, path),
+        TypeDecl::Simple(simple) => simple_domain(&simple.ty, path),
         TypeDecl::Rename(rename) => domain_tokens(&rename.ty, path),
         TypeDecl::Enumeration(enumeration) => {
             let keyword = enumeration.id.to_ascii_uppercase();

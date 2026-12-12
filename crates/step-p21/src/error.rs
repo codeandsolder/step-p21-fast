@@ -122,6 +122,17 @@ pub enum Error {
     #[error("Cannot evaluate dynamic EXPRESS aggregate bound: {0}")]
     DynamicAggregateBound(&'static str),
 
+    #[error("Cannot evaluate dynamic EXPRESS {kind}: {expression}")]
+    DynamicTypeSpec {
+        kind: &'static str,
+        expression: &'static str,
+    },
+
+    #[error(
+        "REAL requires {required} decimal digits of precision; f64 guarantees {supported}"
+    )]
+    UnsupportedRealPrecision { required: usize, supported: usize },
+
     #[error("Missing partial entity record {0}")]
     MissingEntityComponent(&'static str),
 

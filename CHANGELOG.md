@@ -1,5 +1,10 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Parse expression-based STRING/BINARY widths and REAL precision; resolve
+  arithmetic and schema constants with a shared checked numeric evaluator.
+  Resolve inherited attribute visibility before folding constants. Preserve
+  dynamic specifications and reject unsupported precision explicitly.
+
 - Normalize nested SELECT alternatives and entity subtype projections into
   a finite set of concrete wire identities, deduplicating diamonds and
   preserving explicitly named alias wrappers. The same closure drives domain

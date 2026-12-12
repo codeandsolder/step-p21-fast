@@ -29,12 +29,13 @@ pub enum AggregateKind {
 pub enum Domain {
     Unconstrained,
     Entity,
+    RealPrecision(BoundValue),
     String {
-        width: usize,
+        width: Option<BoundValue>,
         fixed: bool,
     },
     Binary {
-        width: Option<usize>,
+        width: Option<BoundValue>,
         fixed: bool,
     },
     Enumeration {
@@ -81,6 +82,8 @@ impl Domain {
                 };
                 let actual = binary.bit_len();
                 if let Some(width) = width
+                    .map(|width| positive_count(width, "BINARY width"))
+                    .transpose()?
                     && (actual > width || (fixed && actual != width))
                 {
                     return Err(Error::BinaryWidth {
@@ -115,7 +118,11 @@ impl Domain {
                     return Err(Error::DomainShape("string"));
                 };
                 let actual = string.chars().count();
-                if actual > width || (fixed && actual != width) {
+                if let Some(width) = width
+                    .map(|width| positive_count(width, "STRING width"))
+                    .transpose()?
+                    && (actual > width || (fixed && actual != width))
+                {
                     return Err(Error::StringWidth {
                         width,
                         fixed,
@@ -123,6 +130,24 @@ impl Domain {
                     });
                 }
                 Ok(key.then_some(ValueKey::String(string)))
+            }
+            Self::RealPrecision(precision) => {
+                let precision = positive_count(precision, "REAL precision")?;
+                // Part 21 does not encode the precision specification.
+                // This is a minimum capacity requirement on the receiver,
+                // not a constraint on the number of characters in a token.
+                let supported = f64::DIGITS as usize;
+                if precision > supported {
+                    return Err(Error::UnsupportedRealPrecision {
+                        required: precision,
+                        supported,
+                    });
+                }
+                if !matches!(value, Parameter::Integer(_) | Parameter::Real(_))
+                {
+                    return Err(Error::DomainShape("REAL"));
+                }
+                Ok(if key { ValueKey::untyped(value) } else { None })
             }
             Self::Aggregate {
                 kind,
@@ -173,6 +198,18 @@ impl Domain {
                 Ok(if key { ValueKey::untyped(value) } else { None })
             }
         }
+    }
+}
+
+fn positive_count(value: BoundValue, kind: &'static str) -> Result<usize> {
+    match value {
+        BoundValue::Integer(value) if value > 0 => {
+            usize::try_from(value).map_err(|_| Error::DomainShape(kind))
+        }
+        BoundValue::Dynamic(expression) => {
+            Err(Error::DynamicTypeSpec { kind, expression })
+        }
+        _ => Err(Error::DomainShape(kind)),
     }
 }
 
