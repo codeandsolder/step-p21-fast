@@ -131,10 +131,86 @@ fn malformed_records_report_context_and_rollback_the_section() {
 }
 
 #[test]
-fn unrelated_leaves_are_not_silently_discarded() {
-    let result: Result<Tables, _> =
-        "DATA; #1=(LEFT('left') RIGHT(.T.) ROOT(42)); ENDSEC;".parse();
-    assert!(matches!(result, Err(Error::UnsupportedComplexEntity(1))));
+fn multi_leaf_complex_instances_have_one_identity_and_all_leaf_projections() {
+    let source = "DATA; #1=(LEFT('left') RIGHT(.T.) ROOT(42)); ENDSEC;";
+    let table: Tables = source.parse().unwrap();
+    let complex = table.complex_instances().unwrap();
+    assert_eq!(complex.ids().collect::<Vec<_>>(), vec![1]);
+    let instance = complex.get(1).unwrap();
+    assert_eq!(instance.leaves(), &["LEFT", "RIGHT"]);
+    assert_eq!(instance.record().0.len(), 3);
+    assert!(table.root_holders().is_empty());
+    assert!(table.left_holders().is_empty());
+    assert!(table.right_holders().is_empty());
+    assert_eq!(
+        EntityTable::<LeftHolder>::get_holder(&table, 1)
+            .unwrap()
+            .unwrap()
+            .label,
+        "left"
+    );
+    assert!(
+        EntityTable::<RightHolder>::get_holder(&table, 1)
+            .unwrap()
+            .unwrap()
+            .flag
+    );
+    assert_eq!(
+        EntityTable::<RootAnyHolder>::entity_ids(&table).collect::<Vec<_>>(),
+        vec![1]
+    );
+    let matches =
+        EntityTable::<RootAnyHolder>::matching_holders(&table, 1).unwrap();
+    assert_eq!(
+        matches
+            .iter()
+            .map(|matched| matched.type_name)
+            .collect::<Vec<_>>(),
+        vec!["LEFT", "RIGHT"]
+    );
+    assert!(matches!(
+        EntityTable::<RootAnyHolder>::get_owned(&table, 1),
+        Err(Error::AmbiguousEntityProjection { id: 1, .. })
+    ));
+    assert_eq!(
+        EntityTable::<LeftHolder>::get_owned(&table, 1)
+            .unwrap()
+            .root,
+        Root { tag: 42 }
+    );
+}
+
+#[test]
+fn complex_identity_is_unique_across_sections_and_rolls_back() {
+    let mut table: Tables =
+        "DATA; #1=(LEFT('left') RIGHT(.T.) ROOT(42)); ENDSEC;"
+            .parse()
+            .unwrap();
+    for invalid in [
+        "#2=ROOT(4); #1=ROOT(5);",
+        "#2=ROOT(4); #1=(LEFT('other') RIGHT(.T.) ROOT(7));",
+        "#2=ROOT(4); #3=(LEFT(12) RIGHT(.T.) ROOT(7));",
+        "#2=ROOT(4); #3=(LEFT('other') RIGHT(.T.));",
+        "#2=ROOT(4); #3=(ROOT(7) CONSUMER(#1));",
+    ] {
+        let section = format!("DATA; {invalid} ENDSEC;").parse().unwrap();
+        assert!(table.append_data_section(&section).is_err(), "{invalid}");
+        assert!(table.root_holders().is_empty());
+        assert_eq!(
+            table.complex_instances().unwrap().ids().collect::<Vec<_>>(),
+            vec![1]
+        );
+    }
+    let valid =
+        "DATA; #2=ROOT(4); #3=(LEFT('other') RIGHT(.F.) ROOT(7)); ENDSEC;"
+            .parse()
+            .unwrap();
+    table.append_data_section(&valid).unwrap();
+    assert_eq!(table.root_holders().len(), 1);
+    let mut ids: Vec<_> =
+        EntityTable::<RootAnyHolder>::entity_ids(&table).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, vec![1, 2, 3]);
 }
 
 #[test]

@@ -15,6 +15,9 @@ pub struct Entity {
     /// List of constraints corresponding to `SUBTYPE_CONSTRAINTS`
     /// and `SUPERTYPE OF` declaration in EXPRESS schema
     pub constraints: Vec<TypeRef>,
+    pub subtypes: Vec<TypeRef>,
+    pub abstract_entity: bool,
+    pub total_over: Vec<Vec<Path>>,
 
     /// Full symbolic constraint; unlike the singleton projection above this
     /// retains simultaneous subtypes for external mapping.
@@ -102,12 +105,20 @@ impl Legalize for Entity {
             .iter()
             .map(|path| TypeRef::from_path(ns, ss, path))
             .collect::<Result<Vec<_>, _>>()?;
+        let subtypes = ss
+            .direct_subtypes(&path)
+            .iter()
+            .map(|subtype| TypeRef::from_path(ns, ss, subtype))
+            .collect::<Result<Vec<_>, _>>()?;
         let subtype_constraint = ss.expression(&path).cloned();
 
         Ok(Self {
             name,
             attributes,
             constraints,
+            subtypes,
+            abstract_entity: ss.is_abstract(&path),
+            total_over: ss.total_over(&path).to_vec(),
             subtype_constraint,
             supertypes,
         })

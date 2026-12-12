@@ -9,13 +9,13 @@ use quote::quote;
 struct Input {
     name: String,
     table: syn::Path,
+    field: Option<syn::Member>,
     ident: syn::Ident,
     holder_ident: syn::Ident,
     holder_visitor_ident: syn::Ident,
     variants: Vec<syn::Ident>,
     variant_names: Vec<String>,
     variant_exprs: Vec<TokenStream2>,
-    variant_into_exprs: Vec<TokenStream2>,
     holder_types: Vec<syn::Type>,
     holder_exprs: Vec<TokenStream2>,
     place_holders: Vec<bool>,
@@ -43,7 +43,6 @@ impl Input {
         let mut holder_exprs = Vec::new();
         let mut holder_types = Vec::new();
         let mut variant_exprs = Vec::new();
-        let mut variant_into_exprs = Vec::new();
         let mut place_holders = Vec::new();
         for var in &e.variants {
             let HolderAttr { mapping, name, .. } =
@@ -83,8 +82,6 @@ impl Input {
                         holder_exprs
                             .push(quote! { Box::new(sub.into_owned_with(table, _resolution)?) });
                         variant_exprs.push(quote! { Box::new(owned) });
-                        variant_into_exprs
-                            .push(quote! { Box::new(owned.into()) });
                     } else {
                         return Err(syn::Error::new_spanned(
                             &f.ty,
@@ -93,7 +90,7 @@ impl Input {
                     }
                 } else {
                     variant_exprs.push(quote! { owned });
-                    variant_into_exprs.push(quote! { owned.into() });
+
                     if place_holder {
                         // *Any case
                         holder_types.push(ty.into_holder()?.into());
@@ -112,13 +109,13 @@ impl Input {
         Ok(Self {
             name,
             table,
+            field: attr.field.clone(),
             ident: ident.clone(),
             holder_ident,
             holder_visitor_ident,
             variants,
             variant_names,
             variant_exprs,
-            variant_into_exprs,
             holder_types,
             holder_exprs,
             place_holders,
@@ -256,12 +253,12 @@ impl Input {
         paths: &CratePaths,
     ) -> syn::Result<TokenStream2> {
         let Self {
-            ident,
             holder_ident,
             variants,
             holder_types,
             table,
-            variant_into_exprs,
+            field,
+            variant_exprs,
             place_holders,
             ..
         } = self;
@@ -273,7 +270,7 @@ impl Input {
         for (((var, holder), expr), place_holder) in variants
             .iter()
             .zip(holder_types)
-            .zip(variant_into_exprs)
+            .zip(variant_exprs)
             .zip(place_holders)
         {
             if *place_holder {
@@ -286,34 +283,64 @@ impl Input {
                 }
             }
         }
-
-        let ids = if holders.is_empty() {
+        let own_match = field.as_ref().map(|member| quote! {
+            if let Some(holder) = self.#member.get(&entity_id) {
+                return Ok(vec![#step_p21::tables::HolderMatch {
+                    type_name: <#holder_ident as #step_p21::tables::Holder>::name(),
+                    holder: ::std::borrow::Cow::Borrowed(holder),
+                }]);
+            }
+        });
+        let own_ids = field
+            .as_ref()
+            .map(|member| quote!(self.#member.keys().copied(),));
+        let ids = if holders.is_empty() && field.is_none() {
             quote!(Box::new(::std::iter::empty()))
         } else {
             quote! {
                 {
                     use #itertools::Itertools as _;
                     Box::new(#itertools::chain![
+                        #own_ids
                         #(#step_p21::tables::EntityTable::<#holders>::entity_ids(self),)*
                     ].unique())
                 }
             }
         };
+        let collect = if holders.is_empty() {
+            quote!(Ok(Vec::new()))
+        } else {
+            quote! {
+                let mut matches = Vec::new();
+                let mut seen = ::std::collections::HashSet::new();
+                #(
+                    for matched in #step_p21::tables::EntityTable::<#holders>::matching_holders(self, entity_id)? {
+                        if seen.insert(matched.type_name) {
+                            let owned = matched.holder.into_owned();
+                            matches.push(#step_p21::tables::HolderMatch {
+                                type_name: matched.type_name,
+                                holder: ::std::borrow::Cow::Owned(#holder_ident::#vars(#exprs)),
+                            });
+                        }
+                    }
+                )*
+                Ok(matches)
+            }
+        };
         Ok(quote! {
             impl #step_p21::tables::EntityTable<#holder_ident> for #table {
-                fn resolve_entity(&self, entity_id: u64, context: &mut #step_p21::tables::ResolutionContext) -> #step_p21::error::Result<Option<#ident>> {
-                    #(
-                    if let Some(owned) = #step_p21::tables::EntityTable::<#holders>::resolve_entity(self, entity_id, context)? {
-                        return Ok(Some(#ident::#vars(#exprs)));
-                    }
-                    )*
-                    Ok(None)
+                fn get_holder(&self, entity_id: u64) -> #step_p21::error::Result<Option<::std::borrow::Cow<'_, #holder_ident>>> {
+                    #step_p21::tables::unique_projection(entity_id, #step_p21::tables::EntityTable::<#holder_ident>::matching_holders(self, entity_id)?)
+                }
+                fn matching_holders(&self, entity_id: u64) -> #step_p21::error::Result<Vec<#step_p21::tables::HolderMatch<'_, #holder_ident>>> {
+                    #own_match
+                    #collect
                 }
                 fn entity_ids(&self) -> Box<dyn Iterator<Item = u64> + '_> {
                     #ids
                 }
             }
-        }) // quote!
+        })
     }
 }
 

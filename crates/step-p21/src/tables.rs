@@ -111,13 +111,22 @@ use serde::{
     de::{self, IntoDeserializer, VariantAccess},
 };
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     fmt,
     marker::PhantomData,
 };
 
+mod complex_instances;
 mod entity_mapping;
-pub use entity_mapping::{EntityHolder, EntityLayout, EntityParts};
+mod subtype_constraint;
+pub use complex_instances::{
+    ComplexInstance, ComplexInstances, ComplexPlan, ComplexSlot,
+};
+pub use entity_mapping::{
+    EntityHolder, EntityLayout, EntityParts, InternalValidation,
+};
+pub use subtype_constraint::SubtypeConstraint;
 
 /// Trait for resolving a reference through entity id
 pub trait IntoOwned: Clone + 'static {
@@ -213,6 +222,17 @@ pub trait Holder: IntoOwned {
     {
         Err(Error::UnsupportedComplexEntity(id))
     }
+    /// Decode one leaf projection of an already schema-validated complex
+    /// instance.
+    ///
+    /// # Errors
+    /// Returns an error if the requested projection cannot be hydrated.
+    fn decode_projection(id: u64, _record: &SubSuperRecord) -> Result<Self>
+    where
+        Self: de::DeserializeOwned,
+    {
+        Err(Error::UnsupportedComplexEntity(id))
+    }
 }
 
 pub trait WithVisitor {
@@ -220,20 +240,50 @@ pub trait WithVisitor {
     fn visitor_new() -> Self::Visitor;
 }
 
-/// Trait for tables which pulls an entity (`T`) from an entity id (`u64`)
+/// A nonrecursive view of one concrete type of a logical entity instance.
+#[derive(Debug)]
+pub struct HolderMatch<'table, T: Holder> {
+    pub type_name: &'static str,
+    pub holder: Cow<'table, T>,
+}
+
+/// Typed access to a graph. Holder access never follows entity references.
 pub trait EntityTable<T: Holder<Table = Self>> {
-    /// Get owned entity from table
+    /// Find a single typed projection, borrowing concrete stored holders.
     ///
     /// # Errors
-    /// Returns an error when a referenced entity is missing or cannot be
-    /// converted to its owned representation.
+    /// Returns an error if a projection cannot be hydrated, or multiple
+    /// independent concrete types match a polymorphic query.
+    fn get_holder(&self, entity_id: u64) -> Result<Option<Cow<'_, T>>>;
+
+    /// All distinct concrete leaf projections matching the requested type.
+    ///
+    /// # Errors
+    /// Returns an error if a matching projection cannot be hydrated.
+    fn matching_holders(
+        &self,
+        entity_id: u64,
+    ) -> Result<Vec<HolderMatch<'_, T>>> {
+        Ok(self
+            .get_holder(entity_id)?
+            .into_iter()
+            .map(|holder| HolderMatch {
+                type_name: T::name(),
+                holder,
+            })
+            .collect())
+    }
+
+    /// Materialize a single owned value, following references.
+    ///
+    /// # Errors
+    /// Returns an error for missing, ambiguous or cyclic references.
     fn get_owned(&self, entity_id: u64) -> Result<T::Owned> {
         self.resolve_entity(entity_id, &mut ResolutionContext::default())?
             .ok_or(Error::UnknownEntity(entity_id))
     }
 
-    /// Resolve an entity using the active traversal. A missing ID in this
-    /// particular table is distinct from a failure while decoding a match.
+    /// Resolve within a single traversal.
     ///
     /// # Errors
     /// Returns an error if an existing entity cannot be resolved.
@@ -241,18 +291,46 @@ pub trait EntityTable<T: Holder<Table = Self>> {
         &self,
         entity_id: u64,
         context: &mut ResolutionContext,
-    ) -> Result<Option<T::Owned>>;
+    ) -> Result<Option<T::Owned>> {
+        let Some(holder) = self.get_holder(entity_id)? else {
+            return Ok(None);
+        };
+        context
+            .resolve(entity_id, |context| {
+                holder.into_owned().into_owned_with(self, context)
+            })
+            .map(Some)
+    }
 
-    /// Iterate over the distinct instance IDs represented by this type.
+    /// Iterate over distinct instance IDs represented by this type.
     fn entity_ids(&self) -> Box<dyn Iterator<Item = u64> + '_>;
 
-    /// Get each owned entity exactly once, with the same variant selection
-    /// as an individual lookup. Concrete tables may iterate their map directly.
+    /// Get each owned entity exactly once, with lookup's projection semantics.
     fn owned_iter<'table>(
         &'table self,
     ) -> Box<dyn Iterator<Item = Result<T::Owned>> + 'table> {
         Box::new(self.entity_ids().map(|id| self.get_owned(id)))
     }
+}
+
+/// Pick a unique concrete projection; never silently discard another leaf.
+///
+/// # Errors
+/// Returns an error when the requested entity has multiple matching leaves.
+pub fn unique_projection<T: Holder>(
+    id: u64,
+    mut matches: Vec<HolderMatch<'_, T>>,
+) -> Result<Option<Cow<'_, T>>> {
+    if matches.len() > 1 {
+        return Err(Error::AmbiguousEntityProjection {
+            id,
+            types: matches
+                .into_iter()
+                .map(|matched| matched.type_name)
+                .collect(),
+        });
+    }
+    Ok(matches.pop().map(|matched| matched.holder))
 }
 
 /// Keyword-to-storage dispatch shared by named and positional tables.
@@ -295,47 +373,73 @@ impl TableDispatch {
         self.slots.get(keyword).map(|(index, _)| *index)
     }
 
-    /// Select a single concrete entity whose complete inheritance layout
-    /// matches the externally mapped component names.
+    /// Validate the complete component set and select its maximal concrete
+    /// types.
     ///
     /// # Errors
-    /// Returns an error for unknown or duplicate components, or an instance
-    /// requiring multiple independent leaf entity types.
-    pub fn complex_slot(
+    /// Returns an error for unknown, duplicate, missing, or incompatible
+    /// components.
+    pub fn complex_plan(
         &self,
         id: u64,
         record: &SubSuperRecord,
         table: &'static str,
-    ) -> Result<usize> {
-        let mut names = HashSet::with_capacity(record.0.len());
+    ) -> Result<ComplexPlan> {
+        let mut layouts = HashMap::with_capacity(record.0.len());
+        let mut indices = HashMap::with_capacity(record.0.len());
         for component in &record.0 {
-            if !self.slots.contains_key(component.name.as_str()) {
+            let Some(&(index, layout)) =
+                self.slots.get(component.name.as_str())
+            else {
                 return Err(Error::UnknownEntityName {
                     entity_name: component.name.clone(),
                     table,
                 });
-            }
-            if !names.insert(component.name.as_str()) {
+            };
+            let Some(layout) = layout else {
+                return Err(Error::UnsupportedComplexEntity(id));
+            };
+            if layouts.insert(layout.name, layout).is_some() {
                 return Err(Error::DuplicateEntityComponent(
                     component.name.clone(),
                 ));
             }
+            indices.insert(layout.name, index);
         }
-        let mut selected = None;
-        for &name in &names {
-            let Some((index, Some(layout))) = self.slots.get(name) else {
-                continue;
-            };
-            if layout.matches(&names) && selected.replace(*index).is_some() {
-                return Err(Error::UnsupportedComplexEntity(id));
+        let mut parents = HashSet::new();
+        for layout in layouts.values() {
+            for parent in layout.parents {
+                if !layouts.contains_key(parent.name) {
+                    return Err(Error::MissingEntityComponent(parent.name));
+                }
+                parents.insert(parent.name);
             }
         }
-        selected.ok_or(Error::UnsupportedComplexEntity(id))
+        EntityLayout::validate(&layouts)?;
+        let mut leaves: Vec<_> = layouts
+            .keys()
+            .filter(|name| !parents.contains(*name))
+            .map(|&name| ComplexSlot {
+                index: indices[name],
+                name,
+            })
+            .collect();
+        leaves.sort_unstable_by_key(|slot| slot.name);
+        if leaves.is_empty() || !EntityLayout::connected(&layouts) {
+            return Err(Error::InvalidComplexEntity(id));
+        }
+        Ok(ComplexPlan { leaves })
     }
 }
 
 /// Create Table from [`DataSection`]
 pub trait TableInit: Default {
+    /// Canonical storage for externally mapped multi-leaf instances.
+    #[must_use = "the returned store provides complex instance identity"]
+    fn complex_instances(&self) -> Option<&ComplexInstances> {
+        None
+    }
+
     /// Append a DATA section atomically, leaving the table unchanged on error.
     ///
     /// # Errors
@@ -366,43 +470,49 @@ pub trait TableInit: Default {
     }
 }
 
+/// Access a concrete holder without recursively expanding the reference graph.
 ///
 /// # Errors
-/// Returns an error when a referenced entity is missing or cannot be converted
-/// to its owned representation.
-pub fn resolve_entity<T, Table>(
-    table: &Table,
-    map: &HashMap<u64, T, impl std::hash::BuildHasher>,
-    entity_id: u64,
-    context: &mut ResolutionContext,
-) -> Result<Option<T::Owned>>
-where
-    T: Holder<Table = Table>,
-    Table: EntityTable<T>,
-{
-    let Some(holder) = map.get(&entity_id) else {
-        return Ok(None);
-    };
-    context
-        .resolve(entity_id, |context| {
-            holder.clone().into_owned_with(table, context)
+/// Returns an error when a matching complex projection cannot be decoded.
+pub fn find_holder<'table, T: Holder + de::DeserializeOwned>(
+    map: &'table HashMap<u64, T, impl std::hash::BuildHasher>,
+    complex: Option<&'table ComplexInstances>,
+    id: u64,
+) -> Result<Option<Cow<'table, T>>> {
+    if let Some(holder) = map.get(&id) {
+        return Ok(Some(Cow::Borrowed(holder)));
+    }
+    complex
+        .and_then(|store| store.get(id))
+        .filter(|instance| instance.has_leaf(T::name()))
+        .map(|instance| {
+            T::decode_projection(id, instance.record()).map(Cow::Owned)
         })
-        .map(Some)
+        .transpose()
 }
 
-pub fn owned_iter<'table, T, Table>(
-    table: &'table Table,
+/// Enumerate concrete map entries and matching complex instance IDs.
+pub fn concrete_ids<'table, T: Holder>(
     map: &'table HashMap<u64, T, impl std::hash::BuildHasher>,
-) -> Box<dyn Iterator<Item = Result<T::Owned>> + 'table>
-where
-    T: Holder<Table = Table>,
-    Table: EntityTable<T>,
-{
-    Box::new(map.iter().map(move |(&id, holder)| {
-        ResolutionContext::default().resolve(id, |context| {
-            holder.clone().into_owned_with(table, context)
-        })
-    }))
+    complex: Option<&'table ComplexInstances>,
+) -> impl Iterator<Item = u64> + 'table {
+    map.keys().copied().chain(
+        complex
+            .into_iter()
+            .flat_map(|store| store.leaf_ids(T::name())),
+    )
+}
+
+/// Validate a typed leaf projection during atomic ingestion.
+///
+/// # Errors
+/// Returns an error if the typed leaf's attributes cannot be hydrated.
+pub fn validate_projection<T: Holder + de::DeserializeOwned>(
+    _map: &HashMap<u64, T, impl std::hash::BuildHasher>,
+    id: u64,
+    record: &SubSuperRecord,
+) -> Result<()> {
+    T::decode_projection(id, record).map(drop)
 }
 
 /// Helper function to implement `TableInit` trait
@@ -459,6 +569,39 @@ where
                 reference => Err(Error::UnsupportedReference(reference)),
             },
             Self::Owned(a) => a.into_owned_with(table, context),
+        }
+    }
+}
+
+impl<T: Holder> PlaceHolder<T>
+where
+    T::Table: EntityTable<T>,
+{
+    /// Resolve this edge without expanding the referenced entity's own edges.
+    ///
+    /// # Errors
+    /// Returns an error for a missing or unsupported reference or malformed
+    /// projection.
+    pub fn resolve_holders<'table>(
+        &'table self,
+        table: &'table T::Table,
+    ) -> Result<Vec<HolderMatch<'table, T>>> {
+        match self {
+            Self::Owned(holder) => Ok(vec![HolderMatch {
+                type_name: T::name(),
+                holder: Cow::Borrowed(holder),
+            }]),
+            Self::Ref(Name::Entity(id)) => {
+                let matches = table.matching_holders(*id)?;
+                if matches.is_empty() {
+                    Err(Error::UnknownEntity(*id))
+                } else {
+                    Ok(matches)
+                }
+            }
+            Self::Ref(reference) => {
+                Err(Error::UnsupportedReference(reference.clone()))
+            }
         }
     }
 }

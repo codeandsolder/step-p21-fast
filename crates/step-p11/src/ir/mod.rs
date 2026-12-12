@@ -222,6 +222,11 @@ pub enum SemanticError {
 
     #[error("Duplicate supertype {supertype} in {entity}")]
     DuplicateSupertype { entity: Path, supertype: Path },
+
+    #[error(
+        "Constraint for {supertype} refers to {subtype}, which is not a direct subtype"
+    )]
+    InvalidConstraintSubtype { supertype: Path, subtype: Path },
 }
 
 /// Legalize partial AST input into corresponding intermediate representation

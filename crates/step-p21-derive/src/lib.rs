@@ -68,7 +68,7 @@ use table_init::derive_table_init;
 ///     pub a: A,
 /// }
 /// ```
-#[proc_macro_derive(TableInit)]
+#[proc_macro_derive(TableInit, attributes(table_init))]
 pub fn derive_table_init_entry(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);
     finish(

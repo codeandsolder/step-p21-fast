@@ -74,11 +74,11 @@ impl<'a> Equality<'a> {
                     &mut rejected,
                 );
             }
-            if entity.subtype_constraint.is_some() {
+            if !entity.subtypes.is_empty() {
                 let any = Declaration::Any(&entity.name);
                 declarations.insert(any);
                 dependencies.entry(declaration).or_default().push(any);
-                for constraint in &entity.constraints {
+                for constraint in &entity.subtypes {
                     record_dependency(
                         any,
                         constraint,

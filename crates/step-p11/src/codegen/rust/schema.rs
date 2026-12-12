@@ -39,6 +39,7 @@ impl Schema {
     pub fn to_token_stream(&self, prefix: CratePrefix) -> TokenStream {
         let name = format_ident!("{}", self.name);
         let equality = Equality::new(self);
+        let step_p21_path = prefix.as_path();
         let entities = &self.entities;
         let mut declarations = TokenStream::new();
         for ty in &self.types {
@@ -52,16 +53,9 @@ impl Schema {
                 &mut declarations,
                 equality.supports(Declaration::Entity(&entity.name)),
                 equality.supports(Declaration::Any(&entity.name)),
+                &step_p21_path,
             );
         }
-        let table_eq = (entities
-            .iter()
-            .all(|e| equality.supports(Declaration::Entity(&e.name)))
-            && self
-                .types
-                .iter()
-                .all(|t| equality.supports(Declaration::Type(t.id()))))
-        .then(|| quote! { #[derive(Eq)] });
         let type_decls = self
             .types
             .iter()
@@ -90,16 +84,15 @@ impl Schema {
             .chain(type_decls.map(|e| format_ident!("{}_holders", e.id())))
             .collect();
 
-        let step_p21_path = prefix.as_path();
-
         quote! {
             pub mod #name {
                 use #step_p21_path::{as_holder, Holder, TableInit, primitive::*, derive_more::{AsMut, AsRef, Deref, DerefMut, From, Into}};
                 use std::collections::HashMap;
 
                 #[derive(Debug, Clone, PartialEq, Default, TableInit)]
-                #table_eq
                 pub struct Tables {
+                    #[table_init(complex)]
+                    __complex_instances: #step_p21_path::tables::ComplexInstances,
                     #(
                     #holder_name: HashMap<u64, as_holder!(#entity_types)>,
                     )*

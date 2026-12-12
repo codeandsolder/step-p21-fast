@@ -76,6 +76,23 @@ pub enum Error {
     #[error("Expected a list of entity attributes for {0}")]
     ExpectedEntityAttributes(String),
 
+    #[error("Entity #{id} has multiple matching concrete types: {types:?}")]
+    AmbiguousEntityProjection { id: u64, types: Vec<&'static str> },
+
+    #[error("Abstract entity {0} cannot be instantiated without a subtype")]
+    AbstractEntity(&'static str),
+
+    #[error("Subtype constraint for {entity} rejects {types:?}")]
+    InvalidSubtypeCombination {
+        entity: &'static str,
+        types: Vec<&'static str>,
+    },
+
+    #[error(
+        "Complex entity #{0} is missing a required ancestor or contains a non-entity component"
+    )]
+    InvalidComplexEntity(u64),
+
     #[error("Complex entity #{0} cannot be represented by this typed table")]
     UnsupportedComplexEntity(u64),
 }

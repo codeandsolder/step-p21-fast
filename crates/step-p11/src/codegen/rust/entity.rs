@@ -1,4 +1,4 @@
-use crate::ir::{Entity, EntityAttribute, TypeRef};
+use crate::ir::{ConstraintExpr, Entity, EntityAttribute, TypeRef};
 
 use check_keyword::CheckKeyword;
 use inflector::Inflector;
@@ -97,7 +97,7 @@ impl Entity {
             vec![format_ident!("{}", self.name.to_pascal_case())];
         let mut wire_names = vec![self.name.to_ascii_uppercase()];
 
-        for ty in &self.constraints {
+        for ty in &self.subtypes {
             match ty {
                 TypeRef::Entity {
                     name, is_supertype, ..
@@ -147,7 +147,7 @@ impl Entity {
             }
         });
 
-        for ty in &self.constraints {
+        for ty in &self.subtypes {
             if let TypeRef::Entity { name, .. } = ty {
                 let name = format_ident!("{}", name.to_pascal_case());
                 tokens.append_all(quote! {
@@ -168,7 +168,7 @@ impl Entity {
         let name = self.name_ident();
 
         let constraints = self
-            .constraints
+            .subtypes
             .iter()
             .map(|ty| match ty {
                 TypeRef::Entity { name, .. } => {
@@ -264,17 +264,57 @@ impl Entity {
     }
 }
 
+fn constraint_tokens(
+    rule: &ConstraintExpr,
+    step_p21_path: &syn::Path,
+) -> TokenStream {
+    let path = quote!(#step_p21_path::tables::SubtypeConstraint);
+    match rule {
+        ConstraintExpr::Reference(entity) => {
+            let name = entity.name.to_ascii_uppercase();
+            quote!(#path::Reference(#name))
+        }
+        ConstraintExpr::And(children)
+        | ConstraintExpr::AndOr(children)
+        | ConstraintExpr::OneOf(children) => {
+            let variant = match rule {
+                ConstraintExpr::And(_) => format_ident!("And"),
+                ConstraintExpr::AndOr(_) => format_ident!("AndOr"),
+                _ => format_ident!("OneOf"),
+            };
+            let children = children
+                .iter()
+                .map(|child| constraint_tokens(child, step_p21_path));
+            quote!(#path::#variant(&[#(#children),*]))
+        }
+    }
+}
+
 impl Entity {
     pub(super) fn emit(
         &self,
         tokens: &mut TokenStream,
         supports_eq: bool,
         any_eq: bool,
+        step_p21_path: &syn::Path,
     ) {
         let eq = supports_eq.then(|| quote! { #[derive(Eq)] #[holder(eq)] });
         let name = self.name_ident();
         let field_name = self.field_ident();
         let wire_name = self.name.to_ascii_uppercase();
+        let entity_kind = if self.abstract_entity {
+            quote!(#[holder(abstract_entity)])
+        } else {
+            quote!(#[holder(entity)])
+        };
+        let constraint = self.subtype_constraint.as_ref().map(|rule| {
+            let rule = constraint_tokens(rule, step_p21_path);
+            quote!(#[holder(subtype_constraint = #rule)])
+        });
+        let total_over = self.total_over.iter().map(|group| {
+            let names = group.iter().map(|path| path.name.to_ascii_uppercase());
+            quote!(#[holder(total_over = &[#(#names),*])])
+        });
 
         // Each component of struct is called "field" in Rust,
         // and "attribute" refers other items
@@ -294,7 +334,9 @@ impl Entity {
             #eq
             #[holder(table = Tables)]
             #[holder(field = #field_name)]
-            #[holder(entity)]
+            #entity_kind
+            #constraint
+            #(#total_over)*
             #[holder(name = #wire_name)]
             #[holder(generate_deserialize)]
             pub struct #name {
@@ -304,7 +346,7 @@ impl Entity {
         });
 
         // Generate `Any` enum if this entity is a supertype of other entities
-        if self.subtype_constraint.is_some() {
+        if !self.subtypes.is_empty() {
             self.generate_any_enum(tokens, any_eq);
             // Generate `impl Into<XxxAny> for Yyy` for self and all constraints
             self.generate_into_any(tokens);

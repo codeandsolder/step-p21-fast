@@ -110,6 +110,7 @@ impl Select {
         let eq = supports_eq.then(|| quote! { #[derive(Eq)] #[holder(eq)] });
         let id = format_ident!("{}", &self.id.to_pascal_case());
         let wire_name = self.id.to_ascii_uppercase();
+        let field = format_ident!("{}", self.id.as_str().into_safe());
         let mut entries = Vec::new();
         let mut wire_names = Vec::new();
         let mut entry_types = Vec::new();
@@ -156,6 +157,7 @@ impl Select {
             #[derive(Debug, Clone, PartialEq, Holder)]
             #eq
             #[holder(table = Tables)]
+            #[holder(field = #field)]
             #[holder(name = #wire_name)]
             #[holder(generate_deserialize)]
             pub enum #id {

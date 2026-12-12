@@ -86,3 +86,30 @@ fn select_preserves_the_error_from_a_matching_entity() {
         Err(Error::UnknownEntity(2))
     ));
 }
+
+#[test]
+fn nonrecursive_holder_access_preserves_shared_edges_and_cycles() {
+    use std::borrow::Cow;
+    let graph: Graph = "DATA; #1=NODE((#2,#2)); #2=NODE((#1)); ENDSEC;"
+        .parse()
+        .unwrap();
+    let holder = EntityTable::<NodeHolder>::get_holder(&graph, 1)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(holder, Cow::Borrowed(_)));
+    let first = &holder.children[0];
+    let second = &holder.children[1];
+    let projections = first.resolve_holders(&graph).unwrap();
+    assert_eq!(projections.len(), 1);
+    assert_eq!(projections[0].type_name, "NODE");
+    let ChoiceHolder::Node(node) = projections[0].holder.as_ref() else {
+        panic!("expected node")
+    };
+    assert_eq!(node.children, vec![step_p21::ast::Name::Entity(1).into()]);
+    assert_eq!(first, second);
+    let loop_back = node.children[0].resolve_holders(&graph).unwrap();
+    let ChoiceHolder::Node(node) = loop_back[0].holder.as_ref() else {
+        panic!("expected node")
+    };
+    assert_eq!(node.children.len(), 2);
+}
