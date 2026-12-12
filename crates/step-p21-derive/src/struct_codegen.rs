@@ -252,6 +252,31 @@ fn holder_deserialization(
     }
 }
 
+fn lower_fields(
+    shape: &RecordShape<'_>,
+    bindings: &[syn::Ident],
+    table_arg: &syn::Ident,
+    context_arg: &syn::Ident,
+    paths: &CratePaths,
+) -> syn::Result<Vec<LoweredField>> {
+    shape
+        .fields()
+        .iter()
+        .zip(bindings)
+        .enumerate()
+        .map(|(i, (field, binding))| {
+            let value = match shape {
+                RecordShape::Named(_) => quote!(#binding),
+                RecordShape::Positional(_) => {
+                    let index = syn::Index::from(i);
+                    quote!(self.#index)
+                }
+            };
+            lower_field(field, &value, table_arg, context_arg, paths)
+        })
+        .collect::<syn::Result<Vec<_>>>()
+}
+
 pub fn derive_holder(
     ident: &syn::Ident,
     st: &syn::DataStruct,
@@ -265,22 +290,8 @@ pub fn derive_holder(
     })?;
     let table_arg = holder_codegen::table_arg();
     let context_arg = holder_codegen::context_arg();
-    let fields = shape
-        .fields()
-        .iter()
-        .zip(&bindings)
-        .enumerate()
-        .map(|(i, (field, binding))| {
-            let value = match shape {
-                RecordShape::Named(_) => quote!(#binding),
-                RecordShape::Positional(_) => {
-                    let index = syn::Index::from(i);
-                    quote!(self.#index)
-                }
-            };
-            lower_field(field, &value, &table_arg, &context_arg, paths)
-        })
-        .collect::<syn::Result<Vec<_>>>()?;
+    let fields =
+        lower_fields(&shape, &bindings, &table_arg, &context_arg, paths)?;
     let holder_ident = as_holder_ident(ident);
     let name = attr
         .name
