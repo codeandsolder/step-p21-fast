@@ -26,6 +26,10 @@ use bit_values::*;
 
 #[test]
 fn binary_roundtrips_all_padding_positions_and_leading_zero_bits() {
+    #[derive(Serialize)]
+    struct Example<'a> {
+        bits: &'a Binary,
+    }
     for (wire, bits, bytes) in [
         (r#""0""#, 0, &[][..]),
         (r#""31""#, 1, &[1][..]),
@@ -41,10 +45,6 @@ fn binary_roundtrips_all_padding_positions_and_leading_zero_bits() {
         let value = Binary::deserialize(&parameter).unwrap();
         assert_eq!(value, Binary::new(bits, bytes.to_vec()).unwrap());
         assert_eq!(value.to_string(), wire);
-        #[derive(Serialize)]
-        struct Example<'a> {
-            bits: &'a Binary,
-        }
         let record = to_record(&Example { bits: &value }).unwrap();
         assert_eq!(record.parameter, Parameter::List(vec![parameter]));
     }
