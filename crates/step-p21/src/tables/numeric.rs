@@ -299,6 +299,16 @@ pub enum NumericInstruction {
 }
 
 pub(super) trait NumericContext {
+    fn reference(&self, _domain: super::Domain, _name: &crate::ast::Name) {}
+
+    fn restricted_reference(
+        &self,
+        _original: super::Domain,
+        _narrowed: super::Domain,
+        _name: &crate::ast::Name,
+    ) {
+    }
+
     fn read(
         &self,
         attribute: NumericAttribute,

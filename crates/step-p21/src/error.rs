@@ -40,6 +40,27 @@ pub enum Error {
     #[error("Reference {0:?} is not an entity reference")]
     UnsupportedReference(crate::ast::Name),
 
+    #[error(
+        "Reference from #{source_id} at {slot:?} to #{target} has incompatible type {actual:?}; expected {expected:?}"
+    )]
+    ReferenceTargetMismatch {
+        source_id: u64,
+        slot: Option<crate::tables::AttributeSlot>,
+        target: u64,
+        expected: Vec<crate::tables::ReferenceType>,
+        actual: crate::tables::ReferenceTarget,
+    },
+
+    #[error("Reference from #{source_id} at {slot:?} to missing #{target}")]
+    DanglingReference {
+        source_id: u64,
+        slot: Option<crate::tables::AttributeSlot>,
+        target: u64,
+    },
+
+    #[error("This table does not retain schema reference metadata")]
+    ReferenceMetadataUnavailable,
+
     #[error("Entity ID #{0} is duplicated")]
     DuplicatedEntity(u64),
 

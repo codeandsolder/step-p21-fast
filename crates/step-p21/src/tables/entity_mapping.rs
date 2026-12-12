@@ -6,7 +6,7 @@ use super::numeric::{
 use crate::{
     ast::{Parameter, Record, SubSuperRecord},
     error::{Error, Result},
-    tables::{Domain, Holder, SubtypeConstraint},
+    tables::{Domain, Holder, ReferenceCollector, SubtypeConstraint},
 };
 use serde::Deserialize;
 use std::{
@@ -319,6 +319,7 @@ pub struct EntityParts<'a> {
     consumed: usize,
     total: usize,
     mapping: &'a InstanceLayout,
+    collector: Option<&'a ReferenceCollector>,
     evaluation: RefCell<DerivedState>,
 }
 
@@ -327,6 +328,7 @@ impl<'a> EntityParts<'a> {
         record: &'a Record,
         layout: &'static EntityLayout,
         mapping: &'a InstanceLayout,
+        collector: Option<&'a ReferenceCollector>,
     ) -> Result<Self> {
         let Parameter::List(values) = &record.parameter else {
             return Err(Error::ExpectedEntityAttributes(record.name.clone()));
@@ -340,6 +342,7 @@ impl<'a> EntityParts<'a> {
             consumed: 0,
             total: values.len(),
             mapping,
+            collector,
             evaluation: RefCell::new(DerivedState::default()),
         })
     }
@@ -347,6 +350,7 @@ impl<'a> EntityParts<'a> {
     fn external(
         record: &'a SubSuperRecord,
         mapping: &'a InstanceLayout,
+        collector: Option<&'a ReferenceCollector>,
     ) -> Self {
         Self {
             source: Source::External(record),
@@ -357,6 +361,7 @@ impl<'a> EntityParts<'a> {
             consumed: 0,
             total: record.0.len(),
             mapping,
+            collector,
             evaluation: RefCell::new(DerivedState::default()),
         }
     }
@@ -477,9 +482,14 @@ impl<'a> EntityParts<'a> {
                     expected: layout.attribute_count,
                     actual: values.len(),
                 })?;
+        let slot = AttributeSlot {
+            entity: layout.name,
+            index,
+        };
+        let context = AttributeContext { parts: self, slot };
         let decode = || {
             if !matches!(value, Parameter::Omitted) {
-                domain.validate_in(value, Some(self))?;
+                domain.validate_in(value, Some(&context))?;
                 for restriction in self.mapping.restrictions(AttributeSlot {
                     entity: layout.name,
                     index,
@@ -492,7 +502,7 @@ impl<'a> EntityParts<'a> {
                     restriction.narrowed.validate_restriction(
                         restriction.original,
                         value,
-                        self,
+                        &context,
                     )?;
                 }
             }
@@ -503,6 +513,42 @@ impl<'a> EntityParts<'a> {
             index,
             source: Box::new(source),
         })
+    }
+}
+
+struct AttributeContext<'parts, 'record> {
+    parts: &'parts EntityParts<'record>,
+    slot: AttributeSlot,
+}
+
+impl NumericContext for AttributeContext<'_, '_> {
+    fn read(
+        &self,
+        attribute: NumericAttribute,
+        read: NumericRead,
+    ) -> Result<NumericValue> {
+        self.parts.read(attribute, read)
+    }
+
+    fn reference(&self, domain: Domain, name: &crate::ast::Name) {
+        if let Some(collector) = self.parts.collector {
+            collector.record(Some(self.slot), domain, name);
+        }
+    }
+
+    fn restricted_reference(
+        &self,
+        original: Domain,
+        narrowed: Domain,
+        name: &crate::ast::Name,
+    ) {
+        if let Some(collector) = self.parts.collector {
+            collector.record_types(
+                Some(self.slot),
+                narrowed.restricted_reference_types(original),
+                name,
+            );
+        }
     }
 }
 
@@ -684,6 +730,18 @@ pub trait EntityHolder: Holder {
     /// # Errors
     /// Returns an error for the wrong entity type or invalid attributes.
     fn decode_internal(record: &Record) -> Result<Self> {
+        Self::decode_internal_collect(record, None)
+    }
+
+    /// Decode and collect typed graph edges.
+    ///
+    /// # Errors
+    /// Returns an error if hydration fails.
+    #[doc(hidden)]
+    fn decode_internal_collect(
+        record: &Record,
+        collector: Option<&ReferenceCollector>,
+    ) -> Result<Self> {
         if record.name != Self::LAYOUT.name {
             return Err(Error::UnknownEntityName {
                 entity_name: record.name.clone(),
@@ -695,6 +753,7 @@ pub trait EntityHolder: Holder {
             record,
             &Self::LAYOUT,
             Self::instance_layout(),
+            collector,
         )?;
         let value = Self::decode_parts(&mut parts)?;
         parts.finish(Self::LAYOUT.name)?;
@@ -707,7 +766,8 @@ pub trait EntityHolder: Holder {
     /// Returns an error for incomplete, surplus or invalid components.
     fn decode_external(record: &SubSuperRecord) -> Result<Self> {
         Self::validate_internal()?;
-        let mut parts = EntityParts::external(record, Self::instance_layout());
+        let mut parts =
+            EntityParts::external(record, Self::instance_layout(), None);
         let value = Self::decode_parts(&mut parts)?;
         parts.finish(Self::LAYOUT.name)?;
         Ok(value)
@@ -720,6 +780,21 @@ pub trait EntityHolder: Holder {
         record: &SubSuperRecord,
         mapping: &InstanceLayout,
     ) -> Result<Self> {
-        Self::decode_parts(&mut EntityParts::external(record, mapping))
+        <Self as EntityHolder>::decode_projection_collect(record, mapping, None)
+    }
+
+    /// Decode one projection and collect its typed graph edges.
+    ///
+    /// # Errors
+    /// Returns an error if hydration fails.
+    #[doc(hidden)]
+    fn decode_projection_collect(
+        record: &SubSuperRecord,
+        mapping: &InstanceLayout,
+        collector: Option<&ReferenceCollector>,
+    ) -> Result<Self> {
+        Self::decode_parts(&mut EntityParts::external(
+            record, mapping, collector,
+        ))
     }
 }

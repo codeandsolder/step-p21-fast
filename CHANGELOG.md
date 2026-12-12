@@ -1,5 +1,10 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Collect typed graph-reference obligations during hydration, validate known
+  target identities and ancestry before atomic section commits, and resolve
+  forward references incrementally across DATA sections. Expose explicit graph
+  completeness validation without recursively expanding cyclic entities.
+
 - Validate narrowed explicit attribute domains against the original wire
   encoding, including numeric specialization, optionality, nested aggregate
   restrictions, and SELECT identities. Apply every facet restriction to the

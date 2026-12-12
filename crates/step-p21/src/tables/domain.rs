@@ -54,7 +54,7 @@ pub enum AggregateKind {
 pub enum Domain {
     Unconstrained,
     Scalar(ScalarDomain),
-    Entity,
+    Entity(&'static str),
     RealPrecision(BoundValue),
     String {
         width: Option<BoundValue>,
@@ -148,15 +148,7 @@ impl Domain {
         context: &dyn NumericContext,
     ) -> Result<()> {
         if let Parameter::Ref(name) = value {
-            // Entity references are resolved by typed graph lookup. Do not
-            // confuse an entity occurrence with a reference to a value.
-            if matches!(name, Name::Entity(_) | Name::ConstantEntity(_))
-                && !self.admits_entity()
-            {
-                return Err(Error::DomainShape(
-                    "entity reference in narrowed domain",
-                ));
-            }
+            context.restricted_reference(original, self, name);
             return Ok(());
         }
         let original = original.fundamental();
@@ -223,15 +215,55 @@ impl Domain {
         matches!(self.fundamental(), Self::Scalar(ScalarDomain::Integer))
     }
 
-    fn admits_entity(self) -> bool {
-        match self.fundamental() {
-            Self::Entity => true,
-            Self::Select(alternatives) => alternatives
-                .iter()
-                .any(|alternative| matches!(alternative, Self::Entity)),
-            Self::Optional(inner) => inner.admits_entity(),
-            _ => false,
+    pub(super) fn reference_types(self) -> Option<Vec<super::ReferenceType>> {
+        use super::ReferenceType;
+        match self {
+            Self::Entity(name) => Some(vec![ReferenceType::Entity(name)]),
+            Self::Optional(inner) => inner.reference_types(),
+            Self::Named { keyword, domain } => match domain() {
+                Self::Select(alternatives) => {
+                    Self::Select(alternatives).reference_types()
+                }
+                _ => Some(vec![ReferenceType::Defined(keyword)]),
+            },
+            Self::Select(alternatives) => Some(
+                alternatives
+                    .iter()
+                    .filter_map(|alternative| match alternative {
+                        Self::Entity(name) => Some(ReferenceType::Entity(name)),
+                        Self::Named { keyword, .. } => {
+                            Some(ReferenceType::Defined(keyword))
+                        }
+                        _ => None,
+                    })
+                    .collect(),
+            ),
+            Self::Unconstrained => None,
+            _ => Some(Vec::new()),
         }
+    }
+
+    pub(super) fn restricted_reference_types(
+        self,
+        original: Self,
+    ) -> Option<Vec<super::ReferenceType>> {
+        use super::ReferenceType;
+        let mut narrowed = self.reference_types()?;
+        // A defined value keeps the original wire identity under a
+        // redeclaration. Its additional value constraints need a separate
+        // value resolver; do not require a fictitious renamed record.
+        let original_types = original.reference_types()?;
+        narrowed.retain(|kind| matches!(kind, ReferenceType::Entity(_)));
+        for kind in original_types {
+            if let ReferenceType::Defined(name) = kind {
+                if !matches!(original.fundamental(), Self::Select(_))
+                    || self.selected_domain(name).is_some()
+                {
+                    narrowed.push(kind);
+                }
+            }
+        }
+        Some(narrowed)
     }
 
     fn selected_domain(self, wire: &str) -> Option<Self> {
@@ -269,6 +301,9 @@ impl Domain {
         context: Option<&dyn NumericContext>,
     ) -> Result<Option<ValueKey<'a>>> {
         if let Parameter::Ref(name) = value {
+            if let Some(context) = context {
+                context.reference(self, name);
+            }
             return Ok(key.then_some(ValueKey::Reference(name)));
         }
         match self {
@@ -357,7 +392,7 @@ impl Domain {
                 select_wire_domain(alternatives, keyword)?
                     .check(parameter, key, context)
             }
-            Self::Entity => Ok(None),
+            Self::Entity(_) => Ok(None),
             Self::Unconstrained => {
                 Ok(if key { ValueKey::untyped(value) } else { None })
             }

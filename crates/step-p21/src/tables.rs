@@ -122,6 +122,10 @@ mod domain;
 pub use domain::{AggregateKind, BoundValue, Domain, ScalarDomain};
 
 mod entity_mapping;
+mod references;
+pub use references::{
+    ReferenceCollector, ReferenceIndex, ReferenceTarget, ReferenceType,
+};
 mod numeric;
 pub use numeric::{
     NumericAttribute, NumericDerivation, NumericInstruction, NumericOperator,
@@ -224,6 +228,21 @@ pub trait Holder: IntoOwned {
     where
         Self: de::DeserializeOwned,
     {
+        Self::decode_record_collect(record, None)
+    }
+
+    /// Decode a record and optionally collect its typed graph edges.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid record.
+    #[doc(hidden)]
+    fn decode_record_collect(
+        record: &Record,
+        collector: Option<&ReferenceCollector>,
+    ) -> Result<Self>
+    where
+        Self: de::DeserializeOwned,
+    {
         if let Some(domain) = Self::domain() {
             let Parameter::List(values) = &record.parameter else {
                 return Err(Error::DomainShape("defined type record"));
@@ -235,7 +254,11 @@ pub trait Holder: IntoOwned {
                     actual: values.len(),
                 });
             };
-            domain.validate(value)?;
+            if let Some(collector) = collector {
+                domain.validate_in(value, Some(collector))?;
+            } else {
+                domain.validate(value)?;
+            }
         }
         Deserialize::deserialize(record)
     }
@@ -257,8 +280,25 @@ pub trait Holder: IntoOwned {
     /// Returns an error if the requested projection cannot be hydrated.
     fn decode_projection(
         id: u64,
+        record: &SubSuperRecord,
+        mapping: &InstanceLayout,
+    ) -> Result<Self>
+    where
+        Self: de::DeserializeOwned,
+    {
+        Self::decode_projection_collect(id, record, mapping, None)
+    }
+
+    /// Decode a projection and optionally collect its typed graph edges.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid projection.
+    #[doc(hidden)]
+    fn decode_projection_collect(
+        id: u64,
         _record: &SubSuperRecord,
         _mapping: &InstanceLayout,
+        _collector: Option<&ReferenceCollector>,
     ) -> Result<Self>
     where
         Self: de::DeserializeOwned,
@@ -369,6 +409,7 @@ pub fn unique_projection<T: Holder>(
 /// The map's actual value type determines its STEP identity.
 pub struct TableDispatch {
     slots: HashMap<&'static str, (usize, Option<&'static EntityLayout>)>,
+    targets: HashMap<&'static str, ReferenceTarget>,
 }
 
 impl TableDispatch {
@@ -376,6 +417,7 @@ impl TableDispatch {
     pub fn new(capacity: usize) -> Self {
         Self {
             slots: HashMap::with_capacity(capacity),
+            targets: HashMap::new(),
         }
     }
 
@@ -403,6 +445,33 @@ impl TableDispatch {
     #[must_use = "the returned slot selects a holder map"]
     pub fn slot(&self, keyword: &str) -> Option<usize> {
         self.slots.get(keyword).map(|(index, _)| *index)
+    }
+
+    /// Identify the target type of a simple record. Reuse ancestry storage
+    /// across all records of one declaration in a section.
+    ///
+    /// # Errors
+    /// Returns an error if the record keyword is unregistered.
+    pub fn reference_target(
+        &mut self,
+        keyword: &str,
+    ) -> Result<ReferenceTarget> {
+        if let Some(target) = self.targets.get(keyword) {
+            return Ok(target.clone());
+        }
+        let (&name, &(_, layout)) = self
+            .slots
+            .get_key_value(keyword)
+            .ok_or_else(|| Error::UnknownEntityName {
+                entity_name: keyword.to_owned(),
+                table: "reference graph",
+            })?;
+        let target = layout.map_or_else(
+            || ReferenceTarget::Defined(name),
+            ReferenceTarget::from_layout,
+        );
+        self.targets.insert(name, target.clone());
+        Ok(target)
     }
 
     /// Validate the complete component set and select its maximal concrete
@@ -463,6 +532,7 @@ impl TableDispatch {
         Ok(ComplexPlan {
             leaves,
             mapping: InstanceLayout::from_components(&layouts),
+            target: ReferenceTarget::from_components(layouts.keys().copied()),
         })
     }
 }
@@ -473,6 +543,23 @@ pub trait TableInit: Default {
     #[must_use = "the returned store provides complex instance identity"]
     fn complex_instances(&self) -> Option<&ComplexInstances> {
         None
+    }
+
+    /// Metadata for nonrecursive graph validation, if the table opts in.
+    #[must_use = "the index contains unresolved reference obligations"]
+    fn reference_index(&self) -> Option<&ReferenceIndex> {
+        None
+    }
+
+    /// Require every reference to have a known, compatible local target.
+    ///
+    /// # Errors
+    /// Reports dangling references, unresolved external references or a table
+    /// that does not provide schema reference metadata.
+    fn validate_references(&self) -> Result<()> {
+        self.reference_index()
+            .ok_or(Error::ReferenceMetadataUnavailable)?
+            .validate_complete()
     }
 
     /// Append a DATA section atomically, leaving the table unchanged on error.
@@ -500,6 +587,9 @@ pub trait TableInit: Default {
         let mut table = Self::default();
         for section in sections {
             table.append_data_section(section)?;
+        }
+        if table.reference_index().is_some() {
+            table.validate_references()?;
         }
         Ok(table)
     }
@@ -549,7 +639,22 @@ pub fn validate_projection<T: Holder + de::DeserializeOwned>(
     record: &SubSuperRecord,
     mapping: &InstanceLayout,
 ) -> Result<()> {
-    T::decode_projection(id, record, mapping).map(drop)
+    validate_projection_collect(_map, id, record, mapping, None)
+}
+
+/// Validate a typed projection and collect its graph edges.
+///
+/// # Errors
+/// Returns an error if hydration fails.
+#[doc(hidden)]
+pub fn validate_projection_collect<T: Holder + de::DeserializeOwned>(
+    _map: &HashMap<u64, T, impl std::hash::BuildHasher>,
+    id: u64,
+    record: &SubSuperRecord,
+    mapping: &InstanceLayout,
+    collector: Option<&ReferenceCollector>,
+) -> Result<()> {
+    T::decode_projection_collect(id, record, mapping, collector).map(drop)
 }
 
 /// Helper function to implement `TableInit` trait

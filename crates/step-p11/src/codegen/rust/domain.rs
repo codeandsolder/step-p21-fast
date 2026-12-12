@@ -137,7 +137,10 @@ pub(super) fn domain_tokens(ty: &TypeRef, path: &syn::Path) -> TokenStream {
     let domain = quote!(#path::tables::Domain);
     match ty {
         TypeRef::SimpleType(ty) => simple_domain(ty, path),
-        TypeRef::Entity { .. } => quote!(#domain::Entity),
+        TypeRef::Entity { name, .. } => {
+            let name = name.to_ascii_uppercase();
+            quote!(#domain::Entity(#name))
+        }
         TypeRef::Named { name, .. } => {
             let keyword = name.to_ascii_uppercase();
             let function = domain_ident(name);

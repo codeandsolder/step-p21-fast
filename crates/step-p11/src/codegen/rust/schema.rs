@@ -98,6 +98,8 @@ impl Schema {
                 pub struct Tables {
                     #[table_init(complex)]
                     __complex_instances: #step_p21_path::tables::ComplexInstances,
+                    #[table_init(references)]
+                    __references: #step_p21_path::tables::ReferenceIndex,
                     #(
                     #holder_name: HashMap<u64, as_holder!(#entity_types)>,
                     )*
