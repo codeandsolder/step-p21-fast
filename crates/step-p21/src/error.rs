@@ -79,6 +79,31 @@ pub enum Error {
         expected: bool,
     },
 
+    #[error("Expected {0} for the EXPRESS domain")]
+    DomainShape(&'static str),
+
+    #[error("Aggregate contains {actual} elements, required {min}..={max:?}")]
+    AggregateCardinality {
+        min: i128,
+        max: Option<i128>,
+        actual: usize,
+    },
+
+    #[error("Duplicate aggregate element at index {0}")]
+    DuplicateAggregateElement(usize),
+
+    #[error(
+        "String contains {actual} characters, width {width}, fixed = {fixed}"
+    )]
+    StringWidth {
+        width: usize,
+        fixed: bool,
+        actual: usize,
+    },
+
+    #[error("Cannot evaluate dynamic EXPRESS aggregate bound: {0}")]
+    DynamicAggregateBound(&'static str),
+
     #[error("Missing partial entity record {0}")]
     MissingEntityComponent(&'static str),
 

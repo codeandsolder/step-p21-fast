@@ -43,9 +43,15 @@ impl Schema {
         let entities = &self.entities;
         let mut declarations = TokenStream::new();
         for ty in &self.types {
+            let domain = super::domain::declaration_domain(ty, &step_p21_path);
+            let domain_ident = super::domain::domain_ident(ty.id());
+            declarations.extend(quote! {
+                const fn #domain_ident() -> #step_p21_path::tables::Domain { #domain }
+            });
             ty.emit(
                 &mut declarations,
                 equality.supports(Declaration::Type(ty.id())),
+                &step_p21_path,
             );
         }
         for entity in entities {

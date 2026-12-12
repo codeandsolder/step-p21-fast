@@ -6,7 +6,7 @@ use crate::ir::TypeRef;
 
 impl ToTokens for TypeRef {
     fn to_tokens(&self, tokens: &mut TokenStream) {
-        use TypeRef::{Entity, List, Named, Set, SimpleType};
+        use TypeRef::{Aggregate, Entity, Named, SimpleType};
         match self {
             SimpleType(ty) => ty.to_tokens(tokens),
             Named { name, .. } => {
@@ -23,8 +23,12 @@ impl ToTokens for TypeRef {
                 };
                 tokens.append_all(quote! { #name });
             }
-            Set { base, .. } | List { base, .. } => {
-                tokens.append_all(quote! { Vec<#base> });
+            Aggregate { base, optional, .. } => {
+                if *optional {
+                    tokens.append_all(quote! { Vec<Option<#base>> });
+                } else {
+                    tokens.append_all(quote! { Vec<#base> });
+                }
             }
         }
     }

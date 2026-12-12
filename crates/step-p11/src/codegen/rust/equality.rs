@@ -122,7 +122,7 @@ fn record_dependency<'a>(
     dependencies: &mut HashMap<Declaration<'a>, Vec<Declaration<'a>>>,
     rejected: &mut VecDeque<Declaration<'a>>,
 ) {
-    while let TypeRef::Set { base, .. } | TypeRef::List { base, .. } = field {
+    while let TypeRef::Aggregate { base, .. } = field {
         field = base;
     }
     let dependency = match field {

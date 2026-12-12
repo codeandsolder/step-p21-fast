@@ -36,6 +36,9 @@ pub mod test_schema {
             &self.d
         }
     }
+    const fn __step_domain_a() -> ::step_p21::tables::Domain {
+        ::step_p21::tables::Domain::Unconstrained
+    }
     #[derive(
         Clone,
         Debug,
@@ -53,12 +56,22 @@ pub mod test_schema {
     #[derive(Eq)]
     #[holder(eq)]
     #[holder(name = "A")]
+    # [holder (domain = :: step_p21 :: tables :: Domain :: Unconstrained)]
     pub struct A(pub String);
+    const fn __step_domain_b() -> ::step_p21::tables::Domain {
+        ::step_p21::tables::Domain::Enumeration("B")
+    }
     #[derive(Debug, Clone, PartialEq, :: serde :: Deserialize, Eq)]
     pub enum B {
         Are,
         Sore,
         Dore,
+    }
+    const fn __step_domain_c() -> ::step_p21::tables::Domain {
+        ::step_p21::tables::Domain::Named {
+            keyword: "A",
+            domain: __step_domain_a,
+        }
     }
     #[derive(
         Clone,
@@ -77,7 +90,14 @@ pub mod test_schema {
     #[derive(Eq)]
     #[holder(eq)]
     #[holder(name = "C")]
+    # [holder (domain = :: step_p21 :: tables :: Domain :: Named { keyword : "A" , domain : __step_domain_a })]
     pub struct C(#[holder(use_place_holder)] pub A);
+    const fn __step_domain_d() -> ::step_p21::tables::Domain {
+        ::step_p21::tables::Domain::Named {
+            keyword: "B",
+            domain: __step_domain_b,
+        }
+    }
     #[derive(
         Clone,
         Debug,
@@ -95,6 +115,7 @@ pub mod test_schema {
     #[derive(Eq)]
     #[holder(eq)]
     #[holder(name = "D")]
+    # [holder (domain = :: step_p21 :: tables :: Domain :: Named { keyword : "B" , domain : __step_domain_b })]
     pub struct D(pub B);
     #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder, Eq)]
     #[holder(eq)]
@@ -105,11 +126,15 @@ pub mod test_schema {
     #[holder(generate_deserialize)]
     pub struct E {
         #[holder(use_place_holder)]
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Named { keyword : "A" , domain : __step_domain_a })]
         pub a: A,
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Named { keyword : "B" , domain : __step_domain_b })]
         pub b: B,
         #[holder(use_place_holder)]
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Named { keyword : "C" , domain : __step_domain_c })]
         pub c: C,
         #[holder(use_place_holder)]
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Named { keyword : "D" , domain : __step_domain_d })]
         pub d: D,
     }
 }

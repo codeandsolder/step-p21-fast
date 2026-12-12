@@ -36,6 +36,9 @@ pub mod test_schema {
             &self.b
         }
     }
+    const fn __step_domain_b() -> ::step_p21::tables::Domain {
+        ::step_p21::tables::Domain::Entity
+    }
     #[derive(
         Clone,
         Debug,
@@ -51,6 +54,7 @@ pub mod test_schema {
     # [holder (field = b)]
     #[holder(generate_deserialize)]
     #[holder(name = "B")]
+    # [holder (domain = :: step_p21 :: tables :: Domain :: Entity)]
     pub struct B(#[holder(use_place_holder)] pub Loop);
     #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder)]
     # [holder (table = Tables)]
@@ -59,6 +63,7 @@ pub mod test_schema {
     #[holder(name = "LOOP")]
     #[holder(generate_deserialize)]
     pub struct Loop {
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Unconstrained)]
         pub a: f64,
     }
     #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder)]
@@ -68,8 +73,10 @@ pub mod test_schema {
     #[holder(name = "A")]
     #[holder(generate_deserialize)]
     pub struct A {
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Unconstrained)]
         pub z: f64,
         #[holder(use_place_holder)]
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Entity)]
         pub a_loop: Loop,
     }
     #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder)]
@@ -80,6 +87,7 @@ pub mod test_schema {
     #[holder(generate_deserialize)]
     pub struct C {
         #[holder(use_place_holder)]
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Named { keyword : "B" , domain : __step_domain_b })]
         pub r#loop: B,
     }
 }

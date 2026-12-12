@@ -103,7 +103,7 @@
 //! These are automated by [`step_p21_derive::Holder`] proc-macro.
 
 use crate::{
-    ast::{DataSection, Name, Record, SubSuperRecord},
+    ast::{DataSection, Name, Parameter, Record, SubSuperRecord},
     error::{Error, Result},
 };
 use serde::{
@@ -118,6 +118,9 @@ use std::{
 };
 
 mod complex_instances;
+mod domain;
+pub use domain::{AggregateKind, BoundValue, Domain};
+
 mod entity_mapping;
 mod subtype_constraint;
 pub use complex_instances::{
@@ -201,6 +204,12 @@ pub trait Holder: IntoOwned {
         None
     }
 
+    /// Defined-type wire domain, if this holder represents a defined value.
+    #[must_use = "the domain controls structural validation"]
+    fn domain() -> Option<Domain> {
+        None
+    }
+
     /// Decode a STEP simple record with the holder's wire mapping.
     ///
     /// # Errors
@@ -209,6 +218,19 @@ pub trait Holder: IntoOwned {
     where
         Self: de::DeserializeOwned,
     {
+        if let Some(domain) = Self::domain() {
+            let Parameter::List(values) = &record.parameter else {
+                return Err(Error::DomainShape("defined type record"));
+            };
+            let [value] = values.as_slice() else {
+                return Err(Error::EntityAttributeCount {
+                    entity: record.name.clone(),
+                    expected: 1,
+                    actual: values.len(),
+                });
+            };
+            domain.validate(value)?;
+        }
         Deserialize::deserialize(record)
     }
 
@@ -638,6 +660,12 @@ impl<'de, T: Holder + WithVisitor + Deserialize<'de>> Deserialize<'de>
     where
         D: de::Deserializer<'de>,
     {
+        if T::domain().is_some() {
+            return deserializer.deserialize_newtype_struct(
+                DEFINED_PLACEHOLDER_MARKER,
+                PlaceHolderVisitor::<T>::default(),
+            );
+        }
         deserializer.deserialize_tuple_struct(
             T::name(),
             T::attr_len(),
@@ -645,6 +673,9 @@ impl<'de, T: Holder + WithVisitor + Deserialize<'de>> Deserialize<'de>
         )
     }
 }
+
+pub(crate) const DEFINED_PLACEHOLDER_MARKER: &str =
+    "step_p21::DefinedPlaceHolder";
 
 struct PlaceHolderVisitor<T> {
     phantom: PhantomData<T>,
@@ -665,6 +696,16 @@ impl<'de, T: Deserialize<'de> + Holder + WithVisitor> de::Visitor<'de>
 
     fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         write!(formatter, "PlaceHolder<{}>", std::any::type_name::<T>())
+    }
+
+    fn visit_newtype_struct<D>(
+        self,
+        deserializer: D,
+    ) -> ::std::result::Result<Self::Value, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        T::deserialize(deserializer).map(PlaceHolder::Owned)
     }
 
     fn visit_i64<E>(self, v: i64) -> ::std::result::Result<Self::Value, E>

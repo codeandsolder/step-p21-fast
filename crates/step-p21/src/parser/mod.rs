@@ -33,6 +33,7 @@
 pub mod basic;
 pub mod combinator;
 pub mod exchange;
+mod string_encoding;
 pub mod token;
 
 use crate::{

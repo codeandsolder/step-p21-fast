@@ -36,6 +36,15 @@ pub mod test_schema {
             &self.d
         }
     }
+    const fn __step_domain_c() -> ::step_p21::tables::Domain {
+        ::step_p21::tables::Domain::Aggregate {
+            kind: ::step_p21::tables::AggregateKind::List,
+            lower: ::step_p21::tables::BoundValue::Integer(0i64),
+            upper: ::step_p21::tables::BoundValue::Unbounded,
+            unique: false,
+            element: &::step_p21::tables::Domain::Unconstrained,
+        }
+    }
     #[derive(
         Clone,
         Debug,
@@ -51,7 +60,17 @@ pub mod test_schema {
     # [holder (field = c)]
     #[holder(generate_deserialize)]
     #[holder(name = "C")]
-    pub struct C(#[holder(use_place_holder)] pub Vec<f64>);
+    # [holder (domain = :: step_p21 :: tables :: Domain :: Aggregate { kind : :: step_p21 :: tables :: AggregateKind :: List , lower : :: step_p21 :: tables :: BoundValue :: Integer (0i64) , upper : :: step_p21 :: tables :: BoundValue :: Unbounded , unique : false , element : & :: step_p21 :: tables :: Domain :: Unconstrained , })]
+    pub struct C(pub Vec<f64>);
+    const fn __step_domain_d() -> ::step_p21::tables::Domain {
+        ::step_p21::tables::Domain::Aggregate {
+            kind: ::step_p21::tables::AggregateKind::List,
+            lower: ::step_p21::tables::BoundValue::Integer(0i64),
+            upper: ::step_p21::tables::BoundValue::Unbounded,
+            unique: false,
+            element: &::step_p21::tables::Domain::Entity,
+        }
+    }
     #[derive(
         Clone,
         Debug,
@@ -67,6 +86,7 @@ pub mod test_schema {
     # [holder (field = d)]
     #[holder(generate_deserialize)]
     #[holder(name = "D")]
+    # [holder (domain = :: step_p21 :: tables :: Domain :: Aggregate { kind : :: step_p21 :: tables :: AggregateKind :: List , lower : :: step_p21 :: tables :: BoundValue :: Integer (0i64) , upper : :: step_p21 :: tables :: BoundValue :: Unbounded , unique : false , element : & :: step_p21 :: tables :: Domain :: Entity , })]
     pub struct D(#[holder(use_place_holder)] pub Vec<A>);
     #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder)]
     # [holder (table = Tables)]
@@ -75,6 +95,7 @@ pub mod test_schema {
     #[holder(name = "A")]
     #[holder(generate_deserialize)]
     pub struct A {
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Aggregate { kind : :: step_p21 :: tables :: AggregateKind :: List , lower : :: step_p21 :: tables :: BoundValue :: Integer (0i64) , upper : :: step_p21 :: tables :: BoundValue :: Unbounded , unique : false , element : & :: step_p21 :: tables :: Domain :: Unconstrained , })]
         pub x: Vec<f64>,
     }
     #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder)]
@@ -85,6 +106,7 @@ pub mod test_schema {
     #[holder(generate_deserialize)]
     pub struct B {
         #[holder(use_place_holder)]
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Aggregate { kind : :: step_p21 :: tables :: AggregateKind :: List , lower : :: step_p21 :: tables :: BoundValue :: Integer (0i64) , upper : :: step_p21 :: tables :: BoundValue :: Unbounded , unique : false , element : & :: step_p21 :: tables :: Domain :: Entity , })]
         pub a: Vec<A>,
     }
 }

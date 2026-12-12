@@ -98,41 +98,18 @@ impl Legalize for TypeDecl {
                     .collect::<Result<Vec<_>, _>>()?;
                 Self::Select(Select { id, types })
             }
-            Type::Set { base, bound } => {
-                let base = TypeRef::legalize(ns, ss, scope, base.as_ref())?;
-                let bound = if let Some(bound) = bound {
-                    Some(Legalize::legalize(ns, ss, scope, bound)?)
-                } else {
-                    None
-                };
-                Self::Rename(Rename {
-                    id,
-                    ty: TypeRef::Set {
-                        base: Box::new(base),
-                        bound,
-                    },
-                })
-            }
-            Type::List {
-                base,
-                bound,
-                unique,
-            } => {
-                let base = TypeRef::legalize(ns, ss, scope, base.as_ref())?;
-                let bound = if let Some(bound) = bound {
-                    Some(Legalize::legalize(ns, ss, scope, bound)?)
-                } else {
-                    None
-                };
-                Self::Rename(Rename {
-                    id,
-                    ty: TypeRef::List {
-                        base: Box::new(base),
-                        bound,
-                        unique: *unique,
-                    },
-                })
-            }
+            Type::Set { .. }
+            | Type::List { .. }
+            | Type::Bag { .. }
+            | Type::Array { .. } => Self::Rename(Rename {
+                id,
+                ty: TypeRef::legalize(
+                    ns,
+                    ss,
+                    scope,
+                    &type_decl.underlying_type,
+                )?,
+            }),
             unsupported => {
                 return Err(SemanticError::UnsupportedConstruct {
                     context: "type declaration",

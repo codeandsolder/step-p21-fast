@@ -95,7 +95,7 @@ macro_rules! derive_ast_from_str {
 ///
 /// Corresponding to [`parser::token::rhs_occurrence_name`] and
 /// [`parser::token::lhs_occurrence_name`]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Name {
     /// Like `#11`, corresponds to [`parser::token::entity_instance_name`]
     Entity(u64),
