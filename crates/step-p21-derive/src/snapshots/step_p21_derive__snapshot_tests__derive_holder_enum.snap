@@ -14,9 +14,9 @@ impl ::step_p21::tables::IntoOwned for S1Holder {
 
     fn into_owned_with(
         self,
-        table: &Self::Table,
+        table: &Table,
         _resolution: &mut ::step_p21::tables::ResolutionContext,
-    ) -> ::step_p21::error::Result<Self::Owned> {
+    ) -> ::step_p21::error::Result<S1> {
         Ok(match self {
             S1Holder::A(sub) => {
                 S1::A(Box::new(sub.into_owned_with(table, _resolution)?))
@@ -88,31 +88,63 @@ impl<'de> ::step_p21::serde::de::Visitor<'de> for S1HolderVisitor {
 impl ::step_p21::tables::WithVisitor for S1Holder {
     type Visitor = S1HolderVisitor;
 
-    fn visitor_new() -> Self::Visitor {
+    fn visitor_new() -> S1HolderVisitor {
         S1HolderVisitor {}
     }
 }
 impl ::step_p21::tables::EntityTable<S1Holder> for Table {
-    fn resolve_entity(
+    fn get_holder(
         &self,
         entity_id: u64,
-        context: &mut ::step_p21::tables::ResolutionContext,
-    ) -> ::step_p21::error::Result<Option<S1>> {
-        if let Some(owned) =
-            ::step_p21::tables::EntityTable::<AHolder>::resolve_entity(
-                self, entity_id, context,
+    ) -> ::step_p21::error::Result<Option<::std::borrow::Cow<'_, S1Holder>>>
+    {
+        ::step_p21::tables::unique_projection(
+            entity_id,
+            ::step_p21::tables::EntityTable::<S1Holder>::matching_holders(
+                self, entity_id,
+            )?,
+        )
+    }
+
+    fn matching_holders(
+        &self,
+        entity_id: u64,
+    ) -> ::step_p21::error::Result<
+        Vec<::step_p21::tables::HolderMatch<'_, S1Holder>>,
+    > {
+        let mut matches = Vec::new();
+        let mut seen = ::std::collections::HashSet::new();
+        for matched in
+            ::step_p21::tables::EntityTable::<AHolder>::matching_holders(
+                self, entity_id,
             )?
         {
-            return Ok(Some(S1::A(Box::new(owned.into()))));
+            if seen.insert(matched.type_name) {
+                let owned = matched.holder.into_owned();
+                matches.push(::step_p21::tables::HolderMatch {
+                    type_name: matched.type_name,
+                    holder: ::std::borrow::Cow::Owned(S1Holder::A(Box::new(
+                        owned,
+                    ))),
+                });
+            }
         }
-        if let Some(owned) =
-            ::step_p21::tables::EntityTable::<BHolder>::resolve_entity(
-                self, entity_id, context,
+        for matched in
+            ::step_p21::tables::EntityTable::<BHolder>::matching_holders(
+                self, entity_id,
             )?
         {
-            return Ok(Some(S1::B(Box::new(owned.into()))));
+            if seen.insert(matched.type_name) {
+                let owned = matched.holder.into_owned();
+                matches.push(::step_p21::tables::HolderMatch {
+                    type_name: matched.type_name,
+                    holder: ::std::borrow::Cow::Owned(S1Holder::B(Box::new(
+                        owned,
+                    ))),
+                });
+            }
         }
-        Ok(None)
+        Ok(matches)
     }
 
     fn entity_ids(&self) -> Box<dyn Iterator<Item = u64> + '_> {
