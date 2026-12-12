@@ -81,6 +81,9 @@ pub enum Error {
         expected: bool,
     },
 
+    #[error("Unknown SELECT wire alternative {0}")]
+    UnknownSelectAlternative(String),
+
     #[error("Unknown member {member} of enumeration {enumeration}")]
     UnknownEnumerationMember {
         enumeration: &'static str,

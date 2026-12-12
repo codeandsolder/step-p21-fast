@@ -148,44 +148,31 @@ impl Domain {
                 domain().check(inner, key)
             }
             Self::Select(alternatives) => {
-                if let Parameter::Typed { keyword, parameter } = value
-                    && let Some(domain) = Self::find_alternative(
-                        alternatives,
-                        keyword,
-                        &mut HashSet::new(),
-                    )
-                {
-                    return domain.check(parameter, key);
+                let Parameter::Typed { keyword, parameter } = value else {
+                    return Err(Error::DomainShape(
+                        "typed SELECT value or reference",
+                    ));
+                };
+                // The compiler provides a flat set of concrete alternatives.
+                // A named alias may contain a SELECT; its own outer keyword
+                // still has to be present, unlike a direct nested SELECT.
+                for alternative in alternatives {
+                    if let Self::Named {
+                        keyword: candidate,
+                        domain,
+                    } = alternative
+                        && *candidate == keyword.as_ref()
+                    {
+                        return domain().check(parameter, key);
+                    }
                 }
-                Ok(if key { ValueKey::untyped(value) } else { None })
+                Err(Error::UnknownSelectAlternative(keyword.to_string()))
             }
             Self::Entity => Ok(None),
             Self::Unconstrained => {
                 Ok(if key { ValueKey::untyped(value) } else { None })
             }
         }
-    }
-
-    fn find_alternative(
-        alternatives: &[Self],
-        target: &str,
-        visited: &mut HashSet<&'static str>,
-    ) -> Option<Self> {
-        for alternative in alternatives {
-            if let Self::Named { keyword, domain } = alternative {
-                if *keyword == target {
-                    return Some(domain());
-                }
-                if visited.insert(keyword)
-                    && let Self::Select(nested) = domain()
-                    && let Some(found) =
-                        Self::find_alternative(nested, target, visited)
-                {
-                    return Some(found);
-                }
-            }
-        }
-        None
     }
 }
 
