@@ -80,18 +80,7 @@ impl Domain {
                 let Parameter::Binary(binary) = value else {
                     return Err(Error::DomainShape("binary"));
                 };
-                let actual = binary.bit_len();
-                if let Some(width) = width
-                    .map(|width| positive_count(width, "BINARY width"))
-                    .transpose()?
-                    && (actual > width || (fixed && actual != width))
-                {
-                    return Err(Error::BinaryWidth {
-                        width,
-                        fixed,
-                        actual,
-                    });
-                }
+                check_width(width, fixed, binary.bit_len(), WidthKind::Binary)?;
                 Ok(key.then_some(ValueKey::Binary(binary)))
             }
             Self::Enumeration { name, members } => {
@@ -117,36 +106,16 @@ impl Domain {
                 let Parameter::String(string) = value else {
                     return Err(Error::DomainShape("string"));
                 };
-                let actual = string.chars().count();
-                if let Some(width) = width
-                    .map(|width| positive_count(width, "STRING width"))
-                    .transpose()?
-                    && (actual > width || (fixed && actual != width))
-                {
-                    return Err(Error::StringWidth {
-                        width,
-                        fixed,
-                        actual,
-                    });
-                }
+                check_width(
+                    width,
+                    fixed,
+                    string.chars().count(),
+                    WidthKind::String,
+                )?;
                 Ok(key.then_some(ValueKey::String(string)))
             }
             Self::RealPrecision(precision) => {
-                let precision = positive_count(precision, "REAL precision")?;
-                // Part 21 does not encode the precision specification.
-                // This is a minimum capacity requirement on the receiver,
-                // not a constraint on the number of characters in a token.
-                let supported = f64::DIGITS as usize;
-                if precision > supported {
-                    return Err(Error::UnsupportedRealPrecision {
-                        required: precision,
-                        supported,
-                    });
-                }
-                if !matches!(value, Parameter::Integer(_) | Parameter::Real(_))
-                {
-                    return Err(Error::DomainShape("REAL"));
-                }
+                check_real_precision(precision, value)?;
                 Ok(if key { ValueKey::untyped(value) } else { None })
             }
             Self::Aggregate {
@@ -199,6 +168,63 @@ impl Domain {
             }
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum WidthKind {
+    String,
+    Binary,
+}
+
+fn check_width(
+    width: Option<BoundValue>,
+    fixed: bool,
+    actual: usize,
+    kind: WidthKind,
+) -> Result<()> {
+    let label = match kind {
+        WidthKind::String => "STRING width",
+        WidthKind::Binary => "BINARY width",
+    };
+    if let Some(width) = width
+        .map(|width| positive_count(width, label))
+        .transpose()?
+        && (actual > width || (fixed && actual != width))
+    {
+        return Err(match kind {
+            WidthKind::String => Error::StringWidth {
+                width,
+                fixed,
+                actual,
+            },
+            WidthKind::Binary => Error::BinaryWidth {
+                width,
+                fixed,
+                actual,
+            },
+        });
+    }
+    Ok(())
+}
+
+fn check_real_precision(
+    precision: BoundValue,
+    value: &Parameter,
+) -> Result<()> {
+    let precision = positive_count(precision, "REAL precision")?;
+    // Part 21 does not encode the precision specification. It describes
+    // minimum representation capacity, not the number of token characters.
+    let supported = f64::DIGITS as usize;
+    if precision > supported {
+        return Err(Error::UnsupportedRealPrecision {
+            required: precision,
+            supported,
+        });
+    }
+    if !matches!(value, Parameter::Integer(_) | Parameter::Real(_)) {
+        return Err(Error::DomainShape("REAL"));
+    }
+    Ok(())
 }
 
 fn positive_count(value: BoundValue, kind: &'static str) -> Result<usize> {

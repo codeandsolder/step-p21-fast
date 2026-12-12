@@ -114,8 +114,8 @@ impl<'a, 'st> Evaluator<'a, 'st> {
         let ty = self.constant_type(&constant_scope, constant)?;
         let value = match (ty, value) {
             (ast::SimpleType::Number, value)
-            | (_, value @ (Value::Indeterminate | Value::Dynamic)) => value,
-            (ast::SimpleType::Integer, value @ Value::Integer(_)) => value,
+            | (_, value @ (Value::Indeterminate | Value::Dynamic))
+            | (ast::SimpleType::Integer, value @ Value::Integer(_)) => value,
             (ast::SimpleType::Real { .. }, value) => {
                 Value::Real(value.real(&constant.expr)?)
             }
@@ -182,7 +182,6 @@ impl<'a, 'st> Evaluator<'a, 'st> {
             } if qualifiers.is_empty() => Ok(Value::Indeterminate),
             Expression::Unary { op, arg } => {
                 match (op, self.evaluate(scope, arg)?) {
-                    (UnaryOperator::Plus, value) => Ok(value),
                     (UnaryOperator::Minus, Value::Integer(value)) => value
                         .checked_neg()
                         .map(Value::Integer)
@@ -190,7 +189,9 @@ impl<'a, 'st> Evaluator<'a, 'st> {
                     (UnaryOperator::Minus, Value::Real(value)) => {
                         Ok(Value::Real(-value))
                     }
-                    (UnaryOperator::Minus, value) => Ok(value),
+                    (UnaryOperator::Plus | UnaryOperator::Minus, value) => {
+                        Ok(value)
+                    }
                     (UnaryOperator::Not, _) => Err(invalid(expr)),
                 }
             }
