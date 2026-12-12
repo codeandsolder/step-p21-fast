@@ -2,10 +2,13 @@
 use crate::{
     ast::{Parameter, Record, SubSuperRecord},
     error::{Error, Result},
-    tables::Holder,
+    tables::{Holder, SubtypeConstraint},
 };
 use serde::Deserialize;
-use std::collections::HashSet;
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::OnceLock,
+};
 
 /// One EXPRESS declaration's explicit attributes and direct supertypes,
 /// in SUBTYPE OF order.
@@ -14,6 +17,61 @@ pub struct EntityLayout {
     pub name: &'static str,
     pub attribute_count: usize,
     pub parents: &'static [&'static Self],
+    pub abstract_entity: bool,
+    pub constraint: Option<SubtypeConstraint>,
+    pub total_over: &'static [&'static [&'static str]],
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum LayoutViolation {
+    Abstract(&'static str),
+    Combination {
+        entity: &'static str,
+        types: Vec<&'static str>,
+    },
+}
+
+impl From<LayoutViolation> for Error {
+    fn from(violation: LayoutViolation) -> Self {
+        match violation {
+            LayoutViolation::Abstract(entity) => Self::AbstractEntity(entity),
+            LayoutViolation::Combination { entity, types } => {
+                Self::InvalidSubtypeCombination { entity, types }
+            }
+        }
+    }
+}
+
+/// Cache schema-only internal mapping validity once per generated entity type.
+/// Every instance of that concrete type has the same inheritance closure.
+#[derive(Debug)]
+pub struct InternalValidation(
+    OnceLock<std::result::Result<(), LayoutViolation>>,
+);
+
+impl InternalValidation {
+    #[must_use = "the returned cache is used to validate internal mapping"]
+    pub const fn new() -> Self {
+        Self(OnceLock::new())
+    }
+
+    /// Check the concrete layout without recomputing its graph on every record.
+    ///
+    /// # Errors
+    /// Returns an error when the entity's inheritance closure is not
+    /// instantiable.
+    pub fn check(&self, layout: &'static EntityLayout) -> Result<()> {
+        self.0
+            .get_or_init(|| EntityLayout::validate(&layout.ancestry()))
+            .clone()
+            .map_err(Error::from)
+    }
+}
+
+impl Default for InternalValidation {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl EntityLayout {
@@ -29,18 +87,75 @@ impl EntityLayout {
         }
     }
 
-    pub(super) fn matches(&self, names: &HashSet<&str>) -> bool {
-        let mut seen = HashSet::new();
+    /// The full ancestry closure, including this entity.
+    pub(super) fn ancestry(
+        &'static self,
+    ) -> HashMap<&'static str, &'static Self> {
+        let mut layouts = HashMap::new();
         let mut pending = vec![self];
         while let Some(layout) = pending.pop() {
-            if seen.insert(layout.name) {
-                if !names.contains(layout.name) {
-                    return false;
-                }
+            if layouts.insert(layout.name, layout).is_none() {
                 pending.extend(layout.parents.iter().copied());
             }
         }
-        seen.len() == names.len()
+        layouts
+    }
+
+    pub(super) fn connected(
+        layouts: &HashMap<&'static str, &'static Self>,
+    ) -> bool {
+        let mut neighbours = HashMap::<_, Vec<_>>::new();
+        for layout in layouts.values() {
+            for parent in layout.parents {
+                neighbours.entry(layout.name).or_default().push(parent.name);
+                neighbours.entry(parent.name).or_default().push(layout.name);
+            }
+        }
+        let mut pending = layouts
+            .keys()
+            .next()
+            .copied()
+            .into_iter()
+            .collect::<Vec<_>>();
+        let mut seen = std::collections::HashSet::new();
+        while let Some(name) = pending.pop() {
+            if seen.insert(name) {
+                pending.extend(
+                    neighbours.get(name).into_iter().flatten().copied(),
+                );
+            }
+        }
+        seen.len() == layouts.len()
+    }
+
+    pub(super) fn validate(
+        layouts: &HashMap<&'static str, &'static Self>,
+    ) -> std::result::Result<(), LayoutViolation> {
+        let mut children = HashMap::<_, BTreeSet<_>>::new();
+        for layout in layouts.values() {
+            for parent in layout.parents {
+                children.entry(parent.name).or_default().insert(layout.name);
+            }
+        }
+        for layout in layouts.values() {
+            let empty = BTreeSet::new();
+            let selected = children.get(layout.name).unwrap_or(&empty);
+            if selected.is_empty() && layout.abstract_entity {
+                return Err(LayoutViolation::Abstract(layout.name));
+            }
+            if (!selected.is_empty()
+                && layout.constraint.is_some_and(|rule| !rule.admits(selected)))
+                || layout.total_over.iter().any(|group| {
+                    !group.iter().any(|name| selected.contains(name))
+                })
+            {
+                return Err(LayoutViolation::Combination {
+                    entity: layout.name,
+                    types: selected.iter().copied().collect(),
+                });
+            }
+        }
+        Ok(())
     }
 }
 
@@ -201,6 +316,15 @@ pub trait EntityHolder: Holder {
     /// Returns an error for an invalid entity component.
     fn decode_parts(parts: &mut EntityParts<'_>) -> Result<Self>;
 
+    /// Validate the schema's internal mapping for this concrete entity.
+    ///
+    /// # Errors
+    /// Returns an error when its complete inheritance closure is not
+    /// instantiable.
+    fn validate_internal() -> Result<()> {
+        EntityLayout::validate(&Self::LAYOUT.ancestry()).map_err(Error::from)
+    }
+
     /// Decode a flat, internally mapped entity record.
     ///
     /// # Errors
@@ -212,6 +336,7 @@ pub trait EntityHolder: Holder {
                 table: Self::LAYOUT.name,
             });
         }
+        Self::validate_internal()?;
         let mut parts =
             EntityParts::internal(record, Self::LAYOUT.needs_replay())?;
         let value = Self::decode_parts(&mut parts)?;
@@ -224,9 +349,17 @@ pub trait EntityHolder: Holder {
     /// # Errors
     /// Returns an error for incomplete, surplus or invalid components.
     fn decode_external(record: &SubSuperRecord) -> Result<Self> {
+        Self::validate_internal()?;
         let mut parts = EntityParts::external(record);
         let value = Self::decode_parts(&mut parts)?;
         parts.finish(Self::LAYOUT.name)?;
         Ok(value)
+    }
+    /// Decode this entity's ancestry from a validated multi-leaf instance.
+    ///
+    /// # Errors
+    /// Returns an error if its required components cannot be decoded.
+    fn decode_projection(record: &SubSuperRecord) -> Result<Self> {
+        Self::decode_parts(&mut EntityParts::external(record))
     }
 }

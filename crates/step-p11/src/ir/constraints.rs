@@ -2,7 +2,7 @@
 
 use super::{Instantiables, Namespace, Path, Scope, SemanticError, SyntaxTree};
 use crate::ast;
-use std::collections::{BTreeSet, HashMap, hash_map::Entry};
+use std::collections::{BTreeSet, HashMap, HashSet, hash_map::Entry};
 
 /// Expression appears in `SUBTYPE_CONSTRAINT` with resolved [Path]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +93,30 @@ impl ConstraintExpr {
         })
     }
 
+    fn validate_references(
+        &self,
+        supertype: &Path,
+        direct_subtypes: &[Path],
+    ) -> Result<(), SemanticError> {
+        match self {
+            Self::Reference(path) if !direct_subtypes.contains(path) => {
+                Err(SemanticError::InvalidConstraintSubtype {
+                    supertype: supertype.clone(),
+                    subtype: path.clone(),
+                })
+            }
+            Self::Reference(_) => Ok(()),
+            Self::And(children)
+            | Self::AndOr(children)
+            | Self::OneOf(children) => {
+                for child in children {
+                    child.validate_references(supertype, direct_subtypes)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
     // A singleton can arise from a union only if one operand is a
     // singleton, and from a product only if all operands admit that same
     // singleton. Avoid expanding the exponentially many larger sets.
@@ -140,11 +164,14 @@ impl ConstraintExpr {
 
 /// Global constraints in EXPRESS components, kept in symbolic form.
 ///
-/// Code generation only needs individually instantiable subtypes. Full
-/// combination enumeration is available explicitly to callers that need it.
+/// Code generation retains all direct subtypes for projections and the
+/// symbolic rule for validating combinations. Full enumeration is opt-in.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Constraints {
     expressions: HashMap<Path, ConstraintExpr>,
+    direct_subtypes: HashMap<Path, Vec<Path>>,
+    abstract_entities: HashSet<Path>,
+    total_over: HashMap<Path, Vec<Vec<Path>>>,
 }
 
 // Execute b), c), and d) steps of the algorithm described in the section B.3
@@ -159,8 +186,15 @@ pub fn gather_constraint_expr(
     ns: &Namespace,
     st: &SyntaxTree,
 ) -> Result<HashMap<Path, ConstraintExpr>, SemanticError> {
+    gather_with_edges(ns, st, &inheritance_edges(ns, st)?)
+}
+
+fn gather_with_edges(
+    ns: &Namespace,
+    st: &SyntaxTree,
+    super_to_sub: &HashMap<Path, Vec<Path>>,
+) -> Result<HashMap<Path, ConstraintExpr>, SemanticError> {
     let root = Scope::root();
-    let super_to_sub = inheritance_edges(ns, st)?;
     let mut exprs: HashMap<Path, ConstraintExpr> = HashMap::new();
 
     // b) Convert `SUPERTYPE OF` into `SUBTYPE_CONSTRAINT`
@@ -181,8 +215,10 @@ pub fn gather_constraint_expr(
     for schema in &st.schemas {
         let scope = root.schema(&schema.name);
         for entity in &schema.entities {
-            if let Some(ast::Constraint::SuperTypeRule(expr)) =
-                &entity.constraint
+            if let Some(
+                ast::Constraint::SuperTypeRule(expr)
+                | ast::Constraint::AbstractSuperType(Some(expr)),
+            ) = &entity.constraint
             {
                 let result = exprs.insert(
                     Path::entity(&scope, &entity.name),
@@ -233,19 +269,21 @@ pub fn gather_constraint_expr(
     // c-1) Thus, we first read every ENTITY to gather sub- to super-type
     // dependencies,
     // c-2) and reverse it.
+    for (sup, expression) in &exprs {
+        expression.validate_references(
+            sup,
+            super_to_sub.get(sup).map_or(&[], Vec::as_slice),
+        )?;
+    }
     for (sup, subs) in super_to_sub {
-        match exprs.entry(sup) {
+        match exprs.entry(sup.clone()) {
             Entry::Occupied(mut e) => {
                 // Gather subtype does not occur in other `SUBTYPE_CONSTRAINT`
                 let subs: Vec<ConstraintExpr> = subs
-                    .into_iter()
-                    .filter_map(|sub| {
-                        if e.get().is_in(&sub) {
-                            None
-                        } else {
-                            Some(ConstraintExpr::Reference(sub))
-                        }
-                    })
+                    .iter()
+                    .filter(|sub| !e.get().is_in(sub))
+                    .cloned()
+                    .map(ConstraintExpr::Reference)
                     .collect();
                 if !subs.is_empty() {
                     e.get_mut().andor_mut(ConstraintExpr::AndOr(subs));
@@ -253,8 +291,11 @@ pub fn gather_constraint_expr(
             }
             Entry::Vacant(e) => {
                 // No `SUBTYPE_CONSTRAINT` for this supertype
-                let subs =
-                    subs.into_iter().map(ConstraintExpr::Reference).collect();
+                let subs = subs
+                    .iter()
+                    .cloned()
+                    .map(ConstraintExpr::Reference)
+                    .collect();
                 e.insert(ConstraintExpr::AndOr(subs));
             }
         }
@@ -338,9 +379,77 @@ impl Constraints {
     /// Returns a semantic analysis error if types, entities, or constraints
     /// cannot be resolved.
     pub fn new(ns: &Namespace, st: &SyntaxTree) -> Result<Self, SemanticError> {
+        let direct_subtypes = inheritance_edges(ns, st)?;
+        let expressions = gather_with_edges(ns, st, &direct_subtypes)?;
+        let mut abstract_entities = HashSet::new();
+        let mut total_over = HashMap::<_, Vec<Vec<Path>>>::new();
+        let root = Scope::root();
+        for schema in &st.schemas {
+            let scope = root.schema(&schema.name);
+            for entity in &schema.entities {
+                if matches!(
+                    entity.constraint,
+                    Some(
+                        ast::Constraint::AbstractEntity
+                            | ast::Constraint::AbstractSuperType(_)
+                    )
+                ) {
+                    abstract_entities
+                        .insert(Path::entity(&scope, &entity.name));
+                }
+            }
+            for constraint in &schema.subtype_constraints {
+                let (path, _) =
+                    ns.resolve_entity(&scope, &constraint.entity)?;
+                if constraint.is_abstract {
+                    abstract_entities.insert(path.clone());
+                }
+                if let Some(names) = &constraint.total_over {
+                    let group = names
+                        .iter()
+                        .map(|name| {
+                            ns.resolve_entity(&scope, name)
+                                .map(|(path, _)| path)
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    for subtype in &group {
+                        if !direct_subtypes
+                            .get(&path)
+                            .is_some_and(|children| children.contains(subtype))
+                        {
+                            return Err(
+                                SemanticError::InvalidConstraintSubtype {
+                                    supertype: path,
+                                    subtype: subtype.clone(),
+                                },
+                            );
+                        }
+                    }
+                    total_over.entry(path).or_default().push(group);
+                }
+            }
+        }
         Ok(Self {
-            expressions: gather_constraint_expr(ns, st)?,
+            expressions,
+            direct_subtypes,
+            abstract_entities,
+            total_over,
         })
+    }
+
+    #[must_use = "the returned declarations define all possible subtype projections"]
+    pub fn direct_subtypes(&self, path: &Path) -> &[Path] {
+        self.direct_subtypes.get(path).map_or(&[], Vec::as_slice)
+    }
+
+    #[must_use = "abstract declarations cannot be instantiated alone"]
+    pub fn is_abstract(&self, path: &Path) -> bool {
+        self.abstract_entities.contains(path)
+    }
+
+    #[must_use = "the returned groups constrain subtype coverage"]
+    pub fn total_over(&self, path: &Path) -> &[Vec<Path>] {
+        self.total_over.get(path).map_or(&[], Vec::as_slice)
     }
 
     /// The symbolic subtype expression, including multi-component alternatives.
@@ -384,7 +493,7 @@ impl Constraints {
 
     #[must_use = "the returned predicate determines whether the path declares a supertype"]
     pub fn is_supertype(&self, path: &Path) -> bool {
-        self.expressions.contains_key(path)
+        !self.direct_subtypes(path).is_empty()
     }
 }
 
@@ -427,6 +536,21 @@ mod tests {
             assert!(matches!(
                 IR::from_syntax_tree(&tree),
                 Err(SemanticError::ExpectedEntity(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn constraints_may_only_reference_direct_subtypes() {
+        for source in [
+            "SCHEMA s; ENTITY a SUPERTYPE OF (b); END_ENTITY; ENTITY b; END_ENTITY; END_SCHEMA;",
+            "SCHEMA s; ENTITY a SUPERTYPE OF (c); END_ENTITY; ENTITY b SUBTYPE OF (a); END_ENTITY; ENTITY c SUBTYPE OF (b); END_ENTITY; END_SCHEMA;",
+            "SCHEMA s; ENTITY a; END_ENTITY; ENTITY b; END_ENTITY; SUBTYPE_CONSTRAINT coverage FOR a; TOTAL_OVER(b); END_SUBTYPE_CONSTRAINT; END_SCHEMA;",
+        ] {
+            let tree = SyntaxTree::parse(source).unwrap();
+            assert!(matches!(
+                crate::ir::IR::from_syntax_tree(&tree),
+                Err(SemanticError::InvalidConstraintSubtype { .. })
             ));
         }
     }

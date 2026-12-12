@@ -7,7 +7,7 @@ use quote::{format_ident, quote};
 use crate::{
     common::{CratePaths, as_holder_ident},
     field_type::FieldType,
-    holder_attr::{FieldMapping, HolderAttr},
+    holder_attr::{EntityKind, FieldMapping, HolderAttr},
     holder_codegen,
 };
 
@@ -156,7 +156,7 @@ fn entity_mapping(
     attr: &HolderAttr,
     paths: &CratePaths,
 ) -> syn::Result<EntityMappingCode> {
-    if !attr.entity {
+    if attr.entity == EntityKind::None {
         if let Some((binding, _)) = bindings
             .iter()
             .zip(fields)
@@ -196,6 +196,12 @@ fn entity_mapping(
             local_index += 1;
         }
     }
+    let abstract_entity = attr.entity == EntityKind::Abstract;
+    let constraint = attr
+        .subtype_constraint
+        .as_ref()
+        .map_or_else(|| quote!(None), |expr| quote!(Some(#expr)));
+    let total_over = &attr.total_over;
     let trait_impl = quote! {
             #[automatically_derived]
             impl #step_p21::tables::EntityHolder for #holder_ident {
@@ -203,7 +209,14 @@ fn entity_mapping(
                     name: #name,
                     attribute_count: #local_index,
                     parents: &[#(#parent_layouts),*],
+                    abstract_entity: #abstract_entity,
+                    constraint: #constraint,
+                    total_over: &[#(#total_over),*],
                 };
+                fn validate_internal() -> #step_p21::error::Result<()> {
+                    static VALIDATION: #step_p21::tables::InternalValidation = #step_p21::tables::InternalValidation::new();
+                    VALIDATION.check(&Self::LAYOUT)
+                }
                 fn decode_parts(_parts: &mut #step_p21::tables::EntityParts<'_>) -> #step_p21::error::Result<Self> {
                     #(#parent_fields)*
                     let _values = _parts.take(&Self::LAYOUT)?;
@@ -221,6 +234,9 @@ fn entity_mapping(
         }
         fn decode_complex(_id: u64, record: &#step_p21::ast::SubSuperRecord) -> #step_p21::error::Result<Self> {
             <Self as #step_p21::tables::EntityHolder>::decode_external(record)
+        }
+        fn decode_projection(_id: u64, record: &#step_p21::ast::SubSuperRecord) -> #step_p21::error::Result<Self> {
+            <Self as #step_p21::tables::EntityHolder>::decode_projection(record)
         }
     };
     Ok(EntityMappingCode {

@@ -37,23 +37,16 @@ impl ::step_p21::tables::Holder for Sub1Holder {
 }
 #[automatically_derived]
 impl ::step_p21::tables::EntityTable<Sub1Holder> for Tables {
-    fn resolve_entity(
+    fn get_holder(
         &self,
         entity_id: u64,
-        context: &mut ::step_p21::tables::ResolutionContext,
-    ) -> ::step_p21::error::Result<Option<Sub1>> {
-        ::step_p21::tables::resolve_entity(self, &self.sub1, entity_id, context)
+    ) -> ::step_p21::error::Result<Option<::std::borrow::Cow<'_, Sub1Holder>>>
+    {
+        Ok(self.sub1.get(&entity_id).map(::std::borrow::Cow::Borrowed))
     }
 
     fn entity_ids(&self) -> Box<dyn Iterator<Item = u64> + '_> {
         Box::new(self.sub1.keys().copied())
-    }
-
-    fn owned_iter<'table>(
-        &'table self,
-    ) -> Box<dyn Iterator<Item = ::step_p21::error::Result<Sub1>> + 'table>
-    {
-        ::step_p21::tables::owned_iter(self, &self.sub1)
     }
 }
 #[doc(hidden)]
@@ -128,7 +121,7 @@ impl<'de> ::step_p21::serde::de::Deserialize<'de> for Sub1Holder {
 impl ::step_p21::tables::WithVisitor for Sub1Holder {
     type Visitor = Sub1HolderVisitor;
 
-    fn visitor_new() -> Self::Visitor {
+    fn visitor_new() -> Sub1HolderVisitor {
         Sub1HolderVisitor {}
     }
 }

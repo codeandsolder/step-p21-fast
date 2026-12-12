@@ -8,7 +8,7 @@ use crate::{
         CratePaths, as_holder_ident, as_holder_visitor, as_visitor_ident,
     },
     field_type::FieldType,
-    holder_attr::HolderAttr,
+    holder_attr::{EntityKind, HolderAttr},
 };
 
 pub fn table_arg() -> syn::Ident {
@@ -46,17 +46,25 @@ pub fn impl_entity_table(
     let holder_ident = as_holder_ident(ident);
     let step_p21 = &paths.step;
 
+    let (get_holder, ids) = if attr.entity == EntityKind::None {
+        (
+            quote!(Ok(self.#field.get(&entity_id).map(::std::borrow::Cow::Borrowed))),
+            quote!(self.#field.keys().copied()),
+        )
+    } else {
+        (
+            quote!(#step_p21::tables::find_holder(&self.#field, #step_p21::tables::TableInit::complex_instances(self), entity_id)),
+            quote!(#step_p21::tables::concrete_ids(&self.#field, #step_p21::tables::TableInit::complex_instances(self))),
+        )
+    };
     Ok(quote! {
         #[automatically_derived]
         impl #step_p21::tables::EntityTable<#holder_ident> for #table {
-            fn resolve_entity(&self, entity_id: u64, context: &mut #step_p21::tables::ResolutionContext) -> #step_p21::error::Result<Option<#ident>> {
-                #step_p21::tables::resolve_entity(self, &self.#field, entity_id, context)
+            fn get_holder(&self, entity_id: u64) -> #step_p21::error::Result<Option<::std::borrow::Cow<'_, #holder_ident>>> {
+                #get_holder
             }
             fn entity_ids(&self) -> Box<dyn Iterator<Item = u64> + '_> {
-                Box::new(self.#field.keys().copied())
-            }
-            fn owned_iter<'table>(&'table self) -> Box<dyn Iterator<Item = #step_p21::error::Result<#ident>> + 'table> {
-                #step_p21::tables::owned_iter(self, &self.#field)
+                Box::new(#ids)
             }
         }
     })
@@ -74,7 +82,7 @@ pub fn impl_with_visitor(
         #[automatically_derived]
         impl #step_p21::tables::WithVisitor for #holder_ident {
             type Visitor = #visitor_ident;
-            fn visitor_new() -> Self::Visitor {
+            fn visitor_new() -> #visitor_ident {
                 #visitor_ident {}
             }
         }

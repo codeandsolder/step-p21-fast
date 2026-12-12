@@ -12,6 +12,8 @@ pub mod test_schema {
     };
     #[derive(Debug, Clone, PartialEq, Default, TableInit)]
     pub struct Tables {
+        #[table_init(complex)]
+        __complex_instances: ::step_p21::tables::ComplexInstances,
         r#loop: HashMap<u64, as_holder!(Loop)>,
         a: HashMap<u64, as_holder!(A)>,
         c: HashMap<u64, as_holder!(C)>,

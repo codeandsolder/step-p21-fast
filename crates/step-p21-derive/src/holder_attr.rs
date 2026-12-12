@@ -19,12 +19,22 @@ pub enum FieldMapping {
     Supertype,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EntityKind {
+    #[default]
+    None,
+    Concrete,
+    Abstract,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HolderAttr {
     pub table: Option<syn::Path>,
     pub field: Option<syn::Member>,
     pub name: Option<String>,
-    pub entity: bool,
+    pub entity: EntityKind,
+    pub subtype_constraint: Option<syn::Expr>,
+    pub total_over: Vec<syn::Expr>,
     pub mapping: FieldMapping,
     pub generate_deserialize: bool,
     pub derive_eq: bool,
@@ -35,7 +45,9 @@ impl HolderAttr {
         let mut table = None;
         let mut field = None;
         let mut name = None;
-        let mut entity = false;
+        let mut entity = EntityKind::None;
+        let mut subtype_constraint = None;
+        let mut total_over = Vec::new();
         let mut mapping = FieldMapping::Direct;
         let mut generate_deserialize = false;
         let mut derive_eq = false;
@@ -70,7 +82,17 @@ impl HolderAttr {
                         ));
                     }
                 }
-                Attr::Entity => entity = true,
+                Attr::Entity => entity = EntityKind::Concrete,
+                Attr::AbstractEntity => entity = EntityKind::Abstract,
+                Attr::SubtypeConstraint(expr) => {
+                    if subtype_constraint.replace(expr).is_some() {
+                        return Err(syn::Error::new_spanned(
+                            attr,
+                            "duplicate subtype constraint",
+                        ));
+                    }
+                }
+                Attr::TotalOver(expr) => total_over.push(expr),
                 kind @ (Attr::Supertype | Attr::PlaceHolder) => {
                     if mapping != FieldMapping::Direct {
                         return Err(syn::Error::new_spanned(
@@ -97,6 +119,8 @@ impl HolderAttr {
             field,
             name,
             entity,
+            subtype_constraint,
+            total_over,
             mapping,
             generate_deserialize,
             derive_eq,
@@ -110,6 +134,9 @@ enum Attr {
     Field(syn::Member),
     Name(syn::LitStr),
     Entity,
+    AbstractEntity,
+    SubtypeConstraint(syn::Expr),
+    TotalOver(syn::Expr),
     Supertype,
     PlaceHolder,
     GenerateDeserialize,
@@ -147,6 +174,15 @@ impl syn::parse::Parse for Attr {
                 Ok(Self::Name(name))
             }
             "entity" => Ok(Self::Entity),
+            "abstract_entity" => Ok(Self::AbstractEntity),
+            "subtype_constraint" => {
+                let _: syn::Token![=] = input.parse()?;
+                Ok(Self::SubtypeConstraint(input.parse()?))
+            }
+            "total_over" => {
+                let _: syn::Token![=] = input.parse()?;
+                Ok(Self::TotalOver(input.parse()?))
+            }
             "supertype" => Ok(Self::Supertype),
             "use_place_holder" => Ok(Self::PlaceHolder),
             "generate_deserialize" => Ok(Self::GenerateDeserialize),

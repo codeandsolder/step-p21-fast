@@ -10,8 +10,10 @@ pub mod ifc4x3_dev_6a23ae8 {
         primitive::*,
         Holder, TableInit,
     };
-    #[derive(Debug, Clone, PartialEq, Default, TableInit, Eq)]
+    #[derive(Debug, Clone, PartialEq, Default, TableInit)]
     pub struct Tables {
+        #[table_init(complex)]
+        __complex_instances: ::step_p21::tables::ComplexInstances,
         ifcgeometricrepresentationcontext:
             HashMap<u64, as_holder!(Ifcgeometricrepresentationcontext)>,
     }

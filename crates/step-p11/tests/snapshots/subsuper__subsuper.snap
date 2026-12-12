@@ -12,6 +12,8 @@ pub mod test_schema {
     };
     #[derive(Debug, Clone, PartialEq, Default, TableInit)]
     pub struct Tables {
+        #[table_init(complex)]
+        __complex_instances: ::step_p21::tables::ComplexInstances,
         base: HashMap<u64, as_holder!(Base)>,
         sub: HashMap<u64, as_holder!(Sub)>,
         subsub: HashMap<u64, as_holder!(Subsub)>,
@@ -33,6 +35,7 @@ pub mod test_schema {
     # [holder (table = Tables)]
     # [holder (field = base)]
     #[holder(entity)]
+    # [holder (subtype_constraint = :: step_p21 :: tables :: SubtypeConstraint :: OneOf (& [:: step_p21 :: tables :: SubtypeConstraint :: Reference ("SUB")]))]
     #[holder(name = "BASE")]
     #[holder(generate_deserialize)]
     pub struct Base {
@@ -81,6 +84,7 @@ pub mod test_schema {
     # [holder (table = Tables)]
     # [holder (field = sub)]
     #[holder(entity)]
+    # [holder (subtype_constraint = :: step_p21 :: tables :: SubtypeConstraint :: Reference ("SUBSUB"))]
     #[holder(name = "SUB")]
     #[holder(generate_deserialize)]
     pub struct Sub {
