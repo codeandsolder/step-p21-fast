@@ -293,7 +293,7 @@ const fn lower_compatible(
 ) -> bool {
     match (original, narrowed) {
         (BoundValue::Integer(original), BoundValue::Integer(narrowed)) => {
-            narrowed >= original
+            *narrowed >= *original
         }
         _ => true,
     }
@@ -305,7 +305,7 @@ const fn upper_compatible(
 ) -> bool {
     match (original, narrowed) {
         (BoundValue::Integer(original), BoundValue::Integer(narrowed)) => {
-            narrowed <= original
+            *narrowed <= *original
         }
         (BoundValue::Integer(_), BoundValue::Unbounded) => false,
         _ => true,
@@ -315,7 +315,7 @@ const fn upper_compatible(
 const fn equal_bound(original: &BoundValue, narrowed: &BoundValue) -> bool {
     match (original, narrowed) {
         (BoundValue::Integer(original), BoundValue::Integer(narrowed)) => {
-            original == narrowed
+            *original == *narrowed
         }
         _ => true,
     }
