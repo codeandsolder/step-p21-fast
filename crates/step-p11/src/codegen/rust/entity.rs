@@ -298,7 +298,7 @@ impl Entity {
         });
 
         // Generate `Any` enum if this entity is a supertype of other entities
-        if !self.constraints.is_empty() {
+        if self.subtype_constraint.is_some() {
             self.generate_any_enum(tokens, any_eq);
             // Generate `impl Into<XxxAny> for Yyy` for self and all constraints
             self.generate_into_any(tokens);

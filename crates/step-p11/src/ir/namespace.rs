@@ -127,6 +127,22 @@ impl<'st> Namespace<'st> {
         }
     }
 
+    /// Resolve a reference that is required to name an ENTITY declaration.
+    ///
+    /// # Errors
+    /// Returns an error if the reference is absent or names another kind.
+    pub fn resolve_entity(
+        &self,
+        scope: &Scope,
+        name: &str,
+    ) -> Result<(Path, usize), SemanticError> {
+        let (path, index) = self.resolve(scope, name)?;
+        if path.ty != ScopeType::Entity {
+            return Err(SemanticError::ExpectedEntity(path));
+        }
+        Ok((path, index))
+    }
+
     /// Get an AST portion and its index corresponding the [Path]
     ///
     /// Error

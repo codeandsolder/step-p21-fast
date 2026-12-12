@@ -213,6 +213,15 @@ pub enum SemanticError {
 
     #[error("Cyclic type alias: {0}")]
     CyclicTypeAlias(Path),
+
+    #[error("Expected an ENTITY declaration, found {0}")]
+    ExpectedEntity(Path),
+
+    #[error("Cyclic entity inheritance: {0}")]
+    CyclicInheritance(Path),
+
+    #[error("Duplicate supertype {supertype} in {entity}")]
+    DuplicateSupertype { entity: Path, supertype: Path },
 }
 
 /// Legalize partial AST input into corresponding intermediate representation
