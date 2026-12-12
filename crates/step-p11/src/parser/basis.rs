@@ -1,7 +1,6 @@
 use super::{combinator::RawParseResult, reserved::is_reserved};
 use nom::{
     Parser,
-    branch::alt,
     character::complete::{char, none_of, satisfy},
     multi::{many0, many1},
 };
@@ -96,24 +95,32 @@ pub fn simple_string_literal(input: &str) -> RawParseResult<'_, String> {
 /// Returns a parse error if the input does not satisfy the corresponding
 /// EXPRESS grammar production.
 pub fn simple_id(input: &str) -> RawParseResult<'_, String> {
-    if let Ok((input, id)) = (letter, many0(alt((letter, digit, char('_')))))
-        .map(|(head, tail)| {
-            format!("{head}{}", tail.into_iter().collect::<String>())
-        })
-        .parse(input)
+    use nom::error::{ErrorKind, ParseError as _};
+    use nom_language::error::VerboseError;
+
+    if !input
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_alphabetic)
     {
-        if is_reserved(id.as_str()) {
-            Err(nom::Err::Error(nom_language::error::VerboseError {
-                errors: Vec::new(),
-            }))
-        } else {
-            Ok((input, id))
-        }
-    } else {
-        Err(nom::Err::Error(nom_language::error::VerboseError {
-            errors: Vec::new(),
-        }))
+        return Err(nom::Err::Error(VerboseError::from_error_kind(
+            input,
+            ErrorKind::Alpha,
+        )));
     }
+    let end = input
+        .as_bytes()
+        .iter()
+        .position(|byte| !byte.is_ascii_alphanumeric() && *byte != b'_')
+        .unwrap_or(input.len());
+    let (id, rest) = input.split_at(end);
+    if is_reserved(id) {
+        return Err(nom::Err::Error(VerboseError::from_error_kind(
+            input,
+            ErrorKind::Verify,
+        )));
+    }
+    Ok((rest, id.to_owned()))
 }
 
 #[cfg(test)]

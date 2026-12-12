@@ -6,12 +6,14 @@
 //! - `#[holder(field = {field_ident})]`
 //! - `#[holder(use_place_holder)]`
 //! - `#[holder(generate_deserialize)]`
+//! - `#[holder(name = "STEP_KEYWORD")]` to preserve wire identity
 //! - `#[holder(eq)]` to derive `Eq` on the generated holder
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HolderAttr {
     pub table: Option<syn::Path>,
     pub field: Option<syn::Member>,
+    pub name: Option<String>,
     pub place_holder: bool,
     pub generate_deserialize: bool,
     pub derive_eq: bool,
@@ -21,6 +23,7 @@ impl HolderAttr {
     pub fn parse(attrs: &[syn::Attribute]) -> syn::Result<Self> {
         let mut table = None;
         let mut field = None;
+        let mut name = None;
         let mut place_holder = false;
         let mut generate_deserialize = false;
         let mut derive_eq = false;
@@ -47,6 +50,14 @@ impl HolderAttr {
                 Attr::Field(ident) => {
                     field = Some(ident);
                 }
+                Attr::Name(keyword) => {
+                    if name.replace(keyword.value()).is_some() {
+                        return Err(syn::Error::new_spanned(
+                            keyword,
+                            "duplicate holder name",
+                        ));
+                    }
+                }
                 Attr::PlaceHolder => {
                     place_holder = true;
                 }
@@ -61,6 +72,7 @@ impl HolderAttr {
         Ok(Self {
             table,
             field,
+            name,
             place_holder,
             generate_deserialize,
             derive_eq,
@@ -72,6 +84,7 @@ impl HolderAttr {
 enum Attr {
     Table(syn::Path),
     Field(syn::Member),
+    Name(syn::LitStr),
     PlaceHolder,
     GenerateDeserialize,
     Eq,
@@ -91,12 +104,28 @@ impl syn::parse::Parse for Attr {
                 let member = input.parse()?;
                 Ok(Self::Field(member))
             }
+            "name" => {
+                let _eq: syn::Token![=] = input.parse()?;
+                let name: syn::LitStr = input.parse()?;
+                let value = name.value();
+                let keyword = value.strip_prefix('!').unwrap_or(&value);
+                let valid = matches!(keyword.as_bytes(), [first, rest @ ..]
+                    if (first.is_ascii_uppercase() || *first == b'_')
+                        && rest.iter().all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || *byte == b'_'));
+                if !valid {
+                    return Err(syn::Error::new_spanned(
+                        name,
+                        "expected a STEP keyword",
+                    ));
+                }
+                Ok(Self::Name(name))
+            }
             "use_place_holder" => Ok(Self::PlaceHolder),
             "generate_deserialize" => Ok(Self::GenerateDeserialize),
             "eq" => Ok(Self::Eq),
             _ => Err(syn::parse::Error::new(
                 ident.span(),
-                "expected `table`, `field`, `eq`, `generate_deserialize`, or `use_place_holder`",
+                "expected `table`, `field`, `name`, `eq`, `generate_deserialize`, or `use_place_holder`",
             )),
         }
     }
@@ -138,6 +167,23 @@ mod tests {
         assert!(syn::parse_str::<Attr>("field").is_err());
         // identifier is empty
         assert!(syn::parse_str::<Attr>("field =").is_err());
+    }
+
+    #[test]
+    fn wire_names_must_be_exact_step_keywords() {
+        for name in ["AXIS2_PLACEMENT_3D", "WRAPPED__VALUE", "!CUSTOM_1"] {
+            let attr: syn::Attribute =
+                syn::parse_quote!(#[holder(name = #name)]);
+            assert_eq!(
+                HolderAttr::parse(&[attr]).unwrap().name.as_deref(),
+                Some(name)
+            );
+        }
+        for name in ["", "lower", "9KEY", "A-B", "A B", "!"] {
+            let attr: syn::Attribute =
+                syn::parse_quote!(#[holder(name = #name)]);
+            assert!(HolderAttr::parse(&[attr]).is_err());
+        }
     }
 
     #[test]

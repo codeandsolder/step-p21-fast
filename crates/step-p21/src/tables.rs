@@ -218,6 +218,47 @@ pub trait EntityTable<T: Holder<Table = Self>> {
     ) -> Box<dyn Iterator<Item = Result<T::Owned>> + 'table>;
 }
 
+/// Keyword-to-storage dispatch shared by named and positional tables.
+/// The map's actual value type determines its STEP identity.
+pub struct TableDispatch {
+    slots: HashMap<&'static str, usize>,
+}
+
+impl TableDispatch {
+    #[must_use = "the dispatch index is used for data section hydration"]
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            slots: HashMap::with_capacity(capacity),
+        }
+    }
+
+    /// Register the actual holder type, independently of the Rust field name.
+    ///
+    /// # Errors
+    /// Returns an error if another storage map claims the same keyword.
+    pub fn register<T: Holder>(
+        &mut self,
+        _map: &HashMap<u64, T, impl std::hash::BuildHasher>,
+        index: usize,
+    ) -> Result<()> {
+        match self.slots.entry(T::name()) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(index);
+                Ok(())
+            }
+            std::collections::hash_map::Entry::Occupied(_) => {
+                Err(Error::DuplicateEntityName(T::name()))
+            }
+        }
+    }
+
+    /// Look up the selected storage slot.
+    #[must_use = "the returned slot selects a holder map"]
+    pub fn slot(&self, keyword: &str) -> Option<usize> {
+        self.slots.get(keyword).copied()
+    }
+}
+
 /// Create Table from [`DataSection`]
 pub trait TableInit: Default {
     /// Append a DATA section atomically, leaving the table unchanged on error.

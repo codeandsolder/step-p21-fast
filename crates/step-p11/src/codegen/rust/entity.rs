@@ -95,6 +95,7 @@ impl Entity {
             vec![format_ident!("{}", self.name.to_pascal_case())];
         let mut constraints =
             vec![format_ident!("{}", self.name.to_pascal_case())];
+        let mut wire_names = vec![self.name.to_ascii_uppercase()];
 
         for ty in &self.constraints {
             match ty {
@@ -102,6 +103,7 @@ impl Entity {
                     name, is_supertype, ..
                 } => {
                     variants.push(format_ident!("{}", name.to_pascal_case()));
+                    wire_names.push(name.to_ascii_uppercase());
                     if *is_supertype {
                         constraints.push(format_ident!(
                             "{}Any",
@@ -124,6 +126,7 @@ impl Entity {
             pub enum #any {
                 #(
                 #[holder(use_place_holder)]
+                #[holder(name = #wire_names)]
                 #variants(Box<#constraints>)
                 ),*
             }
@@ -271,6 +274,7 @@ impl Entity {
         let eq = supports_eq.then(|| quote! { #[derive(Eq)] #[holder(eq)] });
         let name = self.name_ident();
         let field_name = self.field_ident();
+        let wire_name = self.name.to_ascii_uppercase();
 
         // Each component of struct is called "field" in Rust,
         // and "attribute" refers other items
@@ -290,6 +294,7 @@ impl Entity {
             #eq
             #[holder(table = Tables)]
             #[holder(field = #field_name)]
+            #[holder(name = #wire_name)]
             #[holder(generate_deserialize)]
             pub struct #name {
                 #(#supertype_fields,)*

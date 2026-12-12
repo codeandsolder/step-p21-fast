@@ -1,5 +1,12 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Keep EXPRESS subtype constraints symbolic, project singleton alternatives
+  without exponential expansion, and reject invalid inheritance graphs.
+- Canonicalize EXPRESS identifiers case-insensitively and retain exact STEP
+  keywords in generated holders and SELECT variants.
+- Unify typed table dispatch across named and positional storage, including
+  aliases and holder macros; reject ambiguous wire keywords.
+
 - Preserve nested and empty Serde aggregates, reject non-record top-level values,
   validate serialization keywords and report serialization errors separately.
 - Borrow AST strings during deserialization, preserve transparent wrappers,

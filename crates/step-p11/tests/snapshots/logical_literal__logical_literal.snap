@@ -2,7 +2,7 @@
 source: crates/step-p11/tests/logical_literal.rs
 expression: tt
 ---
-pub mod IFC4X3_DEV_6a23ae8 {
+pub mod ifc4x3_dev_6a23ae8 {
     use std::collections::HashMap;
     use step_p21::{
         as_holder,
@@ -12,23 +12,24 @@ pub mod IFC4X3_DEV_6a23ae8 {
     };
     #[derive(Debug, Clone, PartialEq, Default, TableInit, Eq)]
     pub struct Tables {
-        IfcGeometricRepresentationContext:
-            HashMap<u64, as_holder!(IfcGeometricRepresentationContext)>,
+        ifcgeometricrepresentationcontext:
+            HashMap<u64, as_holder!(Ifcgeometricrepresentationcontext)>,
     }
     impl Tables {
-        pub fn IfcGeometricRepresentationContext_holders(
+        pub fn ifcgeometricrepresentationcontext_holders(
             &self,
-        ) -> &HashMap<u64, as_holder!(IfcGeometricRepresentationContext)>
+        ) -> &HashMap<u64, as_holder!(Ifcgeometricrepresentationcontext)>
         {
-            &self.IfcGeometricRepresentationContext
+            &self.ifcgeometricrepresentationcontext
         }
     }
     #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder, Eq)]
     #[holder(eq)]
     # [holder (table = Tables)]
-    # [holder (field = IfcGeometricRepresentationContext)]
+    # [holder (field = ifcgeometricrepresentationcontext)]
+    #[holder(name = "IFCGEOMETRICREPRESENTATIONCONTEXT")]
     #[holder(generate_deserialize)]
-    pub struct IfcGeometricRepresentationContext {
-        pub TrueNorth: Option<bool>,
+    pub struct Ifcgeometricrepresentationcontext {
+        pub truenorth: Option<bool>,
     }
 }

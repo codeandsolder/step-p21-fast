@@ -26,15 +26,15 @@ impl Input {
         e: &syn::DataEnum,
         attr: &HolderAttr,
     ) -> syn::Result<Self> {
-        let name = ident.to_string().to_screaming_snake_case();
+        let name = attr
+            .name
+            .clone()
+            .unwrap_or_else(|| ident.to_string().to_screaming_snake_case());
         let holder_ident = as_holder_ident(ident);
         let holder_visitor_ident = as_visitor_ident(&holder_ident);
         let variants: Vec<syn::Ident> =
             e.variants.iter().map(|var| var.ident.clone()).collect();
-        let variant_names: Vec<_> = variants
-            .iter()
-            .map(|id| id.to_string().to_screaming_snake_case())
-            .collect();
+        let mut variant_names = Vec::new();
         let table = attr.table.clone().ok_or_else(|| {
             syn::Error::new(ident.span(), "table attribute is lacked")
         })?;
@@ -45,8 +45,19 @@ impl Input {
         let mut variant_into_exprs = Vec::new();
         let mut place_holders = Vec::new();
         for var in &e.variants {
-            let HolderAttr { place_holder, .. } =
-                HolderAttr::parse(&var.attrs)?;
+            let HolderAttr {
+                place_holder, name, ..
+            } = HolderAttr::parse(&var.attrs)?;
+            let name = name.unwrap_or_else(|| {
+                var.ident.to_string().to_screaming_snake_case()
+            });
+            if variant_names.contains(&name) {
+                return Err(syn::Error::new_spanned(
+                    var,
+                    "duplicate SELECT wire keyword",
+                ));
+            }
+            variant_names.push(name);
             place_holders.push(place_holder);
 
             if !matches!(&var.fields, syn::Fields::Unnamed(fields) if fields.unnamed.len() == 1)

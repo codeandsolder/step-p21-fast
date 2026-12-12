@@ -1,3 +1,4 @@
+use check_keyword::CheckKeyword;
 use inflector::Inflector;
 use proc_macro2::TokenStream;
 use quote::{TokenStreamExt, format_ident, quote};
@@ -18,13 +19,15 @@ impl TypeDecl {
 impl Simple {
     fn emit(&self, tokens: &mut TokenStream, supports_eq: bool) {
         let eq = supports_eq.then(|| quote! { #[derive(Eq)] #[holder(eq)] });
-        let field_name = format_ident!("{}", &self.id.to_snake_case());
+        let field_name = format_ident!("{}", self.id.as_str().into_safe());
+        let wire_name = self.id.to_ascii_uppercase();
         let id = format_ident!("{}", &self.id.to_pascal_case());
         let ty = &self.ty;
         let (derive, _) = simple_meta(&field_name);
         tokens.append_all(quote! {
             #derive
             #eq
+            #[holder(name = #wire_name)]
             pub struct #id(pub #ty);
         });
     }
@@ -33,7 +36,8 @@ impl Simple {
 impl Rename {
     fn emit(&self, tokens: &mut TokenStream, supports_eq: bool) {
         let eq = supports_eq.then(|| quote! { #[derive(Eq)] #[holder(eq)] });
-        let field_name = format_ident!("{}", &self.id.to_snake_case());
+        let field_name = format_ident!("{}", self.id.as_str().into_safe());
+        let wire_name = self.id.to_ascii_uppercase();
         let id = format_ident!("{}", &self.id.to_pascal_case());
         let ty = &self.ty;
         let (derive, use_place_holder) = match ty {
@@ -52,6 +56,7 @@ impl Rename {
         tokens.append_all(quote! {
             #derive
             #eq
+            #[holder(name = #wire_name)]
             pub struct #id(#use_place_holder pub #ty);
         });
     }
@@ -104,7 +109,9 @@ impl Select {
     fn emit(&self, tokens: &mut TokenStream, supports_eq: bool) {
         let eq = supports_eq.then(|| quote! { #[derive(Eq)] #[holder(eq)] });
         let id = format_ident!("{}", &self.id.to_pascal_case());
+        let wire_name = self.id.to_ascii_uppercase();
         let mut entries = Vec::new();
+        let mut wire_names = Vec::new();
         let mut entry_types = Vec::new();
         let mut use_place_holder = Vec::new();
         for ty in &self.types {
@@ -113,6 +120,7 @@ impl Select {
                     name, is_supertype, ..
                 } => {
                     entries.push(format_ident!("{}", name.to_pascal_case()));
+                    wire_names.push(name.to_ascii_uppercase());
                     if *is_supertype {
                         entry_types.push(quote! { #ty });
                     } else {
@@ -125,6 +133,7 @@ impl Select {
                     name, is_enumerate, ..
                 } => {
                     entries.push(format_ident!("{}", name.to_pascal_case()));
+                    wire_names.push(name.to_ascii_uppercase());
                     if *is_enumerate {
                         entry_types.push(quote! { #ty });
                         use_place_holder.push(quote! {});
@@ -147,10 +156,12 @@ impl Select {
             #[derive(Debug, Clone, PartialEq, Holder)]
             #eq
             #[holder(table = Tables)]
+            #[holder(name = #wire_name)]
             #[holder(generate_deserialize)]
             pub enum #id {
                 #(
                 #use_place_holder
+                #[holder(name = #wire_names)]
                 #entries(#entry_types)
                 ),*
             }

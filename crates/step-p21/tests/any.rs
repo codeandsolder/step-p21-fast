@@ -26,8 +26,8 @@ use test_schema::*;
 const EXAMPLE: &str = r"
 DATA;
   #1 = BASE(1.0);
-  #2 = SUB_1(BASE((1.0)), 2.0);
-  #3 = SUB_2(#1, 4.0);
+  #2 = SUB1(BASE((1.0)), 2.0);
+  #3 = SUB2(#1, 4.0);
 ENDSEC;
 ";
 
@@ -53,14 +53,14 @@ fn deserialize_sub1() {
     }
 
     test(
-        "SUB_1(BASE((1.0)), 2.0)",
+        "SUB1(BASE((1.0)), 2.0)",
         &Sub1Holder {
             base: BaseHolder { x: 1.0 }.into(),
             y1: 2.0,
         },
     );
     test(
-        "SUB_1(#3, 2.0)",
+        "SUB1(#3, 2.0)",
         &Sub1Holder {
             base: Name::Entity(3).into(),
             y1: 2.0,
@@ -80,14 +80,14 @@ fn deserialize_base_any() {
     }
 
     test(
-        "SUB_1(BASE((1.0)), 2.0)",
+        "SUB1(BASE((1.0)), 2.0)",
         &BaseAnyHolder::Sub1(Box::new(Sub1Holder {
             base: BaseHolder { x: 1.0 }.into(),
             y1: 2.0,
         })),
     );
     test(
-        "SUB_1(#3, 2.0)",
+        "SUB1(#3, 2.0)",
         &BaseAnyHolder::Sub1(Box::new(Sub1Holder {
             base: Name::Entity(3).into(),
             y1: 2.0,
@@ -108,14 +108,14 @@ fn deserialize_base_any_placeholder() {
     }
 
     test(
-        "SUB_1(BASE((1.0)), 2.0)",
+        "SUB1(BASE((1.0)), 2.0)",
         &PlaceHolder::Owned(BaseAnyHolder::Sub1(Box::new(Sub1Holder {
             base: BaseHolder { x: 1.0 }.into(),
             y1: 2.0,
         }))),
     );
     test(
-        "SUB_1(#3, 2.0)",
+        "SUB1(#3, 2.0)",
         &PlaceHolder::Owned(BaseAnyHolder::Sub1(Box::new(Sub1Holder {
             base: Name::Entity(3).into(),
             y1: 2.0,
@@ -139,14 +139,14 @@ fn into_base_any() {
     }
 
     test(
-        "SUB_1(BASE((1.0)), 2.0)",
+        "SUB1(BASE((1.0)), 2.0)",
         &BaseAny::Sub1(Box::new(Sub1 {
             base: Base { x: 1.0 },
             y1: 2.0,
         })),
     );
     test(
-        "SUB_1(#1, 2.0)",
+        "SUB1(#1, 2.0)",
         &BaseAny::Sub1(Box::new(Sub1 {
             base: Base { x: 1.0 },
             y1: 2.0,
@@ -213,7 +213,7 @@ fn get_owned_any() {
     let any1 = EntityTable::<BaseAnyHolder>::get_owned(&table, 1).unwrap();
     assert_eq!(any1, BaseAny::Base(Box::new(Base { x: 1.0 })));
 
-    // #2 = SUB_1(BASE((1.0)), 2.0);
+    // #2 = SUB1(BASE((1.0)), 2.0);
     let any2 = EntityTable::<BaseAnyHolder>::get_owned(&table, 2).unwrap();
     assert_eq!(
         any2,
@@ -223,7 +223,7 @@ fn get_owned_any() {
         }))
     );
 
-    // #3 = SUB_2(#1, 4.0);
+    // #3 = SUB2(#1, 4.0);
     let any3 = EntityTable::<BaseAnyHolder>::get_owned(&table, 3).unwrap();
     assert_eq!(
         any3,
@@ -242,13 +242,13 @@ fn as_ref_base_any() {
     let any1 = EntityTable::<BaseAnyHolder>::get_owned(&table, 1).unwrap();
     assert_eq!(any1.as_ref(), &Base { x: 1.0 });
 
-    // #2 = SUB_1(BASE((1.0)), 2.0);
+    // #2 = SUB1(BASE((1.0)), 2.0);
     let any2 = EntityTable::<BaseAnyHolder>::get_owned(&table, 2).unwrap();
     assert_eq!(any2.as_ref(), &Base { x: 1.0 });
     let sub2 = EntityTable::<Sub1Holder>::get_owned(&table, 2).unwrap();
     assert_eq!(sub2.as_ref(), &Base { x: 1.0 });
 
-    // #3 = SUB_2(#1, 4.0);
+    // #3 = SUB2(#1, 4.0);
     let any3 = EntityTable::<BaseAnyHolder>::get_owned(&table, 3).unwrap();
     assert_eq!(any3.as_ref(), &Base { x: 1.0 });
     let sub3 = EntityTable::<Sub2Holder>::get_owned(&table, 3).unwrap();

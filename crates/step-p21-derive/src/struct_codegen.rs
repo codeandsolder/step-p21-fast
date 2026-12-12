@@ -162,7 +162,10 @@ pub fn derive_holder(
         })
         .collect::<syn::Result<Vec<_>>>()?;
     let holder_ident = as_holder_ident(ident);
-    let name = ident.to_string().to_screaming_snake_case();
+    let name = attr
+        .name
+        .clone()
+        .unwrap_or_else(|| ident.to_string().to_screaming_snake_case());
     let holder_derives =
         holder_codegen::holder_derive_attrs(attr.derive_eq, false);
     let holder_types = fields.iter().map(|field| &field.ty);

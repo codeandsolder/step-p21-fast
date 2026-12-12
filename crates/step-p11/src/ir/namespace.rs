@@ -234,6 +234,20 @@ mod tests {
     }
 
     #[test]
+    fn express_identifiers_resolve_case_insensitively() {
+        let source = "SCHEMA MiXeD; TYPE Count = INTEGER; END_TYPE; ENTITY Item; n : COUNT; END_ENTITY; END_SCHEMA;";
+        let tree = SyntaxTree::parse(source).unwrap();
+        let ir = crate::ir::IR::from_syntax_tree(&tree).unwrap();
+        assert_eq!(ir.schemas[0].name, "mixed");
+        assert_eq!(ir.schemas[0].entities[0].name, "item");
+        let duplicate = SyntaxTree::parse("SCHEMA s; ENTITY Thing; END_ENTITY; ENTITY THING; END_ENTITY; END_SCHEMA;").unwrap();
+        assert!(matches!(
+            Namespace::new(&duplicate),
+            Err(SemanticError::DuplicatedDeclaration(_))
+        ));
+    }
+
+    #[test]
     fn duplicate_names_fail_before_resolution() {
         for source in [
             "SCHEMA s; ENTITY a; END_ENTITY; ENTITY a; END_ENTITY; END_SCHEMA;",

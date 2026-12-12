@@ -10,7 +10,12 @@ macro_rules! impl_id {
         /// Returns a parse error if the input does not satisfy the
         /// corresponding EXPRESS grammar production.
         pub fn $name(input: &str) -> ParseResult<'_, String> {
-            remarked(simple_id).parse(input)
+            remarked(simple_id)
+                .map(|mut id| {
+                    id.make_ascii_lowercase();
+                    id
+                })
+                .parse(input)
         }
     };
 }
