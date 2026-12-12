@@ -333,6 +333,12 @@ impl Entity {
             quote!(#[holder(derived_slot = #step_p21_path::tables::AttributeSlot { entity: #entity, index: #index })])
         });
 
+        let derivations = self.derivations.iter().map(|derivation| {
+            let definition =
+                super::domain::derivation_tokens(derivation, step_p21_path);
+            quote!(#[holder(numeric_derivation = #definition)])
+        });
+
         // Each component of struct is called "field" in Rust,
         // and "attribute" refers other items
         //
@@ -368,6 +374,7 @@ impl Entity {
             #constraint
             #(#total_over)*
             #(#derived_slots)*
+            #(#derivations)*
             #[holder(name = #wire_name)]
             #[holder(generate_deserialize)]
             pub struct #name {

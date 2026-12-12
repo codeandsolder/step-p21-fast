@@ -38,7 +38,7 @@ fn complex_code(
         quote! {
             for slot in &plan.leaves {
                 match slot.index {
-                    #(#indices => #step_p21::tables::validate_projection(&self.#members, *id, subsuper, &plan.derived)?,)*
+                    #(#indices => #step_p21::tables::validate_projection(&self.#members, *id, subsuper, &plan.mapping)?,)*
                     _ => return Err(Error::UnsupportedComplexEntity(*id)),
                 }
             }
@@ -131,7 +131,7 @@ pub fn derive_table_init(
                             let plan = dispatch.complex_plan(*id, subsuper, stringify!(#ident))?;
                             if let [slot] = plan.leaves.as_slice() {
                                 match slot.index {
-                                    #(#indices => staged.#indices.push((*id, #step_p21::tables::Holder::decode_projection(*id, subsuper, &plan.derived)?)),)*
+                                    #(#indices => staged.#indices.push((*id, #step_p21::tables::Holder::decode_projection(*id, subsuper, &plan.mapping)?)),)*
                                     _ => return Err(Error::UnsupportedComplexEntity(*id)),
                                 }
                             } else {

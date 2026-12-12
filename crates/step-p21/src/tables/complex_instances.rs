@@ -1,5 +1,8 @@
 //! One canonical record per multi-leaf entity, with a lightweight leaf index.
-use crate::{ast::SubSuperRecord, tables::AttributeSlot};
+use crate::{
+    ast::SubSuperRecord,
+    tables::{AttributeSlot, InstanceLayout},
+};
 use std::collections::{HashMap, HashSet};
 
 /// One storage slot selected by schema-aware external mapping.
@@ -13,7 +16,7 @@ pub struct ComplexSlot {
 #[derive(Debug)]
 pub struct ComplexPlan {
     pub leaves: Vec<ComplexSlot>,
-    pub derived: Vec<AttributeSlot>,
+    pub mapping: InstanceLayout,
 }
 
 /// Multi-leaf instance data is retained once, not copied into independent maps.
@@ -21,7 +24,7 @@ pub struct ComplexPlan {
 pub struct ComplexInstance {
     record: SubSuperRecord,
     leaves: Vec<&'static str>,
-    derived: Vec<AttributeSlot>,
+    mapping: InstanceLayout,
 }
 
 impl ComplexInstance {
@@ -37,7 +40,12 @@ impl ComplexInstance {
 
     #[must_use = "the returned slots describe which parameters are derived"]
     pub fn derived_slots(&self) -> &[AttributeSlot] {
-        &self.derived
+        self.mapping.derived_slots()
+    }
+
+    #[must_use = "all leaf projections share the same effective mapping"]
+    pub const fn mapping(&self) -> &InstanceLayout {
+        &self.mapping
     }
 
     #[must_use = "the result determines whether this projection is available"]
@@ -92,7 +100,7 @@ impl ComplexInstances {
             ComplexInstance {
                 record,
                 leaves,
-                derived: plan.derived,
+                mapping: plan.mapping,
             },
         );
     }

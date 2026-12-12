@@ -27,6 +27,7 @@ SCHEMA dynamic_specs;
     ENTITY renamed_branch SUBTYPE OF (base);
         SELF\base.count_hint RENAMED length_hint : count_type;
         text : STRING (length_hint) FIXED;
+        old_text : STRING (count_hint) FIXED;
     END_ENTITY;
     ENTITY optional_bound;
         values : LIST [0:limit] OF INTEGER;
@@ -67,7 +68,7 @@ fn both_mapping_formats_use_forward_and_inherited_slots() {
     assert_eq!(first, second);
     assert_eq!(first.title, "aé中");
     assert_eq!(first.marker, "中");
-    let table: Tables = "DATA; #1=RENAMED_BRANCH(('ab'),2,'xy'); ENDSEC;"
+    let table: Tables = "DATA; #1=RENAMED_BRANCH(('ab'),2,'xy','zz'); ENDSEC;"
         .parse()
         .unwrap();
     assert_eq!(
@@ -137,14 +138,24 @@ fn dynamic_arithmetic_preserves_indeterminate_and_integer_semantics() {
 }
 
 #[test]
-fn unresolved_graph_and_derived_values_report_errors_not_unbounded_results() {
-    let error = "DATA; #1=DERIVED_BOUND((1,2)); ENDSEC;"
-        .parse::<Tables>()
-        .err()
-        .unwrap();
-    assert!(
-        matches!(error, Error::EntityAttribute { source, .. } if matches!(*source, Error::DynamicAggregateBound(_)))
+fn derived_constant_bounds_are_evaluated() {
+    let table: Tables =
+        "DATA; #1=DERIVED_BOUND((1,2)); ENDSEC;".parse().unwrap();
+    assert_eq!(
+        EntityTable::<DerivedBoundHolder>::get_owned(&table, 1)
+            .unwrap()
+            .values,
+        vec![1, 2]
     );
+    assert!(
+        "DATA; #1=DERIVED_BOUND((1,2,3)); ENDSEC;"
+            .parse::<Tables>()
+            .is_err()
+    );
+}
+
+#[test]
+fn unresolved_graph_values_report_errors_not_unbounded_results() {
     let error = "DATA; #1=UNAVAILABLE((1),#2); #2=COUNT_TYPE(2); ENDSEC;"
         .parse::<Tables>()
         .err()

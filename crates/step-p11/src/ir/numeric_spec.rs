@@ -1,5 +1,8 @@
 //! Compile numeric specifications into constants or instance expressions.
-use super::{AttributeSlot, Named, Namespace, Scope, SemanticError};
+use super::{
+    AttributeSlot, Named, Namespace, Scope, SemanticError,
+    attribute_mapping::Origin,
+};
 use crate::ast::{
     self, BinaryOperator, BuiltInConstant, BuiltInFunction, Expression,
     FunctionCallName, Literal, QualifiableFactor, Qualifier, UnaryOperator,
@@ -14,9 +17,96 @@ use step_p21::tables::{
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Instruction {
     Constant(NumericValue),
-    Read(AttributeSlot, NumericRead),
+    Read(AttributeIdentity, NumericRead),
     Unary(NumericUnary),
     Binary(NumericOperator),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum AttributeIdentity {
+    Explicit(AttributeSlot),
+    Derived { entity: String, name: String },
+}
+
+impl AttributeIdentity {
+    fn from_origin(origin: Origin) -> Option<Self> {
+        match origin {
+            Origin::Explicit(slot) => Some(Self::Explicit(slot)),
+            Origin::Derived { entity, name } => {
+                Some(Self::Derived { entity, name })
+            }
+            Origin::Inverse { .. } => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DerivationProgram {
+    Code(Vec<Instruction>),
+    Unsupported(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Derivation {
+    pub attribute: AttributeIdentity,
+    pub program: DerivationProgram,
+}
+
+pub(super) fn derivations(
+    ns: &Namespace,
+    scope: &Scope,
+    entity: &ast::Entity,
+) -> Result<Vec<Derivation>, SemanticError> {
+    let Some(clause) = &entity.derive_clause else {
+        return Ok(Vec::new());
+    };
+    let mut result = Vec::with_capacity(clause.attributes.len());
+    for attr in &clause.attributes {
+        let origin = match &attr.attr {
+            ast::AttributeDecl::Reference(name) => Some(Origin::Derived {
+                entity: entity.name.clone(),
+                name: name.clone(),
+            }),
+            ast::AttributeDecl::Qualified {
+                group, attribute, ..
+            } => ns.attribute_origin(scope, Some(group), attribute)?,
+        };
+        let Some(attribute) = origin.and_then(AttributeIdentity::from_origin)
+        else {
+            return Err(invalid(&attr.expr));
+        };
+        let mut compiler = Compiler::new(ns);
+        // All derivations retain their identity, even when their return
+        // type or expression is outside the numeric evaluator's scope.
+        let ty = compiler.simple_type(
+            &scope.popped().ok_or_else(|| invalid(&attr.expr))?,
+            &attr.ty,
+        )?;
+        let expression_value = match ty {
+            Some(ast::SimpleType::Integer) => compiler
+                .compile(scope, &attr.expr)?
+                .unary(NumericUnary::RequireInteger, &attr.expr)?,
+            Some(ast::SimpleType::Real { .. }) => compiler
+                .compile(scope, &attr.expr)?
+                .unary(NumericUnary::ToReal, &attr.expr)?,
+            Some(ast::SimpleType::Number) => {
+                compiler.compile(scope, &attr.expr)?
+            }
+            _ => Value::Unsupported,
+        };
+        let program = match expression_value {
+            Value::Unsupported => {
+                DerivationProgram::Unsupported(format!("{:?}", attr.expr))
+            }
+            value => {
+                let mut program = Vec::new();
+                value.append(&mut program);
+                DerivationProgram::Code(program)
+            }
+        };
+        result.push(Derivation { attribute, program });
+    }
+    Ok(result)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -200,13 +290,14 @@ impl<'a, 'st> Compiler<'a, 'st> {
         name: &str,
         mut read: NumericRead,
     ) -> Result<Value, SemanticError> {
-        let Some(slot) = self.namespace.explicit_slot(scope, group, name)?
+        let Some(origin) =
+            self.namespace.attribute_origin(scope, group, name)?
         else {
             return Ok(Value::Unsupported);
         };
         if read == NumericRead::Value
             && let Some((schema, ty)) =
-                self.namespace.slot_type(scope, &slot)?
+                self.namespace.attribute_type(scope, &origin)?
             && matches!(
                 self.simple_type(&schema, ty)?,
                 Some(ast::SimpleType::Real { .. })
@@ -214,7 +305,10 @@ impl<'a, 'st> Compiler<'a, 'st> {
         {
             read = NumericRead::RealValue;
         }
-        Ok(Value::Program(vec![Instruction::Read(slot, read)]))
+        let Some(attribute) = AttributeIdentity::from_origin(origin) else {
+            return Ok(Value::Unsupported);
+        };
+        Ok(Value::Program(vec![Instruction::Read(attribute, read)]))
     }
 
     fn attribute(

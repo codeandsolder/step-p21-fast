@@ -124,15 +124,16 @@ pub use domain::{AggregateKind, BoundValue, Domain};
 mod entity_mapping;
 mod numeric;
 pub use numeric::{
-    NumericInstruction, NumericOperator, NumericRead, NumericUnary,
-    NumericValue,
+    NumericAttribute, NumericDerivation, NumericInstruction, NumericOperator,
+    NumericProgram, NumericRead, NumericUnary, NumericValue,
 };
 mod subtype_constraint;
 pub use complex_instances::{
     ComplexInstance, ComplexInstances, ComplexPlan, ComplexSlot,
 };
 pub use entity_mapping::{
-    AttributeSlot, EntityHolder, EntityLayout, EntityParts, InternalValidation,
+    AttributeSlot, EntityHolder, EntityLayout, EntityParts, InstanceLayout,
+    InternalValidation,
 };
 pub use subtype_constraint::SubtypeConstraint;
 
@@ -257,7 +258,7 @@ pub trait Holder: IntoOwned {
     fn decode_projection(
         id: u64,
         _record: &SubSuperRecord,
-        _derived: &[AttributeSlot],
+        _mapping: &InstanceLayout,
     ) -> Result<Self>
     where
         Self: de::DeserializeOwned,
@@ -461,7 +462,7 @@ impl TableDispatch {
         }
         Ok(ComplexPlan {
             leaves,
-            derived: EntityLayout::collect_derived(layouts.values().copied()),
+            mapping: InstanceLayout::from_components(&layouts),
         })
     }
 }
@@ -520,12 +521,8 @@ pub fn find_holder<'table, T: Holder + de::DeserializeOwned>(
         .and_then(|store| store.get(id))
         .filter(|instance| instance.has_leaf(T::name()))
         .map(|instance| {
-            T::decode_projection(
-                id,
-                instance.record(),
-                instance.derived_slots(),
-            )
-            .map(Cow::Owned)
+            T::decode_projection(id, instance.record(), instance.mapping())
+                .map(Cow::Owned)
         })
         .transpose()
 }
@@ -550,9 +547,9 @@ pub fn validate_projection<T: Holder + de::DeserializeOwned>(
     _map: &HashMap<u64, T, impl std::hash::BuildHasher>,
     id: u64,
     record: &SubSuperRecord,
-    derived: &[AttributeSlot],
+    mapping: &InstanceLayout,
 ) -> Result<()> {
-    T::decode_projection(id, record, derived).map(drop)
+    T::decode_projection(id, record, mapping).map(drop)
 }
 
 /// Helper function to implement `TableInit` trait

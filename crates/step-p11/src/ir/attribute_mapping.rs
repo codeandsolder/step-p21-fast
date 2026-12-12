@@ -8,7 +8,7 @@ use crate::ast::{self, AttributeDecl};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum Origin {
+pub(super) enum Origin {
     Explicit(AttributeSlot),
     Derived { entity: String, name: String },
     Inverse { entity: String, name: String },
@@ -18,7 +18,9 @@ enum Origin {
 pub(super) struct Visible {
     names: HashMap<String, HashSet<Origin>>,
     ancestors: HashSet<String>,
+    declared: HashSet<Origin>,
     derived: BTreeSet<AttributeSlot>,
+    inherited_derived: BTreeSet<AttributeSlot>,
 }
 
 impl Visible {
@@ -28,15 +30,12 @@ impl Visible {
             .is_some_and(|origins| !origins.is_empty())
     }
 
-    pub(super) fn explicit_slot(&self, name: &str) -> Option<AttributeSlot> {
+    pub(super) fn origin(&self, name: &str) -> Option<Origin> {
         let origins = self.names.get(name)?;
         if origins.len() != 1 {
             return None;
         }
-        match origins.iter().next()? {
-            Origin::Explicit(slot) => Some(slot.clone()),
-            Origin::Derived { .. } | Origin::Inverse { .. } => None,
-        }
+        origins.iter().next().cloned()
     }
 
     pub(super) fn has_group(&self, group: &str) -> bool {
@@ -44,6 +43,13 @@ impl Visible {
     }
 
     fn inherit(&mut self, parent: &Self, name: &str) {
+        self.inherited_derived.extend(
+            parent
+                .derived
+                .iter()
+                .chain(&parent.inherited_derived)
+                .cloned(),
+        );
         self.ancestors.insert(name.to_owned());
         self.ancestors.extend(parent.ancestors.iter().cloned());
         for (name, origins) in &parent.names {
@@ -55,6 +61,7 @@ impl Visible {
     }
 
     fn declare(&mut self, name: &str, origin: Origin) {
+        self.declared.insert(origin.clone());
         self.names
             .entry(name.to_owned())
             .or_default()
@@ -84,29 +91,32 @@ impl Visible {
         if !self.ancestors.contains(group) {
             return Err(invalid());
         }
-        let origins = resolved
-            .get(group)
-            .and_then(|visible| visible.names.get(attribute))
-            .ok_or_else(invalid)?;
+        let group_layout = resolved.get(group).ok_or_else(invalid)?;
+        let origins = group_layout.names.get(attribute).ok_or_else(invalid)?;
         if origins.len() != 1 {
             return Err(invalid());
         }
         let origin = origins.iter().next().ok_or_else(invalid)?;
+        if !group_layout.declared.contains(origin)
+            || !self.declared.insert(origin.clone())
+        {
+            return Err(invalid());
+        }
         match (kind, origin) {
-            (Kind::Explicit, Origin::Explicit(_))
-            | (Kind::Inverse, Origin::Inverse { .. })
+            (Kind::Explicit, Origin::Explicit(slot))
+                if !self.inherited_derived.contains(slot) => {}
+            (Kind::Inverse, Origin::Inverse { .. })
             | (Kind::Derived, Origin::Derived { .. }) => {}
             (Kind::Derived, Origin::Explicit(slot)) => {
                 self.derived.insert(slot.clone());
             }
             _ => return Err(invalid()),
         }
-        // Keep the original identity through renamed and chained
-        // redeclarations. Remove the old name only for this origin (other
-        // inherited declarations with that name are distinct).
+        // ISO 10303-11 9.2.3.4: RENAMED adds an identifier. The
+        // original identifier remains visible and names the same attribute.
         if let Some(rename) = rename {
-            if let Some(old) = self.names.get_mut(attribute) {
-                old.remove(origin);
+            if self.contains(rename) {
+                return Err(invalid());
             }
             self.declare(rename, origin.clone());
         }
@@ -282,4 +292,43 @@ pub(super) fn apply(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        ast::SyntaxTree,
+        ir::{IR, SemanticError},
+    };
+
+    #[test]
+    fn redeclarations_require_a_declaring_group_and_a_fresh_alias() {
+        for source in [
+            r"SCHEMA s; ENTITY root; cap : INTEGER; END_ENTITY;
+            ENTITY mid SUBTYPE OF (root); END_ENTITY;
+            ENTITY leaf SUBTYPE OF (mid); SELF\mid.cap : INTEGER; END_ENTITY; END_SCHEMA;",
+            r"SCHEMA s; ENTITY root; cap : INTEGER; n : INTEGER; END_ENTITY;
+            ENTITY leaf SUBTYPE OF (root); SELF\root.cap RENAMED n : INTEGER; END_ENTITY; END_SCHEMA;",
+        ] {
+            let tree = SyntaxTree::parse(source).unwrap();
+            assert!(matches!(
+                IR::from_syntax_tree(&tree),
+                Err(SemanticError::InvalidAttributeRedeclaration { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn inherited_derived_attribute_cannot_become_explicit_again() {
+        let source = r"SCHEMA s;
+          ENTITY root; cap : INTEGER; END_ENTITY;
+          ENTITY child SUBTYPE OF (root); DERIVE SELF\root.cap : INTEGER := 2; END_ENTITY;
+          ENTITY leaf SUBTYPE OF (child); SELF\root.cap : INTEGER; END_ENTITY;
+          END_SCHEMA;";
+        let tree = SyntaxTree::parse(source).unwrap();
+        assert!(matches!(
+            IR::from_syntax_tree(&tree),
+            Err(SemanticError::InvalidAttributeRedeclaration { .. })
+        ));
+    }
 }

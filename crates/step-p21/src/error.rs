@@ -122,6 +122,15 @@ pub enum Error {
     #[error("Cannot evaluate EXPRESS numeric expression: {0}")]
     NumericEvaluation(&'static str),
 
+    #[error("Cyclic derived attribute {0:?}")]
+    CyclicDerivedAttribute(crate::tables::NumericAttribute),
+
+    #[error("Ambiguous derived attribute {0:?}")]
+    AmbiguousDerivedAttribute(crate::tables::NumericAttribute),
+
+    #[error("Unsupported derived expression: {0}")]
+    UnsupportedDerivation(&'static str),
+
     #[error("Cannot evaluate dynamic EXPRESS aggregate bound: {0}")]
     DynamicAggregateBound(&'static str),
 

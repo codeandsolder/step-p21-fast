@@ -12,6 +12,7 @@ pub struct Entity {
     pub name: String,
     pub attributes: Vec<EntityAttribute>,
     pub derived_slots: Vec<AttributeSlot>,
+    pub derivations: Vec<super::Derivation>,
 
     /// List of constraints corresponding to `SUBTYPE_CONSTRAINTS`
     /// and `SUPERTYPE OF` declaration in EXPRESS schema
@@ -130,6 +131,11 @@ impl Legalize for Entity {
             name,
             attributes,
             derived_slots: Vec::new(),
+            derivations: super::numeric_spec::derivations(
+                ns,
+                &entity_scope,
+                entity,
+            )?,
             constraints,
             subtypes,
             is_abstract: ss.is_abstract(&path),
