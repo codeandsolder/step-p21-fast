@@ -1,5 +1,10 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Evaluate numeric DERIVE expressions during domain validation, preserving
+  original attribute identity and omission markers. Resolve the effective
+  declaration across all facets, detect cycles and ambiguous overrides, and
+  memoize evaluated derived values within each instance projection.
+
 - Compile instance-dependent numeric specifications to typed postfix instructions
   referring to original attribute slots. Share constant folding and runtime
   arithmetic; validate forward/inherited attributes in both Part 21 mappings.

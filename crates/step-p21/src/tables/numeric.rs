@@ -29,6 +29,8 @@ pub enum NumericOperator {
 pub enum NumericUnary {
     Negate,
     Abs,
+    ToReal,
+    RequireInteger,
 }
 
 impl NumericValue {
@@ -85,16 +87,35 @@ impl NumericValue {
     /// # Errors
     /// Returns an error when the result is out of range.
     pub fn unary(self, operator: NumericUnary) -> Result<Self> {
+        match (operator, self) {
+            (_, Self::Indeterminate) => return Ok(self),
+            (NumericUnary::ToReal, _) => return Self::real(self.as_real()?),
+            (NumericUnary::RequireInteger, Self::Integer(_)) => {
+                return Ok(self);
+            }
+            (NumericUnary::RequireInteger, _) => {
+                return Err(Error::NumericEvaluation(
+                    "derived attribute requires an integer",
+                ));
+            }
+            _ => {}
+        }
         match self {
             Self::Integer(value) => match operator {
                 NumericUnary::Negate => value.checked_neg(),
                 NumericUnary::Abs => value.checked_abs(),
+                _ => None,
             }
             .map(Self::Integer)
             .ok_or(Error::NumericEvaluation("integer overflow")),
             Self::Real(bits) => Self::real(match operator {
                 NumericUnary::Negate => -f64::from_bits(bits),
                 NumericUnary::Abs => f64::from_bits(bits).abs(),
+                _ => {
+                    return Err(Error::NumericEvaluation(
+                        "invalid unary operator",
+                    ));
+                }
             }),
             Self::Indeterminate => Ok(self),
         }
@@ -160,7 +181,10 @@ pub enum NumericRead {
 }
 
 impl NumericRead {
-    fn read(self, mut parameter: &Parameter) -> Result<NumericValue> {
+    pub(super) fn read(
+        self,
+        mut parameter: &Parameter,
+    ) -> Result<NumericValue> {
         while let Parameter::Typed {
             parameter: inner, ..
         } = parameter
@@ -197,18 +221,48 @@ impl NumericRead {
     }
 }
 
+/// Logical attribute identity: an explicit wire slot or an ordinary DERIVE
+/// declaration (which has no wire slot).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum NumericAttribute {
+    Explicit(AttributeSlot),
+    Derived {
+        entity: &'static str,
+        name: &'static str,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NumericProgram {
+    Code(&'static [NumericInstruction]),
+    Unsupported(&'static str),
+    Ambiguous,
+}
+
+/// A declaration's numeric derivation, potentially overriding an inherited
+/// attribute. Non-numeric or unsupported expressions still retain identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NumericDerivation {
+    pub attribute: NumericAttribute,
+    pub program: NumericProgram,
+}
+
 /// A compiled, postfix numeric expression. The compiler resolves each read
 /// to the original explicit attribute slot, independent of source spelling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NumericInstruction {
     Constant(NumericValue),
-    Read(AttributeSlot, NumericRead),
+    Read(NumericAttribute, NumericRead),
     Unary(NumericUnary),
     Binary(NumericOperator),
 }
 
 pub(super) trait NumericContext {
-    fn parameter(&self, slot: AttributeSlot) -> Result<&Parameter>;
+    fn read(
+        &self,
+        attribute: NumericAttribute,
+        read: NumericRead,
+    ) -> Result<NumericValue>;
 }
 
 pub(super) fn evaluate(
@@ -220,11 +274,9 @@ pub(super) fn evaluate(
     for instruction in program {
         let value = match *instruction {
             NumericInstruction::Constant(value) => value,
-            NumericInstruction::Read(slot, read) => read.read(
-                context
-                    .ok_or(Error::NumericEvaluation("no entity context"))?
-                    .parameter(slot)?,
-            )?,
+            NumericInstruction::Read(attribute, read) => context
+                .ok_or(Error::NumericEvaluation("no entity context"))?
+                .read(attribute, read)?,
             NumericInstruction::Unary(operator) => {
                 stack.pop().ok_or_else(invalid)?.unary(operator)?
             }

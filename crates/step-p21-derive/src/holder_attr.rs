@@ -36,6 +36,7 @@ pub struct HolderAttr {
     pub subtype_constraint: Option<syn::Expr>,
     pub total_over: Vec<syn::Expr>,
     pub derived_slots: Vec<syn::Expr>,
+    pub numeric_derivations: Vec<syn::Expr>,
     pub domain: Option<syn::Expr>,
     pub mapping: FieldMapping,
     pub generate_deserialize: bool,
@@ -51,6 +52,7 @@ impl HolderAttr {
         let mut subtype_constraint = None;
         let mut total_over = Vec::new();
         let mut derived_slots = Vec::new();
+        let mut numeric_derivations = Vec::new();
         let mut domain = None;
         let mut mapping = FieldMapping::Direct;
         let mut generate_deserialize = false;
@@ -98,6 +100,7 @@ impl HolderAttr {
                 }
                 Attr::TotalOver(expr) => total_over.push(expr),
                 Attr::DerivedSlot(expr) => derived_slots.push(expr),
+                Attr::NumericDerivation(expr) => numeric_derivations.push(expr),
                 Attr::Domain(expr) => {
                     if domain.replace(expr).is_some() {
                         return Err(syn::Error::new_spanned(
@@ -135,6 +138,7 @@ impl HolderAttr {
             subtype_constraint,
             total_over,
             derived_slots,
+            numeric_derivations,
             domain,
             mapping,
             generate_deserialize,
@@ -153,6 +157,7 @@ enum Attr {
     SubtypeConstraint(syn::Expr),
     TotalOver(syn::Expr),
     DerivedSlot(syn::Expr),
+    NumericDerivation(syn::Expr),
     Domain(syn::Expr),
     Supertype,
     PlaceHolder,
@@ -203,6 +208,10 @@ impl syn::parse::Parse for Attr {
             "domain" => {
                 let _: syn::Token![=] = input.parse()?;
                 Ok(Self::Domain(input.parse()?))
+            }
+            "numeric_derivation" => {
+                let _: syn::Token![=] = input.parse()?;
+                Ok(Self::NumericDerivation(input.parse()?))
             }
             "derived_slot" => {
                 let _: syn::Token![=] = input.parse()?;

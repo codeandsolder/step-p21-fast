@@ -72,11 +72,10 @@ fn instruction_tokens(
             };
             quote!(#token::Constant(#constant))
         }
-        Instruction::Read(slot, read) => {
-            let entity = slot.entity.to_ascii_uppercase();
-            let index = slot.index;
+        Instruction::Read(attribute, read) => {
+            let attribute = attribute_tokens(attribute, path);
             let read = format_ident!("{read:?}");
-            quote!(#token::Read(#path::tables::AttributeSlot { entity: #entity, index: #index }, #path::tables::NumericRead::#read))
+            quote!(#token::Read(#attribute, #path::tables::NumericRead::#read))
         }
         Instruction::Unary(operator) => {
             let operator = format_ident!("{operator:?}");
@@ -87,6 +86,46 @@ fn instruction_tokens(
             quote!(#token::Binary(#path::tables::NumericOperator::#operator))
         }
     }
+}
+
+fn attribute_tokens(
+    attribute: &crate::ir::AttributeIdentity,
+    path: &syn::Path,
+) -> TokenStream {
+    use crate::ir::AttributeIdentity;
+    let kind = quote!(#path::tables::NumericAttribute);
+    match attribute {
+        AttributeIdentity::Explicit(slot) => {
+            let entity = slot.entity.to_ascii_uppercase();
+            let index = slot.index;
+            quote!(#kind::Explicit(#path::tables::AttributeSlot { entity: #entity, index: #index }))
+        }
+        AttributeIdentity::Derived { entity, name } => {
+            let entity = entity.to_ascii_uppercase();
+            quote!(#kind::Derived { entity: #entity, name: #name })
+        }
+    }
+}
+
+pub(super) fn derivation_tokens(
+    derivation: &crate::ir::Derivation,
+    path: &syn::Path,
+) -> TokenStream {
+    use crate::ir::DerivationProgram;
+    let attribute = attribute_tokens(&derivation.attribute, path);
+    let kind = quote!(#path::tables::NumericProgram);
+    let program = match &derivation.program {
+        DerivationProgram::Code(program) => {
+            let instructions = program
+                .iter()
+                .map(|instruction| instruction_tokens(instruction, path));
+            quote!(#kind::Code(&[#(#instructions),*]))
+        }
+        DerivationProgram::Unsupported(expression) => {
+            quote!(#kind::Unsupported(#expression))
+        }
+    };
+    quote!(#path::tables::NumericDerivation { attribute: #attribute, program: #program })
 }
 
 pub(super) fn domain_tokens(ty: &TypeRef, path: &syn::Path) -> TokenStream {

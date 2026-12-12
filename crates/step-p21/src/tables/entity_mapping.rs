@@ -1,5 +1,8 @@
 //! Schema-aware internal and external Part 21 entity mapping.
-use super::numeric::NumericContext;
+use super::numeric::{
+    self, NumericAttribute, NumericContext, NumericDerivation, NumericProgram,
+    NumericRead, NumericUnary, NumericValue,
+};
 use crate::{
     ast::{Parameter, Record, SubSuperRecord},
     error::{Error, Result},
@@ -7,8 +10,8 @@ use crate::{
 };
 use serde::Deserialize;
 use std::{
-    cell::OnceCell,
-    collections::{BTreeSet, HashMap},
+    cell::{OnceCell, RefCell},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::OnceLock,
 };
 
@@ -22,6 +25,7 @@ pub struct EntityLayout {
     pub abstract_entity: bool,
     pub constraint: Option<SubtypeConstraint>,
     pub derived_slots: &'static [AttributeSlot],
+    pub numeric_derivations: &'static [NumericDerivation],
     pub total_over: &'static [&'static [&'static str]],
 }
 
@@ -111,23 +115,6 @@ impl EntityLayout {
         layouts
     }
 
-    /// Collect all inherited derived redeclarations, deduplicating diamonds.
-    #[must_use = "the returned slots determine the legal omitted parameters"]
-    pub fn all_derived_slots(&'static self) -> Vec<AttributeSlot> {
-        Self::collect_derived(self.ancestry().values().copied())
-    }
-
-    pub(super) fn collect_derived(
-        layouts: impl Iterator<Item = &'static Self>,
-    ) -> Vec<AttributeSlot> {
-        let mut slots: Vec<_> = layouts
-            .flat_map(|layout| layout.derived_slots.iter().copied())
-            .collect();
-        slots.sort_unstable();
-        slots.dedup();
-        slots
-    }
-
     pub(super) fn connected(
         layouts: &HashMap<&'static str, &'static Self>,
     ) -> bool {
@@ -186,6 +173,90 @@ impl EntityLayout {
     }
 }
 
+/// Effective schema metadata for a complete instance, including all facets
+/// of an externally mapped complex entity. Independent projections must
+/// share this mapping rather than choosing a derivation within one leaf.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstanceLayout {
+    derived: Vec<AttributeSlot>,
+    derivations: Vec<NumericDerivation>,
+}
+
+impl InstanceLayout {
+    #[must_use = "the mapping determines omitted slots and effective derivations"]
+    pub fn for_entity(layout: &'static EntityLayout) -> Self {
+        Self::from_components(&layout.ancestry())
+    }
+
+    pub(super) fn from_components(
+        layouts: &HashMap<&'static str, &'static EntityLayout>,
+    ) -> Self {
+        let mut derived: Vec<_> = layouts
+            .values()
+            .flat_map(|layout| layout.derived_slots.iter().copied())
+            .collect();
+        derived.sort_unstable();
+        derived.dedup();
+
+        let mut candidates = HashMap::<_, Vec<_>>::new();
+        for layout in layouts.values() {
+            for derivation in layout.numeric_derivations {
+                candidates
+                    .entry(derivation.attribute)
+                    .or_default()
+                    .push((*layout, derivation.program));
+            }
+        }
+        // Select the most specific declaring component(s). A diamond path to
+        // the same declaration is already deduplicated by the component map.
+        let mut ancestry = HashMap::new();
+        let mut derivations = Vec::with_capacity(candidates.len());
+        for (attribute, definitions) in candidates {
+            let mut maximal = definitions.iter().filter(|(candidate, _)| {
+                !definitions.iter().any(|(other, _)| {
+                    other.name != candidate.name
+                        && ancestry
+                            .entry(other.name)
+                            .or_insert_with(|| other.ancestry())
+                            .contains_key(candidate.name)
+                })
+            });
+            let program = maximal
+                .next()
+                .map_or(NumericProgram::Ambiguous, |(_, program)| *program);
+            let program = if maximal.next().is_some() {
+                NumericProgram::Ambiguous
+            } else {
+                program
+            };
+            derivations.push(NumericDerivation { attribute, program });
+        }
+        derivations.sort_unstable_by_key(|derivation| derivation.attribute);
+        Self {
+            derived,
+            derivations,
+        }
+    }
+
+    #[must_use = "the returned slots determine the legal omitted parameters"]
+    pub fn derived_slots(&self) -> &[AttributeSlot] {
+        &self.derived
+    }
+
+    fn program(&self, attribute: NumericAttribute) -> Option<NumericProgram> {
+        self.derivations
+            .binary_search_by_key(&attribute, |derivation| derivation.attribute)
+            .ok()
+            .map(|index| self.derivations[index].program)
+    }
+}
+
+#[derive(Default)]
+struct DerivedState {
+    active: HashSet<NumericAttribute>,
+    values: HashMap<NumericAttribute, NumericValue>,
+}
+
 enum Source<'a> {
     Internal(&'a [Parameter]),
     External(&'a SubSuperRecord),
@@ -204,14 +275,15 @@ pub struct EntityParts<'a> {
     replay: bool,
     consumed: usize,
     total: usize,
-    derived: &'a [AttributeSlot],
+    mapping: &'a InstanceLayout,
+    evaluation: RefCell<DerivedState>,
 }
 
 impl<'a> EntityParts<'a> {
     fn internal(
         record: &'a Record,
         layout: &'static EntityLayout,
-        derived: &'a [AttributeSlot],
+        mapping: &'a InstanceLayout,
     ) -> Result<Self> {
         let Parameter::List(values) = &record.parameter else {
             return Err(Error::ExpectedEntityAttributes(record.name.clone()));
@@ -224,13 +296,14 @@ impl<'a> EntityParts<'a> {
             replay: layout.needs_replay(),
             consumed: 0,
             total: values.len(),
-            derived,
+            mapping,
+            evaluation: RefCell::new(DerivedState::default()),
         })
     }
 
-    const fn external(
+    fn external(
         record: &'a SubSuperRecord,
-        derived: &'a [AttributeSlot],
+        mapping: &'a InstanceLayout,
     ) -> Self {
         Self {
             source: Source::External(record),
@@ -240,7 +313,8 @@ impl<'a> EntityParts<'a> {
             replay: true,
             consumed: 0,
             total: record.0.len(),
-            derived,
+            mapping,
+            evaluation: RefCell::new(DerivedState::default()),
         }
     }
 
@@ -299,6 +373,7 @@ impl<'a> EntityParts<'a> {
         };
         for (index, value) in values.iter().enumerate() {
             let expected = self
+                .mapping
                 .derived
                 .binary_search(&AttributeSlot {
                     entity: layout.name,
@@ -373,7 +448,7 @@ impl<'a> EntityParts<'a> {
     }
 }
 
-impl NumericContext for EntityParts<'_> {
+impl EntityParts<'_> {
     fn parameter(&self, slot: AttributeSlot) -> Result<&Parameter> {
         let missing = || Error::NumericEvaluation("missing attribute slot");
         if let Some((_, values)) =
@@ -411,6 +486,65 @@ impl NumericContext for EntityParts<'_> {
     }
 }
 
+impl NumericContext for EntityParts<'_> {
+    fn read(
+        &self,
+        attribute: NumericAttribute,
+        read: NumericRead,
+    ) -> Result<NumericValue> {
+        if let Some(program) = self.mapping.program(attribute) {
+            if !matches!(read, NumericRead::Value | NumericRead::RealValue) {
+                return Err(Error::NumericEvaluation(
+                    "derived aggregate or string observation unsupported",
+                ));
+            }
+            let value = self.derived_value(attribute, program)?;
+            if read == NumericRead::RealValue {
+                value.unary(NumericUnary::ToReal)
+            } else {
+                Ok(value)
+            }
+        } else if let NumericAttribute::Explicit(slot) = attribute {
+            read.read(self.parameter(slot)?)
+        } else {
+            Err(Error::NumericEvaluation("missing derived declaration"))
+        }
+    }
+}
+
+impl EntityParts<'_> {
+    fn derived_value(
+        &self,
+        attribute: NumericAttribute,
+        program: NumericProgram,
+    ) -> Result<NumericValue> {
+        {
+            let mut state = self.evaluation.borrow_mut();
+            if let Some(value) = state.values.get(&attribute) {
+                return Ok(*value);
+            }
+            if !state.active.insert(attribute) {
+                return Err(Error::CyclicDerivedAttribute(attribute));
+            }
+        }
+        let result = match program {
+            NumericProgram::Code(code) => numeric::evaluate(code, Some(self)),
+            NumericProgram::Unsupported(expression) => {
+                Err(Error::UnsupportedDerivation(expression))
+            }
+            NumericProgram::Ambiguous => {
+                Err(Error::AmbiguousDerivedAttribute(attribute))
+            }
+        };
+        let mut state = self.evaluation.borrow_mut();
+        state.active.remove(&attribute);
+        if let Ok(value) = result {
+            state.values.insert(attribute, value);
+        }
+        result
+    }
+}
+
 /// The same ancestor-first ordering as `decode_parts`, deduplicating diamonds.
 /// Only invoked for a dynamic read; ordinary records do not build a slot map.
 fn internal_slots<'a>(
@@ -445,8 +579,8 @@ fn internal_slots<'a>(
 pub trait EntityHolder: Holder {
     const LAYOUT: EntityLayout;
 
-    /// Cached complete set of derived slots for this concrete entity.
-    fn derived_slots() -> &'static [AttributeSlot];
+    /// Cached effective mapping for this concrete entity.
+    fn instance_layout() -> &'static InstanceLayout;
 
     /// Decode the parent components, then the local explicit attributes.
     ///
@@ -478,7 +612,7 @@ pub trait EntityHolder: Holder {
         let mut parts = EntityParts::internal(
             record,
             &Self::LAYOUT,
-            Self::derived_slots(),
+            Self::instance_layout(),
         )?;
         let value = Self::decode_parts(&mut parts)?;
         parts.finish(Self::LAYOUT.name)?;
@@ -491,7 +625,7 @@ pub trait EntityHolder: Holder {
     /// Returns an error for incomplete, surplus or invalid components.
     fn decode_external(record: &SubSuperRecord) -> Result<Self> {
         Self::validate_internal()?;
-        let mut parts = EntityParts::external(record, Self::derived_slots());
+        let mut parts = EntityParts::external(record, Self::instance_layout());
         let value = Self::decode_parts(&mut parts)?;
         parts.finish(Self::LAYOUT.name)?;
         Ok(value)
@@ -502,8 +636,8 @@ pub trait EntityHolder: Holder {
     /// Returns an error if its required components cannot be decoded.
     fn decode_projection(
         record: &SubSuperRecord,
-        derived: &[AttributeSlot],
+        mapping: &InstanceLayout,
     ) -> Result<Self> {
-        Self::decode_parts(&mut EntityParts::external(record, derived))
+        Self::decode_parts(&mut EntityParts::external(record, mapping))
     }
 }

@@ -184,7 +184,9 @@ pub use complex_entity::*;
 pub use constraints::*;
 pub use entity::*;
 pub use namespace::*;
-pub use numeric_spec::{BoundValue, Instruction};
+pub use numeric_spec::{
+    AttributeIdentity, BoundValue, Derivation, DerivationProgram, Instruction,
+};
 pub use schema::*;
 pub use scope::*;
 pub use type_decl::*;

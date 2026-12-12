@@ -8,7 +8,7 @@ use crate::ast::{self, AttributeDecl};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum Origin {
+pub(super) enum Origin {
     Explicit(AttributeSlot),
     Derived { entity: String, name: String },
     Inverse { entity: String, name: String },
@@ -19,6 +19,7 @@ pub(super) struct Visible {
     names: HashMap<String, HashSet<Origin>>,
     ancestors: HashSet<String>,
     derived: BTreeSet<AttributeSlot>,
+    inherited_derived: BTreeSet<AttributeSlot>,
 }
 
 impl Visible {
@@ -28,15 +29,12 @@ impl Visible {
             .is_some_and(|origins| !origins.is_empty())
     }
 
-    pub(super) fn explicit_slot(&self, name: &str) -> Option<AttributeSlot> {
+    pub(super) fn origin(&self, name: &str) -> Option<Origin> {
         let origins = self.names.get(name)?;
         if origins.len() != 1 {
             return None;
         }
-        match origins.iter().next()? {
-            Origin::Explicit(slot) => Some(slot.clone()),
-            Origin::Derived { .. } | Origin::Inverse { .. } => None,
-        }
+        origins.iter().next().cloned()
     }
 
     pub(super) fn has_group(&self, group: &str) -> bool {
@@ -44,6 +42,13 @@ impl Visible {
     }
 
     fn inherit(&mut self, parent: &Self, name: &str) {
+        self.inherited_derived.extend(
+            parent
+                .derived
+                .iter()
+                .chain(&parent.inherited_derived)
+                .cloned(),
+        );
         self.ancestors.insert(name.to_owned());
         self.ancestors.extend(parent.ancestors.iter().cloned());
         for (name, origins) in &parent.names {
@@ -93,8 +98,9 @@ impl Visible {
         }
         let origin = origins.iter().next().ok_or_else(invalid)?;
         match (kind, origin) {
-            (Kind::Explicit, Origin::Explicit(_))
-            | (Kind::Inverse, Origin::Inverse { .. })
+            (Kind::Explicit, Origin::Explicit(slot))
+                if !self.inherited_derived.contains(slot) => {}
+            (Kind::Inverse, Origin::Inverse { .. })
             | (Kind::Derived, Origin::Derived { .. }) => {}
             (Kind::Derived, Origin::Explicit(slot)) => {
                 self.derived.insert(slot.clone());
@@ -282,4 +288,26 @@ pub(super) fn apply(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        ast::SyntaxTree,
+        ir::{IR, SemanticError},
+    };
+
+    #[test]
+    fn inherited_derived_attribute_cannot_become_explicit_again() {
+        let source = r"SCHEMA s;
+          ENTITY root; cap : INTEGER; END_ENTITY;
+          ENTITY child SUBTYPE OF (root); DERIVE SELF\root.cap : INTEGER := 2; END_ENTITY;
+          ENTITY leaf SUBTYPE OF (child); SELF\root.cap : INTEGER; END_ENTITY;
+          END_SCHEMA;";
+        let tree = SyntaxTree::parse(source).unwrap();
+        assert!(matches!(
+            IR::from_syntax_tree(&tree),
+            Err(SemanticError::InvalidAttributeRedeclaration { .. })
+        ));
+    }
 }

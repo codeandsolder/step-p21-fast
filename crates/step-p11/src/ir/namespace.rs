@@ -1,6 +1,6 @@
 use super::{
     SemanticError,
-    attribute_mapping::{self, Visible},
+    attribute_mapping::{self, Origin, Visible},
     scope::{Path, Scope, ScopeType},
 };
 use crate::ast::{self, SyntaxTree};
@@ -158,12 +158,12 @@ impl<'st> Namespace<'st> {
         Ok(Some((parent, *constant)))
     }
 
-    pub(super) fn explicit_slot(
+    pub(super) fn attribute_origin(
         &self,
         scope: &Scope,
         group: Option<&str>,
         name: &str,
-    ) -> Result<Option<super::AttributeSlot>, SemanticError> {
+    ) -> Result<Option<Origin>, SemanticError> {
         let Some((ScopeType::Entity, entity)) = scope.last() else {
             return Ok(None);
         };
@@ -181,29 +181,36 @@ impl<'st> Namespace<'st> {
             Some(_) => None,
             None => Some(visible),
         };
-        Ok(target.and_then(|visible| visible.explicit_slot(name)))
+        Ok(target.and_then(|visible| visible.origin(name)))
     }
 
-    pub(super) fn slot_type(
+    pub(super) fn attribute_type(
         &self,
         scope: &Scope,
-        slot: &super::AttributeSlot,
+        origin: &Origin,
     ) -> Result<Option<(Scope, &'st ast::Type)>, SemanticError> {
         let Some(schema) = scope.popped() else {
             return Ok(None);
         };
-        let (_, index) = self.resolve_entity(&schema, &slot.entity)?;
+        let entity_name = match origin {
+            Origin::Explicit(slot) => &slot.entity,
+            Origin::Derived { entity, .. } => entity,
+            Origin::Inverse { .. } => return Ok(None),
+        };
+        let (_, index) = self.resolve_entity(&schema, entity_name)?;
         let Named::Entity(entity) = self.at(index)?.1 else {
             return Ok(None);
         };
-        Ok(entity
-            .attributes
-            .iter()
-            .filter(|attribute| {
-                matches!(attribute.name, ast::AttributeDecl::Reference(_))
-            })
-            .nth(slot.index)
-            .map(|attribute| (schema, &attribute.ty)))
+        let ty = match origin {
+            Origin::Explicit(slot) => entity.attributes.iter()
+                .filter(|attribute| matches!(attribute.name, ast::AttributeDecl::Reference(_)))
+                .nth(slot.index).map(|attribute| &attribute.ty),
+            Origin::Derived { name, .. } => entity.derive_clause.as_ref().and_then(|clause|
+                clause.attributes.iter().find(|attribute| matches!(&attribute.attr, ast::AttributeDecl::Reference(attribute_name) if attribute_name == name))
+            ).map(|attribute| &attribute.ty),
+            Origin::Inverse { .. } => None,
+        };
+        Ok(ty.map(|ty| (schema, ty)))
     }
 
     /// Access an indexed declaration.
