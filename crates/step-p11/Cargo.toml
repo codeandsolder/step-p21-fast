@@ -20,6 +20,8 @@ readme        = "../../README.md"
 categories    = ["science", "development-tools"]
 
 [dependencies]
+# Use the same numeric semantics as generated runtime domain checks.
+step-p21.workspace = true
 # For parser
 nom.workspace = true
 nom-language.workspace = true

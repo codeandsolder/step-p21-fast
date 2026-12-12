@@ -28,6 +28,21 @@ impl Visible {
             .is_some_and(|origins| !origins.is_empty())
     }
 
+    pub(super) fn explicit_slot(&self, name: &str) -> Option<AttributeSlot> {
+        let origins = self.names.get(name)?;
+        if origins.len() != 1 {
+            return None;
+        }
+        match origins.iter().next()? {
+            Origin::Explicit(slot) => Some(slot.clone()),
+            Origin::Derived { .. } | Origin::Inverse { .. } => None,
+        }
+    }
+
+    pub(super) fn has_group(&self, group: &str) -> bool {
+        self.ancestors.contains(group)
+    }
+
     fn inherit(&mut self, parent: &Self, name: &str) {
         self.ancestors.insert(name.to_owned());
         self.ancestors.extend(parent.ancestors.iter().cloned());

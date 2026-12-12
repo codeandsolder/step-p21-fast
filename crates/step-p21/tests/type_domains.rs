@@ -120,12 +120,27 @@ fn typed_select_aggregate_and_unicode_width_are_valid() {
 }
 
 #[test]
-fn unevaluated_dynamic_bounds_are_explicit_errors() {
-    let result =
-        "DATA; #1=VARIABLE_ARRAY(2,(1,2,3)); ENDSEC;".parse::<Tables>();
-    assert!(
-        matches!(result, Err(Error::EntityAttribute { source, .. }) if matches!(*source, Error::DynamicAggregateBound(_)))
+fn dynamic_array_bounds_follow_the_declared_index() {
+    let table: Tables = "DATA; #1=VARIABLE_ARRAY(2,(1,2,3)); ENDSEC;"
+        .parse()
+        .unwrap();
+    assert_eq!(
+        EntityTable::<VariableArrayHolder>::get_owned(&table, 1)
+            .unwrap()
+            .values,
+        vec![1, 2, 3]
     );
+    for invalid in [
+        "VARIABLE_ARRAY(2,(1,2))",
+        "VARIABLE_ARRAY(-1,())",
+        "VARIABLE_ARRAY(0,(1,2))",
+    ] {
+        let result = format!("DATA; #1={invalid}; ENDSEC;").parse::<Tables>();
+        assert!(
+            matches!(result, Err(Error::EntityAttribute { .. })),
+            "{invalid}"
+        );
+    }
 }
 
 #[test]

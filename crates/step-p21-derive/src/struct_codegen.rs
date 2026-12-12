@@ -204,7 +204,7 @@ fn entity_mapping(
                 || quote!(#step_p21::tables::Domain::Unconstrained),
                 |expr| quote!(#expr),
             );
-            local_fields.push(quote!(let #binding = #step_p21::tables::EntityParts::attribute(&<Self as #step_p21::tables::EntityHolder>::LAYOUT, _values, #index, #domain)?;));
+            local_fields.push(quote!(let #binding = _parts.attribute(&<Self as #step_p21::tables::EntityHolder>::LAYOUT, _values, #index, #domain)?;));
             local_index += 1;
         }
     }

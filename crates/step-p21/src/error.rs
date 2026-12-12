@@ -119,6 +119,9 @@ pub enum Error {
         actual: usize,
     },
 
+    #[error("Cannot evaluate EXPRESS numeric expression: {0}")]
+    NumericEvaluation(&'static str),
+
     #[error("Cannot evaluate dynamic EXPRESS aggregate bound: {0}")]
     DynamicAggregateBound(&'static str),
 

@@ -1,0 +1,268 @@
+//! Numeric expression execution shared by schema folding and wire validation.
+use super::AttributeSlot;
+use crate::{
+    ast::Parameter,
+    error::{Error, Result},
+};
+
+/// Exact integer intermediates and binary64 real values. The bit representation
+/// allows compiled expression operands to have structural equality and hashing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NumericValue {
+    Integer(i128),
+    Real(u64),
+    Indeterminate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NumericOperator {
+    Add,
+    Sub,
+    Mul,
+    Power,
+    RealDiv,
+    IntegerDiv,
+    Mod,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NumericUnary {
+    Negate,
+    Abs,
+}
+
+impl NumericValue {
+    /// Construct a finite real value.
+    ///
+    /// # Errors
+    /// Nonfinite values cannot be represented.
+    pub const fn real(value: f64) -> Result<Self> {
+        if value.is_finite() {
+            Ok(Self::Real(value.to_bits()))
+        } else {
+            Err(Error::NumericEvaluation("nonfinite real"))
+        }
+    }
+
+    /// Convert a numeric value to the real representation.
+    ///
+    /// # Errors
+    /// Indeterminate values cannot be converted.
+    pub fn as_real(self) -> Result<f64> {
+        match self {
+            Self::Real(bits) => {
+                let value = f64::from_bits(bits);
+                if value.is_finite() {
+                    Ok(value)
+                } else {
+                    Err(Error::NumericEvaluation("nonfinite real"))
+                }
+            }
+            Self::Integer(value) => value
+                .to_string()
+                .parse()
+                .map_err(|_| Error::NumericEvaluation("integer to real")),
+            Self::Indeterminate => {
+                Err(Error::NumericEvaluation("indeterminate real"))
+            }
+        }
+    }
+
+    fn integer_operand(self) -> Result<i128> {
+        match self {
+            Self::Integer(value) => Ok(value),
+            Self::Real(bits) => format!("{:.0}", f64::from_bits(bits).trunc())
+                .parse()
+                .map_err(|_| Error::NumericEvaluation("real to integer")),
+            Self::Indeterminate => {
+                Err(Error::NumericEvaluation("indeterminate integer"))
+            }
+        }
+    }
+
+    /// Evaluate a numeric unary operator.
+    ///
+    /// # Errors
+    /// Returns an error when the result is out of range.
+    pub fn unary(self, operator: NumericUnary) -> Result<Self> {
+        match self {
+            Self::Integer(value) => match operator {
+                NumericUnary::Negate => value.checked_neg(),
+                NumericUnary::Abs => value.checked_abs(),
+            }
+            .map(Self::Integer)
+            .ok_or(Error::NumericEvaluation("integer overflow")),
+            Self::Real(bits) => Self::real(match operator {
+                NumericUnary::Negate => -f64::from_bits(bits),
+                NumericUnary::Abs => f64::from_bits(bits).abs(),
+            }),
+            Self::Indeterminate => Ok(self),
+        }
+    }
+
+    /// Evaluate an EXPRESS numeric binary operator.
+    ///
+    /// # Errors
+    /// Rejects overflow, division by zero and nonfinite real results.
+    pub fn binary(self, operator: NumericOperator, rhs: Self) -> Result<Self> {
+        use NumericOperator::{Add, IntegerDiv, Mod, Mul, Power, RealDiv, Sub};
+        if matches!(self, Self::Indeterminate)
+            || matches!(rhs, Self::Indeterminate)
+        {
+            return Ok(Self::Indeterminate);
+        }
+        let invalid =
+            Error::NumericEvaluation("invalid or overflowing arithmetic");
+        if matches!(operator, IntegerDiv | Mod) {
+            let (quotient, remainder) =
+                div_mod(self.integer_operand()?, rhs.integer_operand()?)
+                    .ok_or(invalid)?;
+            return Ok(Self::Integer(if operator == IntegerDiv {
+                quotient
+            } else {
+                remainder
+            }));
+        }
+        if let (Self::Integer(lhs), Self::Integer(rhs)) = (self, rhs)
+            && operator != RealDiv
+            && !(operator == Power && rhs < 0)
+        {
+            let value = match operator {
+                Add => lhs.checked_add(rhs),
+                Sub => lhs.checked_sub(rhs),
+                Mul => lhs.checked_mul(rhs),
+                Power => integer_power(lhs, rhs),
+                _ => None,
+            };
+            return value.map(Self::Integer).ok_or(invalid);
+        }
+        let lhs = self.as_real()?;
+        let rhs = rhs.as_real()?;
+        Self::real(match operator {
+            Add => lhs + rhs,
+            Sub => lhs - rhs,
+            Mul => lhs * rhs,
+            Power => lhs.powf(rhs),
+            RealDiv => lhs / rhs,
+            _ => return Err(invalid),
+        })
+    }
+}
+
+/// A primitive wire-value observation, before numeric arithmetic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NumericRead {
+    Value,
+    RealValue,
+    SizeOf,
+    Length,
+    BitLength,
+}
+
+impl NumericRead {
+    fn read(self, mut parameter: &Parameter) -> Result<NumericValue> {
+        while let Parameter::Typed {
+            parameter: inner, ..
+        } = parameter
+        {
+            parameter = inner;
+        }
+        let count = match (self, parameter) {
+            (_, Parameter::NotProvided) => {
+                return Ok(NumericValue::Indeterminate);
+            }
+            (Self::Value, Parameter::Integer(value)) => {
+                return Ok(NumericValue::Integer(i128::from(*value)));
+            }
+            (Self::RealValue, Parameter::Integer(value)) => {
+                return NumericValue::real(
+                    NumericValue::Integer(i128::from(*value)).as_real()?,
+                );
+            }
+            (Self::Value | Self::RealValue, Parameter::Real(value)) => {
+                return NumericValue::real(*value);
+            }
+            (Self::SizeOf, Parameter::List(values)) => values.len(),
+            (Self::Length, Parameter::String(value)) => value.chars().count(),
+            (Self::BitLength, Parameter::Binary(value)) => value.bit_len(),
+            _ => {
+                return Err(Error::NumericEvaluation(
+                    "attribute value unavailable or incompatible",
+                ));
+            }
+        };
+        i128::try_from(count)
+            .map(NumericValue::Integer)
+            .map_err(|_| Error::NumericEvaluation("attribute size overflow"))
+    }
+}
+
+/// A compiled, postfix numeric expression. The compiler resolves each read
+/// to the original explicit attribute slot, independent of source spelling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NumericInstruction {
+    Constant(NumericValue),
+    Read(AttributeSlot, NumericRead),
+    Unary(NumericUnary),
+    Binary(NumericOperator),
+}
+
+pub(super) trait NumericContext {
+    fn parameter(&self, slot: AttributeSlot) -> Result<&Parameter>;
+}
+
+pub(super) fn evaluate(
+    program: &[NumericInstruction],
+    context: Option<&dyn NumericContext>,
+) -> Result<NumericValue> {
+    let mut stack = Vec::<NumericValue>::new();
+    let invalid = || Error::NumericEvaluation("invalid expression program");
+    for instruction in program {
+        let value = match *instruction {
+            NumericInstruction::Constant(value) => value,
+            NumericInstruction::Read(slot, read) => read.read(
+                context
+                    .ok_or(Error::NumericEvaluation("no entity context"))?
+                    .parameter(slot)?,
+            )?,
+            NumericInstruction::Unary(operator) => {
+                stack.pop().ok_or_else(invalid)?.unary(operator)?
+            }
+            NumericInstruction::Binary(operator) => {
+                let rhs = stack.pop().ok_or_else(invalid)?;
+                stack.pop().ok_or_else(invalid)?.binary(operator, rhs)?
+            }
+        };
+        stack.push(value);
+    }
+    if stack.len() != 1 {
+        return Err(invalid());
+    }
+    stack.pop().ok_or_else(invalid)
+}
+
+/// EXPRESS DIV/MOD: remainder has the divisor's sign.
+fn div_mod(lhs: i128, rhs: i128) -> Option<(i128, i128)> {
+    let quotient = lhs.checked_div(rhs)?;
+    let remainder = lhs.checked_rem(rhs)?;
+    if remainder != 0 && remainder.signum() != rhs.signum() {
+        Some((quotient.checked_sub(1)?, remainder.checked_add(rhs)?))
+    } else {
+        Some((quotient, remainder))
+    }
+}
+
+fn integer_power(mut base: i128, exponent: i128) -> Option<i128> {
+    let mut exponent = u128::try_from(exponent).ok()?;
+    let mut result = 1_i128;
+    while exponent != 0 {
+        if exponent & 1 == 1 {
+            result = result.checked_mul(base)?;
+        }
+        exponent >>= 1;
+        if exponent != 0 {
+            base = base.checked_mul(base)?;
+        }
+    }
+    Some(result)
+}
