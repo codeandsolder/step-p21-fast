@@ -59,11 +59,11 @@ impl Domain {
         self.check(value, false).map(drop)
     }
 
-    fn check<'a>(
+    fn check(
         self,
-        value: &'a Parameter,
+        value: &Parameter,
         key: bool,
-    ) -> Result<Option<ValueKey<'a>>> {
+    ) -> Result<Option<ValueKey<'_>>> {
         if let Parameter::Ref(name) = value {
             return Ok(key.then_some(ValueKey::Reference(name)));
         }
@@ -119,14 +119,14 @@ impl Domain {
                 domain().check(inner, key)
             }
             Self::Select(alternatives) => {
-                if let Parameter::Typed { keyword, parameter } = value {
-                    if let Some(domain) = Self::find_alternative(
+                if let Parameter::Typed { keyword, parameter } = value
+                    && let Some(domain) = Self::find_alternative(
                         alternatives,
                         keyword,
                         &mut HashSet::new(),
-                    ) {
-                        return domain.check(parameter, key);
-                    }
+                    )
+                {
+                    return domain.check(parameter, key);
                 }
                 Ok(if key { ValueKey::untyped(value) } else { None })
             }
@@ -293,7 +293,7 @@ fn exact_integer(value: f64) -> Option<i128> {
     if value == 0.0 {
         return Some(0);
     }
-    if !value.is_finite() || exponent < -52 || exponent > 63 {
+    if !value.is_finite() || !(-52..=63).contains(&exponent) {
         return None;
     }
     let magnitude = if exponent < 0 {
