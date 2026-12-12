@@ -466,8 +466,8 @@ impl TableDispatch {
                 entity_name: keyword.to_owned(),
                 table: "reference graph",
             })?;
-        let target = layout.map_or_else(
-            || ReferenceTarget::Defined(name),
+        let target = layout.map_or(
+            ReferenceTarget::Defined(name),
             ReferenceTarget::from_layout,
         );
         self.targets.insert(name, target.clone());
@@ -627,19 +627,6 @@ pub fn concrete_ids<'table, T: Holder>(
             .into_iter()
             .flat_map(|store| store.leaf_ids(T::name())),
     )
-}
-
-/// Validate a typed leaf projection during atomic ingestion.
-///
-/// # Errors
-/// Returns an error if the typed leaf's attributes cannot be hydrated.
-pub fn validate_projection<T: Holder + de::DeserializeOwned>(
-    _map: &HashMap<u64, T, impl std::hash::BuildHasher>,
-    id: u64,
-    record: &SubSuperRecord,
-    mapping: &InstanceLayout,
-) -> Result<()> {
-    validate_projection_collect(_map, id, record, mapping, None)
 }
 
 /// Validate a typed projection and collect its graph edges.

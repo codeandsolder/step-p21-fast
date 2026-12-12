@@ -273,12 +273,11 @@ impl Domain {
         // Defined values retain their original wire identity under a
         // redeclaration. Value-level restrictions need a separate resolver.
         for &kind in original_types.as_slice() {
-            if let ReferenceType::Defined(name) = kind {
-                if !matches!(original.fundamental(), Self::Select(_))
-                    || self.selected_domain(name).is_some()
-                {
-                    narrowed.push(kind);
-                }
+            if let ReferenceType::Defined(name) = kind
+                && (!matches!(original.fundamental(), Self::Select(_))
+                    || self.selected_domain(name).is_some())
+            {
+                narrowed.push(kind);
             }
         }
         Some(ReferenceTypes::alternatives(narrowed))

@@ -116,7 +116,7 @@ pub struct ReferenceCollector {
 
 impl ReferenceCollector {
     #[must_use = "the collector records typed references during hydration"]
-    pub fn new(source: u64) -> Self {
+    pub const fn new(source: u64) -> Self {
         Self {
             source,
             edges: RefCell::new(Vec::new()),
