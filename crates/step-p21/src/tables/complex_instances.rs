@@ -1,7 +1,7 @@
 //! One canonical record per multi-leaf entity, with a lightweight leaf index.
 use crate::{
     ast::SubSuperRecord,
-    tables::{AttributeSlot, InstanceLayout},
+    tables::{AttributeSlot, InstanceLayout, ReferenceTarget},
 };
 use std::collections::{HashMap, HashSet};
 
@@ -17,6 +17,7 @@ pub struct ComplexSlot {
 pub struct ComplexPlan {
     pub leaves: Vec<ComplexSlot>,
     pub mapping: InstanceLayout,
+    pub target: ReferenceTarget,
 }
 
 /// Multi-leaf instance data is retained once, not copied into independent maps.

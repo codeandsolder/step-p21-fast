@@ -259,14 +259,14 @@ fn entity_mapping_methods(step_p21: &syn::Path) -> TokenStream2 {
         fn layout() -> Option<&'static #step_p21::tables::EntityLayout> {
             Some(&<Self as #step_p21::tables::EntityHolder>::LAYOUT)
         }
-        fn decode_record(record: &#step_p21::ast::Record) -> #step_p21::error::Result<Self> {
-            <Self as #step_p21::tables::EntityHolder>::decode_internal(record)
+        fn decode_record_collect(record: &#step_p21::ast::Record, collector: Option<&#step_p21::tables::ReferenceCollector>) -> #step_p21::error::Result<Self> {
+            <Self as #step_p21::tables::EntityHolder>::decode_internal_collect(record, collector)
         }
         fn decode_complex(_id: u64, record: &#step_p21::ast::SubSuperRecord) -> #step_p21::error::Result<Self> {
             <Self as #step_p21::tables::EntityHolder>::decode_external(record)
         }
-        fn decode_projection(_id: u64, record: &#step_p21::ast::SubSuperRecord, mapping: &#step_p21::tables::InstanceLayout) -> #step_p21::error::Result<Self> {
-            <Self as #step_p21::tables::EntityHolder>::decode_projection(record, mapping)
+        fn decode_projection_collect(_id: u64, record: &#step_p21::ast::SubSuperRecord, mapping: &#step_p21::tables::InstanceLayout, collector: Option<&#step_p21::tables::ReferenceCollector>) -> #step_p21::error::Result<Self> {
+            <Self as #step_p21::tables::EntityHolder>::decode_projection_collect(record, mapping, collector)
         }
     }
 }

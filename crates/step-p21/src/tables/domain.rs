@@ -1,5 +1,8 @@
 //! EXPRESS structural domains checked before typed wire hydration.
-use super::numeric::{self, NumericContext, NumericInstruction, NumericValue};
+use super::{
+    numeric::{self, NumericContext, NumericInstruction, NumericValue},
+    references::ReferenceTypes,
+};
 use crate::{
     ast::{Name, Parameter},
     error::{Error, Result},
@@ -54,7 +57,7 @@ pub enum AggregateKind {
 pub enum Domain {
     Unconstrained,
     Scalar(ScalarDomain),
-    Entity,
+    Entity(&'static str),
     RealPrecision(BoundValue),
     String {
         width: Option<BoundValue>,
@@ -148,15 +151,7 @@ impl Domain {
         context: &dyn NumericContext,
     ) -> Result<()> {
         if let Parameter::Ref(name) = value {
-            // Entity references are resolved by typed graph lookup. Do not
-            // confuse an entity occurrence with a reference to a value.
-            if matches!(name, Name::Entity(_) | Name::ConstantEntity(_))
-                && !self.admits_entity()
-            {
-                return Err(Error::DomainShape(
-                    "entity reference in narrowed domain",
-                ));
-            }
+            context.restricted_reference(original, self, name);
             return Ok(());
         }
         let original = original.fundamental();
@@ -223,15 +218,69 @@ impl Domain {
         matches!(self.fundamental(), Self::Scalar(ScalarDomain::Integer))
     }
 
-    fn admits_entity(self) -> bool {
-        match self.fundamental() {
-            Self::Entity => true,
-            Self::Select(alternatives) => alternatives
-                .iter()
-                .any(|alternative| matches!(alternative, Self::Entity)),
-            Self::Optional(inner) => inner.admits_entity(),
-            _ => false,
+    pub(super) fn reference_types(self) -> Option<ReferenceTypes> {
+        use super::ReferenceType;
+        match self {
+            Self::Entity(name) => {
+                Some(ReferenceTypes::One(ReferenceType::Entity(name)))
+            }
+            Self::Optional(inner) => inner.reference_types(),
+            Self::Named { keyword, domain } => match domain() {
+                Self::Select(alternatives) => {
+                    Self::Select(alternatives).reference_types()
+                }
+                _ => Some(ReferenceTypes::One(ReferenceType::Defined(keyword))),
+            },
+            Self::Select(alternatives) => Some(ReferenceTypes::alternatives(
+                alternatives
+                    .iter()
+                    .filter_map(|alternative| match alternative {
+                        Self::Entity(name) => Some(ReferenceType::Entity(name)),
+                        Self::Named { keyword, .. } => {
+                            Some(ReferenceType::Defined(keyword))
+                        }
+                        _ => None,
+                    })
+                    .collect(),
+            )),
+            Self::Unconstrained => None,
+            _ => Some(ReferenceTypes::Alternatives(Vec::new())),
         }
+    }
+
+    pub(super) fn restricted_reference_types(
+        self,
+        original: Self,
+    ) -> Option<ReferenceTypes> {
+        use super::ReferenceType;
+        let narrowed_types = self.reference_types()?;
+        let original_types = original.reference_types()?;
+        // Pure entity restrictions are the common case and require no
+        // new allocation or rewriting of defined-type identities.
+        if original_types
+            .as_slice()
+            .iter()
+            .all(|kind| matches!(kind, ReferenceType::Entity(_)))
+        {
+            return Some(narrowed_types);
+        }
+        let mut narrowed: Vec<_> = narrowed_types
+            .as_slice()
+            .iter()
+            .copied()
+            .filter(|kind| matches!(kind, ReferenceType::Entity(_)))
+            .collect();
+        // Defined values retain their original wire identity under a
+        // redeclaration. Value-level restrictions need a separate resolver.
+        for &kind in original_types.as_slice() {
+            if let ReferenceType::Defined(name) = kind
+                && (!matches!(original.fundamental(), Self::Select(_))
+                    || self.selected_domain(name).is_some())
+            {
+                narrowed.push(kind);
+            }
+        }
+        Some(ReferenceTypes::alternatives(narrowed))
     }
 
     fn selected_domain(self, wire: &str) -> Option<Self> {
@@ -269,6 +318,9 @@ impl Domain {
         context: Option<&dyn NumericContext>,
     ) -> Result<Option<ValueKey<'a>>> {
         if let Parameter::Ref(name) = value {
+            if let Some(context) = context {
+                context.reference(self, name);
+            }
             return Ok(key.then_some(ValueKey::Reference(name)));
         }
         match self {
@@ -357,7 +409,7 @@ impl Domain {
                 select_wire_domain(alternatives, keyword)?
                     .check(parameter, key, context)
             }
-            Self::Entity => Ok(None),
+            Self::Entity(_) => Ok(None),
             Self::Unconstrained => {
                 Ok(if key { ValueKey::untyped(value) } else { None })
             }

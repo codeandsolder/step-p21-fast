@@ -14,6 +14,8 @@ pub mod test_schema {
     pub struct Tables {
         #[table_init(complex)]
         __complex_instances: ::step_p21::tables::ComplexInstances,
+        #[table_init(references)]
+        __references: ::step_p21::tables::ReferenceIndex,
         r#loop: HashMap<u64, as_holder!(Loop)>,
         a: HashMap<u64, as_holder!(A)>,
         c: HashMap<u64, as_holder!(C)>,
@@ -37,7 +39,7 @@ pub mod test_schema {
         }
     }
     const fn __step_domain_b() -> ::step_p21::tables::Domain {
-        ::step_p21::tables::Domain::Entity
+        ::step_p21::tables::Domain::Entity("LOOP")
     }
     #[derive(
         Clone,
@@ -54,7 +56,7 @@ pub mod test_schema {
     # [holder (field = b)]
     #[holder(generate_deserialize)]
     #[holder(name = "B")]
-    # [holder (domain = :: step_p21 :: tables :: Domain :: Entity)]
+    # [holder (domain = :: step_p21 :: tables :: Domain :: Entity ("LOOP"))]
     pub struct B(#[holder(use_place_holder)] pub Loop);
     #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder)]
     # [holder (table = Tables)]
@@ -76,7 +78,7 @@ pub mod test_schema {
         # [holder (domain = :: step_p21 :: tables :: Domain :: Scalar (:: step_p21 :: tables :: ScalarDomain :: Number))]
         pub z: f64,
         #[holder(use_place_holder)]
-        # [holder (domain = :: step_p21 :: tables :: Domain :: Entity)]
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Entity ("LOOP"))]
         pub a_loop: Loop,
     }
     #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder)]

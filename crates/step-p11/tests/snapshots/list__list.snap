@@ -14,6 +14,8 @@ pub mod test_schema {
     pub struct Tables {
         #[table_init(complex)]
         __complex_instances: ::step_p21::tables::ComplexInstances,
+        #[table_init(references)]
+        __references: ::step_p21::tables::ReferenceIndex,
         a: HashMap<u64, as_holder!(A)>,
         b: HashMap<u64, as_holder!(B)>,
         c: HashMap<u64, as_holder!(C)>,
@@ -70,7 +72,7 @@ pub mod test_schema {
             lower: ::step_p21::tables::BoundValue::Integer(0i64),
             upper: ::step_p21::tables::BoundValue::Unbounded,
             unique: false,
-            element: &::step_p21::tables::Domain::Entity,
+            element: &::step_p21::tables::Domain::Entity("A"),
         }
     }
     #[derive(
@@ -88,7 +90,7 @@ pub mod test_schema {
     # [holder (field = d)]
     #[holder(generate_deserialize)]
     #[holder(name = "D")]
-    # [holder (domain = :: step_p21 :: tables :: Domain :: Aggregate { kind : :: step_p21 :: tables :: AggregateKind :: List , lower : :: step_p21 :: tables :: BoundValue :: Integer (0i64) , upper : :: step_p21 :: tables :: BoundValue :: Unbounded , unique : false , element : & :: step_p21 :: tables :: Domain :: Entity , })]
+    # [holder (domain = :: step_p21 :: tables :: Domain :: Aggregate { kind : :: step_p21 :: tables :: AggregateKind :: List , lower : :: step_p21 :: tables :: BoundValue :: Integer (0i64) , upper : :: step_p21 :: tables :: BoundValue :: Unbounded , unique : false , element : & :: step_p21 :: tables :: Domain :: Entity ("A") , })]
     pub struct D(#[holder(use_place_holder)] pub Vec<A>);
     #[derive(Debug, Clone, PartialEq, :: derive_new :: new, Holder)]
     # [holder (table = Tables)]
@@ -108,7 +110,7 @@ pub mod test_schema {
     #[holder(generate_deserialize)]
     pub struct B {
         #[holder(use_place_holder)]
-        # [holder (domain = :: step_p21 :: tables :: Domain :: Aggregate { kind : :: step_p21 :: tables :: AggregateKind :: List , lower : :: step_p21 :: tables :: BoundValue :: Integer (0i64) , upper : :: step_p21 :: tables :: BoundValue :: Unbounded , unique : false , element : & :: step_p21 :: tables :: Domain :: Entity , })]
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Aggregate { kind : :: step_p21 :: tables :: AggregateKind :: List , lower : :: step_p21 :: tables :: BoundValue :: Integer (0i64) , upper : :: step_p21 :: tables :: BoundValue :: Unbounded , unique : false , element : & :: step_p21 :: tables :: Domain :: Entity ("A") , })]
         pub a: Vec<A>,
     }
 }
