@@ -192,3 +192,32 @@ fn defined_record_references_and_complete_section_loading() {
         })
     ));
 }
+
+#[test]
+fn resolved_edges_do_not_reappear_and_duplicate_ids_cannot_overwrite_targets() {
+    let mut table: Tables = "DATA; #1=NODE((#1)); ENDSEC;".parse().unwrap();
+    let before = table.clone();
+    let duplicate = "DATA; #1=OTHER(2); ENDSEC;".parse().unwrap();
+    assert!(matches!(
+        table.append_data_section(&duplicate),
+        Err(Error::DuplicatedEntity(1))
+    ));
+    assert_eq!(table, before);
+    let next = "DATA; #2=NODE((#1,#2,#3)); ENDSEC;".parse().unwrap();
+    table.append_data_section(&next).unwrap();
+    assert_eq!(table.reference_index().unwrap().pending_count(), 1);
+    let final_section = "DATA; #3=NODE((#2)); ENDSEC;".parse().unwrap();
+    table.append_data_section(&final_section).unwrap();
+    assert_eq!(table.reference_index().unwrap().pending_count(), 0);
+    table.validate_references().unwrap();
+}
+
+#[test]
+fn external_names_require_explicit_resolution() {
+    let table: Tables =
+        "DATA; #1=NODE((#EXTERNAL_NODE)); ENDSEC;".parse().unwrap();
+    assert!(matches!(
+        table.validate_references(),
+        Err(Error::UnsupportedReference(_))
+    ));
+}

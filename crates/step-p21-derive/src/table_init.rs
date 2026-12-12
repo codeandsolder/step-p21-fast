@@ -21,12 +21,7 @@ fn complex_code(
             Some(&self.#member)
         }
     });
-    let stage_complex = complex.map(|member| quote! {
-        for id in self.#member.ids() {
-            if !seen_ids.insert(id) {
-                return Err(Error::DuplicatedEntity(id));
-            }
-        }
+    let stage_complex = complex.map(|_| quote! {
         let mut staged_complex = #step_p21::tables::ComplexInstances::default();
     });
     let commit_complex = complex.map(|member| {
@@ -62,7 +57,6 @@ struct ReferenceCode {
     simple_stage: Option<TokenStream2>,
     complex_target: Option<TokenStream2>,
     complex_stage: Option<TokenStream2>,
-    validate: Option<TokenStream2>,
     commit: Option<TokenStream2>,
 }
 
@@ -84,13 +78,38 @@ fn reference_code(
         } else {
             quote!(let references = None;)
         },
-        simple_stage: member.map(|_| quote! {
-            staged_references.stage(*id, dispatch.reference_target(&record.name)?, collector);
+        simple_stage: member.map(|member| quote! {
+            staged_references.stage(&self.#member, *id, dispatch.reference_target(&record.name)?, collector)?;
         }),
         complex_target: member.map(|_| quote!(let target = plan.target.clone();)),
-        complex_stage: member.map(|_| quote!(staged_references.stage(*id, target, collector);)),
-        validate: member.map(|member| quote!(self.#member.validate_stage(&mut staged_references)?;)),
+        complex_stage: member.map(|member| quote!(staged_references.stage(&self.#member, *id, target, collector)?;)),
         commit: member.map(|member| quote!(self.#member.commit(staged_references);)),
+    }
+}
+
+fn identity_code(members: &TableMembers) -> TokenStream2 {
+    if let Some(index) = &members.references {
+        quote! {
+            let mut seen_ids = ::std::collections::HashSet::with_capacity(data_sec.entities.len());
+            let mut insert_id = |id| !self.#index.contains(id) && seen_ids.insert(id);
+        }
+    } else {
+        let maps = &members.maps;
+        let complex = members.complex.as_ref().map(|member| quote! {
+            for id in self.#member.ids() {
+                if !seen_ids.insert(id) { return Err(Error::DuplicatedEntity(id)); }
+            }
+        });
+        quote! {
+            let mut seen_ids = ::std::collections::HashSet::with_capacity(data_sec.entities.len() #(+ self.#maps.len())*);
+            #(
+                for &id in self.#maps.keys() {
+                    if !seen_ids.insert(id) { return Err(Error::DuplicatedEntity(id)); }
+                }
+            )*
+            #complex
+            let mut insert_id = |id| seen_ids.insert(id);
+        }
     }
 }
 
@@ -109,11 +128,13 @@ pub fn derive_table_init(
     // A Part 21 entity instance ID is unique across the entire exchange
     // structure, not just within a map for one EXPRESS entity type. Recover
     // existing IDs when appending a later DATA section, too.
+    let table_members = table_members(&st.fields)?;
+    let identity = identity_code(&table_members);
     let TableMembers {
         maps: members,
         complex,
         references,
-    } = table_members(&st.fields)?;
+    } = table_members;
 
     let step_p21 = &paths.step;
     let count = members.len();
@@ -132,9 +153,9 @@ pub fn derive_table_init(
         simple_stage,
         complex_target,
         complex_stage,
-        validate: validate_references,
         commit: commit_references,
     } = reference_code(references.as_ref(), step_p21);
+    let from_str = from_str_code(ident, step_p21);
     Ok(quote! {
         #[automatically_derived]
         impl #step_p21::tables::TableInit for #ident {
@@ -148,18 +169,7 @@ pub fn derive_table_init(
                     error::Error,
                     ast::EntityInstance,
                 };
-                // Keep file-wide entity identity independent of the storage
-                // map selected by each record's EXPRESS type.
-                let mut seen_ids = ::std::collections::HashSet::with_capacity(
-                    data_sec.entities.len() #(+ self.#members.len())*
-                );
-                #(
-                    for &id in self.#members.keys() {
-                        if !seen_ids.insert(id) {
-                            return Err(Error::DuplicatedEntity(id));
-                        }
-                    }
-                )*
+                #identity
                 #stage_complex
                 let mut dispatch = #step_p21::tables::TableDispatch::new(#count);
                 #(dispatch.register(&self.#members, #indices)?;)*
@@ -168,7 +178,7 @@ pub fn derive_table_init(
                 for entity in &data_sec.entities {
                     match entity {
                         EntityInstance::Simple { id, record } => {
-                            if !seen_ids.insert(*id) {
+                            if !insert_id(*id) {
                                 return Err(Error::DuplicatedEntity(*id));
                             }
                             #collector
@@ -182,7 +192,7 @@ pub fn derive_table_init(
                             #simple_stage
                         }
                         EntityInstance::Complex { id, subsuper } => {
-                            if !seen_ids.insert(*id) {
+                            if !insert_id(*id) {
                                 return Err(Error::DuplicatedEntity(*id));
                             }
                             let plan = dispatch.complex_plan(*id, subsuper, stringify!(#ident))?;
@@ -200,7 +210,6 @@ pub fn derive_table_init(
                         }
                     }
                 }
-                #validate_references
                 #(self.#members.extend(staged.#indices);)*
                 #commit_complex
                 #commit_references
@@ -208,6 +217,12 @@ pub fn derive_table_init(
             }
         }
 
+        #from_str
+    })
+}
+
+fn from_str_code(ident: &syn::Ident, step_p21: &syn::Path) -> TokenStream2 {
+    quote! {
         #[automatically_derived]
         impl ::std::str::FromStr for #ident {
             type Err = #step_p21::error::Error;
@@ -217,7 +232,7 @@ pub fn derive_table_init(
                 Self::from_data_section(&data_sec)
             }
         }
-    })
+    }
 }
 
 struct TableMembers {

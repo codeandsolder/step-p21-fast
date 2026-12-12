@@ -53,7 +53,7 @@ pub enum ReferenceType {
     Defined(&'static str),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Obligation {
     source: u64,
     slot: Option<AttributeSlot>,
@@ -82,7 +82,6 @@ impl Obligation {
 
 /// A temporary per-record sink, shared by all projections of a complex record.
 /// Only reference identities and expected types survive hydration.
-#[derive(Default)]
 pub struct ReferenceCollector {
     edges: RefCell<Vec<(Name, Obligation)>>,
     source: u64,
@@ -153,50 +152,53 @@ pub struct ReferenceIndex {
 }
 
 impl ReferenceIndex {
-    /// Stage a newly decoded record and its reference obligations.
+    /// Whether a record identity already exists in this graph.
+    #[must_use = "the identity index enforces file-wide uniqueness"]
+    pub fn contains(&self, id: u64) -> bool {
+        self.targets.contains_key(&id)
+    }
+
+    /// Stage a decoded record, checking known targets and resolving edges
+    /// that previously referred to this ID. Only pending obligations survive.
+    ///
+    /// # Errors
+    /// Returns an error if a known target has the wrong type or a duplicate
+    /// identity is encountered. The committed index remains unchanged.
     #[doc(hidden)]
     pub fn stage(
         &mut self,
+        existing: &Self,
         id: u64,
         target: ReferenceTarget,
         collector: ReferenceCollector,
-    ) {
+    ) -> Result<()> {
+        if self.contains(id) || existing.contains(id) {
+            return Err(Error::DuplicatedEntity(id));
+        }
+        for edge in existing.pending.get(&id).into_iter().flatten() {
+            edge.check(id, &target)?;
+        }
+        for edge in self.pending.remove(&id).into_iter().flatten() {
+            edge.check(id, &target)?;
+        }
         self.targets.insert(id, target);
-        for (name, obligation) in collector.edges.into_inner() {
+        let mut edges = collector.edges.into_inner();
+        // A shared ancestor may be decoded in several projections; checking
+        // its identical constraint once is enough.
+        edges.sort_unstable();
+        edges.dedup();
+        for (name, obligation) in edges {
             if let Name::Entity(id) = name {
-                self.pending.entry(id).or_default().push(obligation);
+                if let Some(target) =
+                    self.targets.get(&id).or_else(|| existing.targets.get(&id))
+                {
+                    obligation.check(id, target)?;
+                } else {
+                    self.pending.entry(id).or_default().push(obligation);
+                }
             } else {
                 self.external.push((name, obligation));
             }
-        }
-    }
-
-    /// Check new targets and edges without changing the existing index.
-    ///
-    /// # Errors
-    /// Returns an error when a known reference target has the wrong type.
-    #[doc(hidden)]
-    pub fn validate_stage(&self, staged: &mut Self) -> Result<()> {
-        for (&id, target) in &staged.targets {
-            if let Some(edges) = self.pending.get(&id) {
-                for edge in edges {
-                    edge.check(id, target)?;
-                }
-            }
-        }
-        let mut resolved = Vec::new();
-        for (&id, edges) in &staged.pending {
-            if let Some(target) =
-                staged.targets.get(&id).or_else(|| self.targets.get(&id))
-            {
-                for edge in edges {
-                    edge.check(id, target)?;
-                }
-                resolved.push(id);
-            }
-        }
-        for id in resolved {
-            staged.pending.remove(&id);
         }
         Ok(())
     }
@@ -235,7 +237,8 @@ impl ReferenceIndex {
         Ok(())
     }
 
-    /// Number of unresolved reference occurrences, including external names.
+    /// Number of distinct unresolved reference obligations, including external
+    /// names.
     #[must_use = "the count indicates whether more reference resolution is needed"]
     pub fn pending_count(&self) -> usize {
         self.pending.values().map(Vec::len).sum::<usize>() + self.external.len()
