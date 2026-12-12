@@ -4,139 +4,134 @@ use crate::{
 };
 use inflector::Inflector;
 use serde::ser;
-use std::convert::TryFrom;
 
-/// Serialize struct into STEP [Record]
+/// Serialize a struct into a STEP [Record].
+///
+/// Each field or aggregate element produces exactly one parameter.
+/// Sequences and tuples become STEP lists, including empty lists. Nested
+/// structs become typed parameters whose payload is a list of their fields.
 ///
 /// # Errors
-/// Returns an error when the provided value cannot be serialized as a STEP
-/// record.
+/// Returns an error when the top-level value is not a struct or a field
+/// cannot be represented as a STEP parameter.
 pub fn to_record(obj: &impl ser::Serialize) -> Result<Record> {
-    let mut ser = RecordSerializer::default();
-    obj.serialize(&mut ser)?;
-    if !ser.stack.is_empty() {
-        return Err(Error::UnbalancedRecordStack);
-    }
-    if ser.name.is_empty() {
-        return Err(Error::UnsupportedSerialization(
+    match obj.serialize(ParameterSerializer)? {
+        Parameter::Typed { keyword, parameter } => Ok(Record {
+            name: keyword.into_string(),
+            parameter: *parameter,
+        }),
+        _ => Err(Error::UnsupportedSerialization(
             "top-level STEP records must be structs",
-        ));
+        )),
     }
-    Ok(Record {
-        name: ser.name,
-        parameter: ser.parameters.iter().collect(),
-    })
 }
 
-#[derive(Default, Debug)]
-struct RecordSerializer {
-    name: String,
-    parameters: Vec<Parameter>,
-    // For supporting nested record e.g. `B(3.0, A((1.0, 2.0)))`
-    stack: Vec<(String, Vec<Parameter>)>,
+fn validate_keyword(keyword: &str) -> Result<()> {
+    if matches!(
+        crate::parser::token::standard_keyword_span(keyword),
+        Ok(("", _))
+    ) {
+        Ok(())
+    } else {
+        Err(Error::UnsupportedSerialization("invalid STEP keyword"))
+    }
 }
 
-impl ser::Serializer for &mut RecordSerializer {
+struct ParameterSerializer;
+
+impl ser::Serializer for ParameterSerializer {
     type Error = Error;
-    type Ok = ();
-    type SerializeMap = Self;
-    type SerializeSeq = Self;
-    type SerializeStruct = Self;
-    type SerializeStructVariant = Self;
-    type SerializeTuple = Self;
-    type SerializeTupleStruct = Self;
-    type SerializeTupleVariant = Self;
+    type Ok = Parameter;
+    type SerializeMap = ser::Impossible<Parameter, Error>;
+    type SerializeSeq = Aggregate;
+    type SerializeStruct = TypedAggregate;
+    type SerializeStructVariant = ser::Impossible<Parameter, Error>;
+    type SerializeTuple = Aggregate;
+    type SerializeTupleStruct = Aggregate;
+    type SerializeTupleVariant = ser::Impossible<Parameter, Error>;
 
-    fn serialize_bool(self, v: bool) -> Result<()> {
-        if v {
-            self.parameters
-                .push(Parameter::Enumeration("TRUE".to_string()));
-        } else {
-            self.parameters
-                .push(Parameter::Enumeration("FALSE".to_string()));
-        }
-        Ok(())
+    fn serialize_bool(self, value: bool) -> Result<Parameter> {
+        Ok(Parameter::Enumeration(
+            if value { "TRUE" } else { "FALSE" }.to_owned(),
+        ))
     }
 
-    fn serialize_i8(self, v: i8) -> Result<()> {
-        self.serialize_i64(i64::from(v))
+    fn serialize_i8(self, value: i8) -> Result<Parameter> {
+        self.serialize_i64(i64::from(value))
     }
 
-    fn serialize_i16(self, v: i16) -> Result<()> {
-        self.serialize_i64(i64::from(v))
+    fn serialize_i16(self, value: i16) -> Result<Parameter> {
+        self.serialize_i64(i64::from(value))
     }
 
-    fn serialize_i32(self, v: i32) -> Result<()> {
-        self.serialize_i64(i64::from(v))
+    fn serialize_i32(self, value: i32) -> Result<Parameter> {
+        self.serialize_i64(i64::from(value))
     }
 
-    fn serialize_i64(self, v: i64) -> Result<()> {
-        self.parameters.push(Parameter::Integer(v));
-        Ok(())
+    fn serialize_i64(self, value: i64) -> Result<Parameter> {
+        Ok(Parameter::Integer(value))
     }
 
-    fn serialize_u8(self, v: u8) -> Result<()> {
-        self.serialize_i64(i64::from(v))
+    fn serialize_u8(self, value: u8) -> Result<Parameter> {
+        self.serialize_i64(i64::from(value))
     }
 
-    fn serialize_u16(self, v: u16) -> Result<()> {
-        self.serialize_i64(i64::from(v))
+    fn serialize_u16(self, value: u16) -> Result<Parameter> {
+        self.serialize_i64(i64::from(value))
     }
 
-    fn serialize_u32(self, v: u32) -> Result<()> {
-        self.serialize_i64(i64::from(v))
+    fn serialize_u32(self, value: u32) -> Result<Parameter> {
+        self.serialize_i64(i64::from(value))
     }
 
-    fn serialize_u64(self, v: u64) -> Result<()> {
+    fn serialize_u64(self, value: u64) -> Result<Parameter> {
         self.serialize_i64(
-            i64::try_from(v).map_err(|_| Error::IntegerOutOfRange(v))?,
+            i64::try_from(value)
+                .map_err(|_| Error::IntegerOutOfRange(value))?,
         )
     }
 
-    fn serialize_f32(self, v: f32) -> Result<()> {
-        self.serialize_f64(f64::from(v))
+    fn serialize_f32(self, value: f32) -> Result<Parameter> {
+        self.serialize_f64(f64::from(value))
     }
 
-    fn serialize_f64(self, v: f64) -> Result<()> {
-        if !v.is_finite() {
+    fn serialize_f64(self, value: f64) -> Result<Parameter> {
+        if !value.is_finite() {
             return Err(Error::UnsupportedSerialization(
                 "non-finite real number",
             ));
         }
-        self.parameters.push(Parameter::Real(v));
-        Ok(())
+        Ok(Parameter::Real(value))
     }
 
-    fn serialize_char(self, v: char) -> Result<()> {
-        self.serialize_str(&v.to_string())
+    fn serialize_char(self, value: char) -> Result<Parameter> {
+        Ok(Parameter::String(value.to_string()))
     }
 
-    fn serialize_str(self, v: &str) -> Result<()> {
-        self.parameters.push(Parameter::String(v.to_string()));
-        Ok(())
+    fn serialize_str(self, value: &str) -> Result<Parameter> {
+        Ok(Parameter::String(value.to_owned()))
     }
 
-    fn serialize_bytes(self, _v: &[u8]) -> Result<()> {
+    fn serialize_bytes(self, _value: &[u8]) -> Result<Parameter> {
         Err(Error::UnsupportedSerialization("byte strings"))
     }
 
-    fn serialize_none(self) -> Result<()> {
+    fn serialize_none(self) -> Result<Parameter> {
         self.serialize_unit()
     }
 
-    fn serialize_some<T>(self, value: &T) -> Result<()>
-    where
-        T: ?Sized + ser::Serialize,
-    {
+    fn serialize_some<T: ?Sized + ser::Serialize>(
+        self,
+        value: &T,
+    ) -> Result<Parameter> {
         value.serialize(self)
     }
 
-    fn serialize_unit(self) -> Result<()> {
-        self.parameters.push(Parameter::NotProvided);
-        Ok(())
+    fn serialize_unit(self) -> Result<Parameter> {
+        Ok(Parameter::NotProvided)
     }
 
-    fn serialize_unit_struct(self, _name: &'static str) -> Result<()> {
+    fn serialize_unit_struct(self, _name: &'static str) -> Result<Parameter> {
         self.serialize_unit()
     }
 
@@ -145,38 +140,32 @@ impl ser::Serializer for &mut RecordSerializer {
         _name: &'static str,
         _variant_index: u32,
         variant: &'static str,
-    ) -> Result<()> {
-        self.parameters
-            .push(Parameter::Enumeration(variant.to_screaming_snake_case()));
-        Ok(())
+    ) -> Result<Parameter> {
+        let keyword = variant.to_screaming_snake_case();
+        validate_keyword(&keyword)?;
+        Ok(Parameter::Enumeration(keyword))
     }
 
-    fn serialize_newtype_struct<T>(
+    fn serialize_newtype_struct<T: ?Sized + ser::Serialize>(
         self,
         _name: &'static str,
         value: &T,
-    ) -> Result<()>
-    where
-        T: ?Sized + ser::Serialize,
-    {
+    ) -> Result<Parameter> {
         value.serialize(self)
     }
 
-    fn serialize_newtype_variant<T>(
+    fn serialize_newtype_variant<T: ?Sized + ser::Serialize>(
         self,
         _name: &'static str,
         _variant_index: u32,
         _variant: &'static str,
         _value: &T,
-    ) -> Result<()>
-    where
-        T: ?Sized + ser::Serialize,
-    {
+    ) -> Result<Parameter> {
         Err(Error::UnsupportedSerialization("newtype enum variants"))
     }
 
-    fn serialize_seq(self, _len: Option<usize>) -> Result<Self::SerializeSeq> {
-        Ok(self)
+    fn serialize_seq(self, len: Option<usize>) -> Result<Self::SerializeSeq> {
+        Aggregate::new(len.unwrap_or_default())
     }
 
     fn serialize_tuple(self, len: usize) -> Result<Self::SerializeTuple> {
@@ -188,7 +177,7 @@ impl ser::Serializer for &mut RecordSerializer {
         _name: &'static str,
         len: usize,
     ) -> Result<Self::SerializeTupleStruct> {
-        self.serialize_seq(Some(len))
+        self.serialize_tuple(len)
     }
 
     fn serialize_tuple_variant(
@@ -208,33 +197,14 @@ impl ser::Serializer for &mut RecordSerializer {
     fn serialize_struct(
         self,
         name: &'static str,
-        _len: usize,
+        len: usize,
     ) -> Result<Self::SerializeStruct> {
-        // Rust's serde names are commonly PascalCase; Part 21 records use
-        // uppercase keywords with underscores, also for nested typed values.
-        // A user-defined STEP keyword retains its '!' identity.
-        let name = name.strip_prefix('!').map_or_else(
-            || name.to_screaming_snake_case(),
-            |extension| format!("!{}", extension.to_screaming_snake_case()),
-        );
-        if self.name.is_empty() {
-            self.name = name;
-        } else {
-            // Entering sub struct e.g.
-            //
-            // ```
-            // B(3.0, A((1.0, 2.0))) ^ here
-            // ```
-            //
-            // Put current parameters (`3.0` as above) onto the top of stack,
-            // and start serializing `A((1.0, 2.0))`.
-            // This stack will be popped in SerializeStruct::end()
-            //
-            let current_name = std::mem::replace(&mut self.name, name);
-            let current_params = std::mem::take(&mut self.parameters);
-            self.stack.push((current_name, current_params));
-        }
-        Ok(self)
+        let keyword = super::step_keyword(name);
+        validate_keyword(keyword.strip_prefix('!').unwrap_or(&keyword))?;
+        Ok(TypedAggregate {
+            keyword: keyword.into_boxed_str(),
+            fields: Aggregate::new(len)?,
+        })
     }
 
     fn serialize_struct_variant(
@@ -248,139 +218,95 @@ impl ser::Serializer for &mut RecordSerializer {
     }
 }
 
-impl ser::SerializeSeq for &mut RecordSerializer {
-    type Error = Error;
-    type Ok = ();
+struct Aggregate(Vec<Parameter>);
 
-    fn serialize_element<T>(&mut self, value: &T) -> Result<()>
-    where
-        T: ?Sized + ser::Serialize,
-    {
-        value.serialize(&mut **self)
+impl Aggregate {
+    fn new(len: usize) -> Result<Self> {
+        let mut parameters = Vec::new();
+        parameters.try_reserve(len)?;
+        Ok(Self(parameters))
     }
 
-    fn end(self) -> Result<()> {
+    fn push<T: ?Sized + ser::Serialize>(&mut self, value: &T) -> Result<()> {
+        self.0.push(value.serialize(ParameterSerializer)?);
         Ok(())
     }
-}
 
-impl ser::SerializeTuple for &mut RecordSerializer {
-    type Error = Error;
-    type Ok = ();
-
-    fn serialize_element<T>(&mut self, value: &T) -> Result<()>
-    where
-        T: ?Sized + ser::Serialize,
-    {
-        value.serialize(&mut **self)
-    }
-
-    fn end(self) -> Result<()> {
-        Ok(())
+    fn finish(self) -> Parameter {
+        Parameter::List(self.0)
     }
 }
 
-impl ser::SerializeTupleStruct for &mut RecordSerializer {
+impl ser::SerializeSeq for Aggregate {
     type Error = Error;
-    type Ok = ();
+    type Ok = Parameter;
 
-    fn serialize_field<T>(&mut self, value: &T) -> Result<()>
-    where
-        T: ?Sized + ser::Serialize,
-    {
-        value.serialize(&mut **self)
+    fn serialize_element<T: ?Sized + ser::Serialize>(
+        &mut self,
+        value: &T,
+    ) -> Result<()> {
+        self.push(value)
     }
 
-    fn end(self) -> Result<()> {
-        Ok(())
+    fn end(self) -> Result<Parameter> {
+        Ok(self.finish())
     }
 }
 
-impl ser::SerializeTupleVariant for &mut RecordSerializer {
+impl ser::SerializeTuple for Aggregate {
     type Error = Error;
-    type Ok = ();
+    type Ok = Parameter;
 
-    fn serialize_field<T>(&mut self, value: &T) -> Result<()>
-    where
-        T: ?Sized + ser::Serialize,
-    {
-        value.serialize(&mut **self)
+    fn serialize_element<T: ?Sized + ser::Serialize>(
+        &mut self,
+        value: &T,
+    ) -> Result<()> {
+        self.push(value)
     }
 
-    fn end(self) -> Result<()> {
-        Ok(())
+    fn end(self) -> Result<Parameter> {
+        Ok(self.finish())
     }
 }
 
-impl ser::SerializeMap for &mut RecordSerializer {
+impl ser::SerializeTupleStruct for Aggregate {
     type Error = Error;
-    type Ok = ();
+    type Ok = Parameter;
 
-    fn serialize_key<T>(&mut self, _key: &T) -> Result<()>
-    where
-        T: ?Sized + ser::Serialize,
-    {
-        Err(Error::UnsupportedSerialization("maps"))
+    fn serialize_field<T: ?Sized + ser::Serialize>(
+        &mut self,
+        value: &T,
+    ) -> Result<()> {
+        self.push(value)
     }
 
-    fn serialize_value<T>(&mut self, _value: &T) -> Result<()>
-    where
-        T: ?Sized + ser::Serialize,
-    {
-        Err(Error::UnsupportedSerialization("maps"))
-    }
-
-    fn end(self) -> Result<()> {
-        Err(Error::UnsupportedSerialization("maps"))
+    fn end(self) -> Result<Parameter> {
+        Ok(self.finish())
     }
 }
 
-impl ser::SerializeStruct for &mut RecordSerializer {
-    type Error = Error;
-    type Ok = ();
+struct TypedAggregate {
+    keyword: Box<str>,
+    fields: Aggregate,
+}
 
-    fn serialize_field<T>(
+impl ser::SerializeStruct for TypedAggregate {
+    type Error = Error;
+    type Ok = Parameter;
+
+    fn serialize_field<T: ?Sized + ser::Serialize>(
         &mut self,
         _key: &'static str,
         value: &T,
-    ) -> Result<()>
-    where
-        T: ?Sized + ser::Serialize,
-    {
-        value.serialize(&mut **self)
+    ) -> Result<()> {
+        self.fields.push(value)
     }
 
-    fn end(self) -> Result<()> {
-        if let Some((name, params)) = self.stack.pop() {
-            // restore stacked state
-            let name = std::mem::replace(&mut self.name, name);
-            let params = std::mem::replace(&mut self.parameters, params);
-            self.parameters.push(Parameter::Typed {
-                keyword: name.into_boxed_str(),
-                parameter: Box::new(params.into_iter().collect()),
-            });
-        }
-        Ok(())
-    }
-}
-
-impl ser::SerializeStructVariant for &mut RecordSerializer {
-    type Error = Error;
-    type Ok = ();
-
-    fn serialize_field<T>(
-        &mut self,
-        _key: &'static str,
-        value: &T,
-    ) -> Result<()>
-    where
-        T: ?Sized + ser::Serialize,
-    {
-        value.serialize(&mut **self)
-    }
-
-    fn end(self) -> Result<()> {
-        Ok(())
+    fn end(self) -> Result<Parameter> {
+        Ok(Parameter::Typed {
+            keyword: self.keyword,
+            parameter: Box::new(self.fields.finish()),
+        })
     }
 }
 
@@ -527,6 +453,122 @@ mod tests {
             record,
             crate::ast::Record::from_str("!CUSTOM_1(2)").unwrap()
         );
+    }
+
+    #[test]
+    fn aggregate_fields_preserve_cardinality_and_nesting() {
+        use serde::Deserialize;
+
+        #[derive(Debug, PartialEq, Serialize, Deserialize)]
+        #[serde(rename = "AGGREGATES")]
+        struct Aggregates {
+            first: i64,
+            empty: Vec<i64>,
+            nested: Vec<Vec<i64>>,
+            pair: (i64, bool),
+            last: Option<i64>,
+        }
+
+        let original = Aggregates {
+            first: 7,
+            empty: vec![],
+            nested: vec![vec![1, 2], vec![], vec![3]],
+            pair: (4, false),
+            last: None,
+        };
+        let expected: crate::ast::Record =
+            "AGGREGATES(7,(),((1,2),(),(3)),(4,.FALSE.),$)"
+                .parse()
+                .unwrap();
+        let actual = to_record(&original).unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(Aggregates::deserialize(&actual).unwrap(), original);
+    }
+
+    #[test]
+    fn ordinary_serde_structs_round_trip_nested_records_without_renaming() {
+        use serde::Deserialize;
+        #[derive(Debug, PartialEq, Serialize, Deserialize)]
+        struct Inner {
+            value: i64,
+        }
+        #[derive(Debug, PartialEq, Serialize, Deserialize)]
+        struct OuterRecord {
+            inner: Inner,
+            items: Vec<Inner>,
+        }
+        let original = OuterRecord {
+            inner: Inner { value: 1 },
+            items: vec![Inner { value: 2 }],
+        };
+        let record = to_record(&original).unwrap();
+        let expected: crate::ast::Record =
+            "OUTER_RECORD(INNER((1)),(INNER((2))))".parse().unwrap();
+        assert_eq!(record, expected);
+        assert_eq!(OuterRecord::deserialize(&record).unwrap(), original);
+    }
+
+    #[test]
+    fn an_aggregate_of_structs_is_not_a_top_level_record() {
+        let values = [LargeInteger { value: 1 }, LargeInteger { value: 2 }];
+        assert!(matches!(
+            to_record(&values),
+            Err(Error::UnsupportedSerialization(
+                "top-level STEP records must be structs"
+            ))
+        ));
+    }
+
+    #[test]
+    fn aggregate_elements_can_be_typed_records() {
+        #[derive(Serialize)]
+        struct Container {
+            values: Vec<LargeInteger>,
+        }
+        let actual = to_record(&Container {
+            values: vec![LargeInteger { value: 1 }, LargeInteger { value: 2 }],
+        })
+        .unwrap();
+        let expected: crate::ast::Record =
+            "CONTAINER((LARGE_INTEGER((1)),LARGE_INTEGER((2))))"
+                .parse()
+                .unwrap();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn serde_custom_errors_report_serialization() {
+        struct Broken;
+        impl Serialize for Broken {
+            fn serialize<S: serde::Serializer>(
+                &self,
+                _serializer: S,
+            ) -> Result<S::Ok, S::Error> {
+                Err(serde::ser::Error::custom("broken value"))
+            }
+        }
+        assert!(
+            matches!(to_record(&Broken), Err(Error::SerializeFailed(message)) if message == "broken value")
+        );
+    }
+
+    #[test]
+    fn impossible_aggregate_size_is_a_recoverable_error() {
+        struct Huge;
+        impl Serialize for Huge {
+            fn serialize<S: serde::Serializer>(
+                &self,
+                serializer: S,
+            ) -> Result<S::Ok, S::Error> {
+                serde::ser::SerializeSeq::end(
+                    serializer.serialize_seq(Some(usize::MAX))?,
+                )
+            }
+        }
+        assert!(matches!(
+            to_record(&Huge),
+            Err(Error::SerializationCapacity(_))
+        ));
     }
 
     #[test]

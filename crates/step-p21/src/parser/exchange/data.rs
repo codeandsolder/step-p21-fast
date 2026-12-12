@@ -2,8 +2,8 @@ use crate::{
     ast::{DataSection, EntityInstance, Parameter, Record, SubSuperRecord},
     parser::{
         combinator::{
-            ParseResult, char_, ignorable, many0_, opt_, parenthesized_list,
-            tag_, tuple_,
+            ParseResult, char_, ignorable, many0_, many1_, opt_,
+            parenthesized_list, tag_, tuple_,
         },
         exchange::{parameter, parameter_list},
         token::{entity_instance_name, keyword},
@@ -122,7 +122,7 @@ pub fn simple_record(input: &str) -> ParseResult<'_, Record> {
 /// Returns a parse error when the input does not satisfy the corresponding STEP
 /// grammar production.
 pub fn simple_record_list(input: &str) -> ParseResult<'_, Vec<Record>> {
-    many0_(simple_record).parse(input)
+    many1_(simple_record).parse(input)
 }
 
 /// `subsuper_record` = `(` [`simple_record_list`] `)` .
@@ -139,6 +139,14 @@ pub fn subsuper_record(input: &str) -> ParseResult<'_, SubSuperRecord> {
 #[cfg(test)]
 mod tests {
     use nom::Finish;
+
+    #[test]
+    fn complex_entities_require_at_least_one_component() {
+        for input in ["#1=();", "#1=( /* empty */ );"] {
+            assert!(super::entity_instance(input).is_err());
+        }
+        assert!(super::entity_instance("#1=(A());").is_ok());
+    }
 
     #[test]
     fn instance_dispatch_matches_ordered_alternatives_and_residuals() {

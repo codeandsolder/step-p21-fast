@@ -24,6 +24,8 @@ pub fn derive_table_init(
     let members = table_members(&st.fields)?;
 
     let step_p21 = &paths.step;
+    let indices: Vec<_> = (0..members.len()).map(syn::Index::from).collect();
+    let buffers = members.iter().map(|_| quote!(::std::vec::Vec::new()));
     Ok(quote! {
         #[automatically_derived]
         impl #step_p21::tables::TableInit for #ident {
@@ -33,7 +35,6 @@ pub fn derive_table_init(
             ) -> #step_p21::error::Result<()> {
                 use #step_p21::{
                     error::Error,
-                    tables::insert_record,
                     ast::EntityInstance,
                 };
                 // Keep file-wide entity identity independent of the storage
@@ -48,6 +49,7 @@ pub fn derive_table_init(
                         }
                     }
                 )*
+                let mut staged = (#(#buffers,)*);
                 for entity in &data_sec.entities {
                     match entity {
                         EntityInstance::Simple { id, record } => {
@@ -69,6 +71,7 @@ pub fn derive_table_init(
                         }
                     }
                 }
+                #(self.#members.extend(staged.#indices);)*
                 Ok(())
             }
         }
@@ -89,12 +92,14 @@ fn table_dispatch(
     fields: &syn::Fields,
     paths: &CratePaths,
 ) -> syn::Result<TokenStream2> {
+    let serde = &paths.serde;
     Ok(match fields {
         syn::Fields::Named(fields) => {
-            let arms = fields.named.iter().map(|field| {
+            let arms = fields.named.iter().enumerate().map(|(index, field)| {
+                let slot = syn::Index::from(index);
                 let member = field.ident.as_ref().ok_or_else(|| syn::Error::new_spanned(field, "named table field"))?;
                 let name = member.to_string().to_screaming_snake_case();
-                Ok(quote! { #name => { insert_record(&mut self.#member, *id, record)?; true }, })
+                Ok(quote! { #name => { staged.#slot.push((*id, #serde::Deserialize::deserialize(record)?)); true }, })
             }).collect::<syn::Result<Vec<_>>>()?;
             quote! {
                 match record.name.as_str() {
@@ -110,7 +115,7 @@ fn table_dispatch(
                 let holder = holder_type(&field.ty)?;
                 Ok(quote! {
                     if !matched && record.name == <#holder as #step_p21::tables::Holder>::name() {
-                        insert_record(&mut self.#member, *id, record)?;
+                        staged.#member.push((*id, #serde::Deserialize::deserialize(record)?));
                         matched = true;
                     }
                 })

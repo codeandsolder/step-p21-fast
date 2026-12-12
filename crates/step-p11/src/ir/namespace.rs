@@ -22,55 +22,69 @@ pub enum Named<'st> {
 /// - Get a reference to AST portion corresponding to [Path]
 #[derive(Debug, Clone)]
 pub struct Namespace<'st> {
-    pub names: HashMap<Scope, Vec<(ScopeType, String, usize)>>,
-    /// Indexed AST portion
-    pub ast: Vec<(Path, Named<'st>)>,
-}
-
-impl<'st> std::ops::Index<usize> for Namespace<'st> {
-    type Output = (Path, Named<'st>);
-
-    fn index(&self, id: usize) -> &Self::Output {
-        &self.ast[id]
-    }
-}
-
-impl std::ops::Index<&Scope> for Namespace<'_> {
-    type Output = [(ScopeType, String, usize)];
-
-    fn index(&self, id: &Scope) -> &Self::Output {
-        &self.names[id]
-    }
+    names: HashMap<Scope, HashMap<&'st str, usize>>,
+    ast: Vec<(Path, Named<'st>)>,
 }
 
 impl<'st> Namespace<'st> {
-    #[must_use = "the constructed namespace is needed to resolve names"]
-    pub fn new(st: &'st SyntaxTree) -> Self {
-        let mut names = HashMap::new();
+    /// Index declarations and reject ambiguous names before semantic analysis.
+    ///
+    /// # Errors
+    /// Returns an error if a schema or declaration name is duplicated.
+    pub fn new(st: &'st SyntaxTree) -> Result<Self, SemanticError> {
+        use std::collections::hash_map::Entry;
+        let mut names = HashMap::with_capacity(st.schemas.len());
         let mut ast = Vec::new();
         let root = Scope::root();
 
         for schema in &st.schemas {
-            let here = root.pushed(ScopeType::Schema, &schema.name);
-            let mut current_names = Vec::new();
-            for ty in &schema.types {
-                let name = &ty.type_id;
-                let path = Path::new(&here, ScopeType::Type, name);
-                let index = ast.len();
-                ast.push((path, Named::Type(ty)));
-                current_names.push((ScopeType::Type, name.clone(), index));
+            let here = root.schema(&schema.name);
+            let Entry::Vacant(slot) = names.entry(here.clone()) else {
+                return Err(SemanticError::DuplicatedDeclaration(
+                    Path::schema(&root, &schema.name),
+                ));
+            };
+            let mut current_names = HashMap::with_capacity(
+                schema.types.len() + schema.entities.len(),
+            );
+            let declarations = schema
+                .types
+                .iter()
+                .map(|ty| {
+                    (ty.type_id.as_str(), ScopeType::Type, Named::Type(ty))
+                })
+                .chain(schema.entities.iter().map(|entity| {
+                    (
+                        entity.name.as_str(),
+                        ScopeType::Entity,
+                        Named::Entity(entity),
+                    )
+                }));
+            for (name, kind, declaration) in declarations {
+                let path = Path::new(&here, kind, name);
+                let Entry::Vacant(name_slot) = current_names.entry(name) else {
+                    return Err(SemanticError::DuplicatedDeclaration(path));
+                };
+                name_slot.insert(ast.len());
+                ast.push((path, declaration));
             }
-            for entity in &schema.entities {
-                let name = &entity.name;
-                let path = Path::new(&here, ScopeType::Entity, name);
-                let index = ast.len();
-                ast.push((path, Named::Entity(entity)));
-                current_names.push((ScopeType::Entity, name.clone(), index));
-            }
-            names.insert(here, current_names);
+            slot.insert(current_names);
         }
 
-        Namespace { names, ast }
+        Ok(Self { names, ast })
+    }
+
+    /// Access an indexed declaration.
+    ///
+    /// # Errors
+    /// Returns an error if the index does not belong to this namespace.
+    pub fn at(
+        &self,
+        index: usize,
+    ) -> Result<&(Path, Named<'st>), SemanticError> {
+        self.ast
+            .get(index)
+            .ok_or(SemanticError::InvalidNamespaceIndex { index })
     }
 
     #[must_use = "the returned predicate describes namespace emptiness"]
@@ -100,12 +114,10 @@ impl<'st> Namespace<'st> {
     ) -> Result<(Path, usize), SemanticError> {
         let mut scope = scope.clone();
         loop {
-            if let Some(names) = self.names.get(&scope) {
-                for (ty, n, index) in names {
-                    if name == n {
-                        return Ok((Path::new(&scope, *ty, n), *index));
-                    }
-                }
+            if let Some(&index) =
+                self.names.get(&scope).and_then(|names| names.get(name))
+            {
+                return Ok((self.at(index)?.0.clone(), index));
             }
             scope =
                 scope.popped().ok_or_else(|| SemanticError::TypeNotFound {
@@ -128,9 +140,14 @@ impl<'st> Namespace<'st> {
         &self,
         path: &Path,
     ) -> Result<(Named<'_>, usize), SemanticError> {
-        for (index, (p, ast)) in self.ast.iter().enumerate() {
-            if p == path {
-                return Ok((*ast, index));
+        if let Some(&index) = self
+            .names
+            .get(&path.scope)
+            .and_then(|names| names.get(path.name.as_str()))
+        {
+            let (stored_path, declaration) = self.at(index)?;
+            if stored_path == path {
+                return Ok((*declaration, index));
             }
         }
         Err(SemanticError::InvalidPath(path.clone()))
@@ -164,7 +181,7 @@ mod tests {
             .trim(),
         )
         .unwrap();
-        let ns = Namespace::new(&st);
+        let ns = Namespace::new(&st).unwrap();
 
         assert_eq!(ns.names.len(), 2);
         let root = Scope::root();
@@ -179,30 +196,43 @@ mod tests {
     }
 
     #[test]
-    fn namespace_debug() {
-        let st = ast::SyntaxTree::parse(
-            r"
-            SCHEMA test_schema;
-              ENTITY base SUPERTYPE OF (ONEOF (sub1, sub2));
-                x: REAL;
-              END_ENTITY;
-
-              ENTITY sub1 SUBTYPE OF (base);
-                y1: REAL;
-              END_ENTITY;
-
-              ENTITY sub2 SUBTYPE OF (base);
-                y2: REAL;
-              END_ENTITY;
-            END_SCHEMA;
-            ",
-        )
-        .unwrap();
-        let ns = Namespace::new(&st);
-
-        assert_eq!(
-            format!("{ns:#?}"),
-            include_str!("fixtures/namespace_debug.txt").trim_end()
+    fn resolves_nearest_scope_and_rejects_wrong_declaration_kind() {
+        let st = SyntaxTree::parse("SCHEMA one; TYPE count = INTEGER; END_TYPE; ENTITY item; n : count; END_ENTITY; END_SCHEMA; SCHEMA two; ENTITY count; END_ENTITY; END_SCHEMA;").unwrap();
+        let ns = Namespace::new(&st).unwrap();
+        let root = Scope::root();
+        let one = root.schema("one");
+        let two = root.schema("two");
+        let (path, index) = ns.resolve(&one.entity("item"), "count").unwrap();
+        assert_eq!(path, Path::r#type(&one, "count"));
+        assert!(matches!(ns.get(&path), Ok((Named::Type(_), i)) if i == index));
+        assert!(matches!(
+            ns.get(&Path::entity(&one, "count")),
+            Err(SemanticError::InvalidPath(_))
+        ));
+        let (path, index) = ns.resolve(&two, "count").unwrap();
+        assert!(
+            matches!(ns.get(&path), Ok((Named::Entity(_), i)) if i == index)
         );
+        assert!(ns.resolve(&root, "count").is_err());
+        assert!(ns.at(ns.len()).is_err());
+    }
+
+    #[test]
+    fn duplicate_names_fail_before_resolution() {
+        for source in [
+            "SCHEMA s; ENTITY a; END_ENTITY; ENTITY a; END_ENTITY; END_SCHEMA;",
+            "SCHEMA s; TYPE a = INTEGER; END_TYPE; TYPE a = REAL; END_TYPE; END_SCHEMA;",
+            "SCHEMA s; TYPE a = INTEGER; END_TYPE; ENTITY a; END_ENTITY; END_SCHEMA;",
+            "SCHEMA s; ENTITY a; END_ENTITY; END_SCHEMA; SCHEMA s; ENTITY b; END_ENTITY; END_SCHEMA;",
+        ] {
+            let st = SyntaxTree::parse(source).unwrap();
+            assert!(
+                matches!(
+                    Namespace::new(&st),
+                    Err(SemanticError::DuplicatedDeclaration(_))
+                ),
+                "{source}"
+            );
+        }
     }
 }

@@ -12,16 +12,17 @@ impl ::step_p21::tables::IntoOwned for BaseAnyHolder {
     type Owned = BaseAny;
     type Table = Tables;
 
-    fn into_owned(
+    fn into_owned_with(
         self,
         table: &Self::Table,
+        _resolution: &mut ::step_p21::tables::ResolutionContext,
     ) -> ::step_p21::error::Result<Self::Owned> {
         Ok(match self {
-            BaseAnyHolder::Base(sub) => {
-                BaseAny::Base(Box::new(sub.into_owned(table)?))
-            }
+            BaseAnyHolder::Base(sub) => BaseAny::Base(Box::new(
+                sub.into_owned_with(table, _resolution)?,
+            )),
             BaseAnyHolder::Sub(sub) => {
-                BaseAny::Sub(Box::new(sub.into_owned(table)?))
+                BaseAny::Sub(Box::new(sub.into_owned_with(table, _resolution)?))
             }
         })
     }
@@ -96,22 +97,26 @@ impl ::step_p21::tables::WithVisitor for BaseAnyHolder {
     }
 }
 impl ::step_p21::tables::EntityTable<BaseAnyHolder> for Tables {
-    fn get_owned(&self, entity_id: u64) -> ::step_p21::error::Result<BaseAny> {
-        if let Ok(owned) =
-            ::step_p21::tables::EntityTable::<BaseHolder>::get_owned(
-                self, entity_id,
-            )
+    fn resolve_entity(
+        &self,
+        entity_id: u64,
+        context: &mut ::step_p21::tables::ResolutionContext,
+    ) -> ::step_p21::error::Result<Option<BaseAny>> {
+        if let Some(owned) =
+            ::step_p21::tables::EntityTable::<BaseHolder>::resolve_entity(
+                self, entity_id, context,
+            )?
         {
-            return Ok(BaseAny::Base(Box::new(owned.into())));
+            return Ok(Some(BaseAny::Base(Box::new(owned.into()))));
         }
-        if let Ok(owned) =
-            ::step_p21::tables::EntityTable::<SubAnyHolder>::get_owned(
-                self, entity_id,
-            )
+        if let Some(owned) =
+            ::step_p21::tables::EntityTable::<SubAnyHolder>::resolve_entity(
+                self, entity_id, context,
+            )?
         {
-            return Ok(BaseAny::Sub(Box::new(owned.into())));
+            return Ok(Some(BaseAny::Sub(Box::new(owned.into()))));
         }
-        Err(::step_p21::error::Error::UnknownEntity(entity_id))
+        Ok(None)
     }
 
     fn owned_iter<'table>(

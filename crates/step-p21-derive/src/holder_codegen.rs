@@ -12,7 +12,11 @@ use crate::{
 };
 
 pub fn table_arg() -> syn::Ident {
-    syn::Ident::new("table", Span::call_site())
+    syn::Ident::new("table", Span::mixed_site())
+}
+
+pub fn context_arg() -> syn::Ident {
+    syn::Ident::new("_resolution", Span::mixed_site())
 }
 
 /// Declare `Eq` only when explicitly requested with `#[holder(eq)]`.
@@ -45,8 +49,8 @@ pub fn impl_entity_table(
     Ok(quote! {
         #[automatically_derived]
         impl #step_p21::tables::EntityTable<#holder_ident> for #table {
-            fn get_owned(&self, entity_id: u64) -> #step_p21::error::Result<#ident> {
-                #step_p21::tables::get_owned(self, &self.#field, entity_id)
+            fn resolve_entity(&self, entity_id: u64, context: &mut #step_p21::tables::ResolutionContext) -> #step_p21::error::Result<Option<#ident>> {
+                #step_p21::tables::resolve_entity(self, &self.#field, entity_id, context)
             }
             fn owned_iter<'table>(&'table self) -> Box<dyn Iterator<Item = #step_p21::error::Result<#ident>> + 'table> {
                 #step_p21::tables::owned_iter(self, &self.#field)
@@ -161,20 +165,26 @@ pub fn into_owned_value(
     field_type: &FieldType,
     value: &TokenStream2,
     table: &syn::Ident,
+    context: &syn::Ident,
 ) -> TokenStream2 {
     fn conversion(
         field_type: &FieldType,
         value: &TokenStream2,
         table: &syn::Ident,
+        context: &syn::Ident,
     ) -> TokenStream2 {
         match field_type {
-            FieldType::Path(_) => quote! { #value.into_owned(#table) },
+            FieldType::Path(_) => {
+                quote! { #value.into_owned_with(#table, #context) }
+            }
             FieldType::Optional(inner) => {
-                let converted = conversion(inner, &quote!(holder), table);
+                let converted =
+                    conversion(inner, &quote!(holder), table, context);
                 quote! { #value.map(|holder| #converted).transpose() }
             }
             FieldType::List(inner) => {
-                let converted = conversion(inner, &quote!(holder), table);
+                let converted =
+                    conversion(inner, &quote!(holder), table, context);
                 quote! {
                     #value.into_iter()
                         .map(|holder| #converted)
@@ -182,11 +192,12 @@ pub fn into_owned_value(
                 }
             }
             FieldType::Boxed(inner) => {
-                let converted = conversion(inner, &quote!((*#value)), table);
+                let converted =
+                    conversion(inner, &quote!((*#value)), table, context);
                 quote! { #converted.map(Box::new) }
             }
         }
     }
-    let converted = conversion(field_type, value, table);
+    let converted = conversion(field_type, value, table, context);
     quote! { #converted? }
 }

@@ -13,13 +13,14 @@ impl ::step_p21::tables::IntoOwned for Sub1Holder {
     type Owned = Sub1;
     type Table = Tables;
 
-    fn into_owned(
+    fn into_owned_with(
         self,
         table: &Self::Table,
+        _resolution: &mut ::step_p21::tables::ResolutionContext,
     ) -> ::step_p21::error::Result<Self::Owned> {
         let Sub1Holder { base, y1 } = self;
         Ok(Sub1 {
-            base: base.into_owned(table)?,
+            base: base.into_owned_with(table, _resolution)?,
             y1,
         })
     }
@@ -36,8 +37,12 @@ impl ::step_p21::tables::Holder for Sub1Holder {
 }
 #[automatically_derived]
 impl ::step_p21::tables::EntityTable<Sub1Holder> for Tables {
-    fn get_owned(&self, entity_id: u64) -> ::step_p21::error::Result<Sub1> {
-        ::step_p21::tables::get_owned(self, &self.sub1, entity_id)
+    fn resolve_entity(
+        &self,
+        entity_id: u64,
+        context: &mut ::step_p21::tables::ResolutionContext,
+    ) -> ::step_p21::error::Result<Option<Sub1>> {
+        ::step_p21::tables::resolve_entity(self, &self.sub1, entity_id, context)
     }
 
     fn owned_iter<'table>(

@@ -1,4 +1,4 @@
-use super::RecordDeserializer;
+use super::{RecordDeserializer, record::deserialize_named_struct};
 use crate::ast::Parameter;
 use inflector::Inflector;
 use serde::{
@@ -6,13 +6,13 @@ use serde::{
     forward_to_deserialize_any,
 };
 
-impl<'de> de::Deserializer<'de> for &Parameter {
+impl<'de> de::Deserializer<'de> for &'de Parameter {
     type Error = crate::error::Error;
 
     forward_to_deserialize_any! {
         i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-        bytes byte_buf unit unit_struct newtype_struct seq tuple
-        struct tuple_struct map enum identifier ignored_any
+        bytes byte_buf seq tuple
+        tuple_struct map enum identifier ignored_any
     }
 
     fn deserialize_any<V>(self, visitor: V) -> Result<V::Value, Self::Error>
@@ -25,9 +25,9 @@ impl<'de> de::Deserializer<'de> for &Parameter {
             }
             Parameter::Integer(val) => visitor.visit_i64(*val),
             Parameter::Real(val) => visitor.visit_f64(*val),
-            Parameter::String(val) => visitor.visit_str(val),
+            Parameter::String(val) => visitor.visit_borrowed_str(val),
             Parameter::List(params) => {
-                visitor.visit_seq(SeqDeserializer::new(params))
+                SeqDeserializer::new(params).visit(visitor)
             }
             Parameter::Ref(name) => visitor.visit_enum(name),
             Parameter::NotProvided | Parameter::Omitted => visitor.visit_none(),
@@ -35,6 +35,55 @@ impl<'de> de::Deserializer<'de> for &Parameter {
                 visitor.visit_enum(variant.to_pascal_case().into_deserializer())
             }
         }
+    }
+
+    fn deserialize_struct<V>(
+        self,
+        name: &'static str,
+        fields: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error>
+    where
+        V: de::Visitor<'de>,
+    {
+        if let Parameter::Typed { keyword, parameter } = self {
+            deserialize_named_struct(keyword, parameter, name, fields, visitor)
+        } else {
+            self.deserialize_any(visitor)
+        }
+    }
+
+    fn deserialize_newtype_struct<V>(
+        self,
+        _name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error>
+    where
+        V: de::Visitor<'de>,
+    {
+        visitor.visit_newtype_struct(self)
+    }
+
+    fn deserialize_unit<V>(self, visitor: V) -> Result<V::Value, Self::Error>
+    where
+        V: de::Visitor<'de>,
+    {
+        if matches!(self, Parameter::NotProvided) {
+            visitor.visit_unit()
+        } else {
+            self.deserialize_any(visitor)
+        }
+    }
+
+    fn deserialize_unit_struct<V>(
+        self,
+        _name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error>
+    where
+        V: de::Visitor<'de>,
+    {
+        self.deserialize_unit(visitor)
     }
 
     fn deserialize_bool<V>(self, visitor: V) -> Result<V::Value, Self::Error>
@@ -67,21 +116,35 @@ impl<'de> de::Deserializer<'de> for &Parameter {
 
 #[derive(Debug)]
 pub struct SeqDeserializer<'p> {
-    cursor: usize,
-    parameters: &'p [Parameter],
+    remaining: &'p [Parameter],
 }
 
-impl<'p> SeqDeserializer<'p> {
+impl<'de> SeqDeserializer<'de> {
     #[must_use = "the constructed sequence deserializer must be used"]
-    pub const fn new(parameters: &'p [Parameter]) -> Self {
-        SeqDeserializer {
-            cursor: 0,
-            parameters,
+    pub const fn new(parameters: &'de [Parameter]) -> Self {
+        Self {
+            remaining: parameters,
+        }
+    }
+
+    fn visit<V>(mut self, visitor: V) -> Result<V::Value, crate::error::Error>
+    where
+        V: de::Visitor<'de>,
+    {
+        let total = self.remaining.len();
+        let value = visitor.visit_seq(&mut self)?;
+        if self.remaining.is_empty() {
+            Ok(value)
+        } else {
+            Err(de::Error::invalid_length(
+                total,
+                &"all STEP aggregate elements to be consumed",
+            ))
         }
     }
 }
 
-impl<'de> de::Deserializer<'de> for SeqDeserializer<'_> {
+impl<'de> de::Deserializer<'de> for SeqDeserializer<'de> {
     type Error = crate::error::Error;
 
     forward_to_deserialize_any! {
@@ -94,15 +157,15 @@ impl<'de> de::Deserializer<'de> for SeqDeserializer<'_> {
     where
         V: de::Visitor<'de>,
     {
-        visitor.visit_seq(self)
+        self.visit(visitor)
     }
 }
 
-impl<'de> de::SeqAccess<'de> for SeqDeserializer<'_> {
+impl<'de> de::SeqAccess<'de> for SeqDeserializer<'de> {
     type Error = crate::error::Error;
 
     fn size_hint(&self) -> Option<usize> {
-        Some(self.parameters.len() - self.cursor)
+        Some(self.remaining.len())
     }
 
     fn next_element_seed<T>(
@@ -112,13 +175,12 @@ impl<'de> de::SeqAccess<'de> for SeqDeserializer<'_> {
     where
         T: de::DeserializeSeed<'de>,
     {
-        if self.cursor < self.parameters.len() {
-            let value = seed.deserialize(&self.parameters[self.cursor])?;
-            self.cursor += 1;
-            Ok(Some(value))
-        } else {
-            Ok(None)
-        }
+        let Some((parameter, remaining)) = self.remaining.split_first() else {
+            return Ok(None);
+        };
+        let value = seed.deserialize(parameter)?;
+        self.remaining = remaining;
+        Ok(Some(value))
     }
 }
 
@@ -126,6 +188,69 @@ impl<'de> de::SeqAccess<'de> for SeqDeserializer<'_> {
 mod tests {
     use super::*;
     use serde::de::SeqAccess;
+
+    #[test]
+    fn tuple_array_and_positional_struct_reject_extra_values() {
+        use serde::Deserialize;
+
+        #[derive(Debug, Deserialize)]
+        struct Pair {
+            x: i64,
+            y: i64,
+        }
+        let extra: Parameter = "(1,2,3)".parse().unwrap();
+        assert!(<(i64, i64)>::deserialize(&extra).is_err());
+        assert!(<[i64; 2]>::deserialize(&extra).is_err());
+        assert!(Pair::deserialize(&extra).is_err());
+        let valid: Parameter = "(1,2)".parse().unwrap();
+        assert_eq!(<(i64, i64)>::deserialize(&valid).unwrap(), (1, 2));
+        let pair = Pair::deserialize(&valid).unwrap();
+        assert_eq!((pair.x, pair.y), (1, 2));
+    }
+
+    #[test]
+    fn borrowed_strings_and_named_record_keys_reference_the_ast() {
+        use serde::Deserialize;
+
+        let parameter: Parameter = "'hello'".parse().unwrap();
+        let Parameter::String(stored) = &parameter else {
+            panic!("expected string")
+        };
+        let decoded = <&str>::deserialize(&parameter).unwrap();
+        assert!(std::ptr::eq(decoded, stored.as_str()));
+
+        let record: crate::ast::Record = "A('world')".parse().unwrap();
+        let map =
+            std::collections::HashMap::<&str, Vec<&str>>::deserialize(&record)
+                .unwrap();
+        let (key, values) = map.into_iter().next().unwrap();
+        assert!(std::ptr::eq(key, record.name.as_str()));
+        assert_eq!(values, ["world"]);
+    }
+
+    #[test]
+    fn transparent_newtypes_and_units_round_trip() {
+        use serde::{Deserialize, Serialize};
+        #[derive(Debug, PartialEq, Serialize, Deserialize)]
+        struct Length(i64);
+        #[derive(Debug, PartialEq, Serialize, Deserialize)]
+        struct Marker;
+        #[derive(Debug, PartialEq, Serialize, Deserialize)]
+        struct Values {
+            length: Length,
+            marker: Marker,
+            unit: (),
+        }
+        let value = Values {
+            length: Length(42),
+            marker: Marker,
+            unit: (),
+        };
+        let record = crate::ast::ser::to_record(&value).unwrap();
+        assert_eq!(record, "VALUES(42,$,$)".parse().unwrap());
+        assert_eq!(Values::deserialize(&record).unwrap(), value);
+        assert!(<()>::deserialize(&Parameter::Integer(42)).is_err());
+    }
 
     #[test]
     fn size_hint_tracks_remaining_parameters() {

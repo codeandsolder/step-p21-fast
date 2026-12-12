@@ -18,7 +18,7 @@ use serde::de::{self, IntoDeserializer};
 // "newtype_variant" case, and `VariantAccess` determines its component e.g.
 // `1u8`. These are composed into `E::N(1u8)` in `Visitor::visit_enum`.
 //
-impl<'de> de::EnumAccess<'de> for &Name {
+impl<'de> de::EnumAccess<'de> for &'de Name {
     type Error = crate::error::Error;
     type Variant = Self;
 
@@ -38,7 +38,7 @@ impl<'de> de::EnumAccess<'de> for &Name {
     }
 }
 
-impl<'de> de::VariantAccess<'de> for &Name {
+impl<'de> de::VariantAccess<'de> for &'de Name {
     type Error = crate::error::Error;
 
     fn unit_variant(self) -> Result<()> {
@@ -55,7 +55,9 @@ impl<'de> de::VariantAccess<'de> for &Name {
                 seed.deserialize(id.into_deserializer())
             }
             Name::ConstantEntity(name) | Name::ConstantValue(name) => {
-                seed.deserialize(name.as_ref().into_deserializer())
+                seed.deserialize(de::value::BorrowedStrDeserializer::<
+                    Self::Error,
+                >::new(name))
             }
         }
     }

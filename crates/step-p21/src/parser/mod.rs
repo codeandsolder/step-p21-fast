@@ -37,7 +37,7 @@ pub mod token;
 
 use crate::{
     ast,
-    error::{Error, Result, TokenizeFailed},
+    error::{Result, TokenizeFailed},
 };
 use nom::Finish;
 
@@ -82,13 +82,5 @@ pub fn parse_header(input: &str) -> Result<(&str, Vec<ast::Record>)> {
 /// Returns an error if the STEP input is malformed or cannot be completely
 /// parsed.
 pub fn parse(input: &str) -> Result<ast::Exchange> {
-    let (remaining, exchange) = exchange::exchange_file(input)
-        .finish()
-        .map_err(|error| TokenizeFailed::new(input, error))?;
-    let remaining = combinator::ignorable(remaining);
-    if remaining.is_empty() {
-        Ok(exchange)
-    } else {
-        Err(Error::ExtraInputRemaining(remaining.to_owned()))
-    }
+    input.parse()
 }

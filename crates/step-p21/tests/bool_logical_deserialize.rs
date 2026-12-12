@@ -1,9 +1,9 @@
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use step_p21::{ast::*, primitive::*};
 
 fn sub_deserialize<T>(param: &str, ans: &T) -> step_p21::error::Result<()>
 where
-    T: std::fmt::Debug + PartialEq + Deserialize<'static>,
+    T: std::fmt::Debug + PartialEq + DeserializeOwned,
 {
     let p = Parameter::Enumeration(param.to_string());
     let x: T = Deserialize::deserialize(&p)?;

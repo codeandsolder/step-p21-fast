@@ -23,11 +23,17 @@ pub enum Error {
     #[error("STEP integer {0} exceeds the supported i64 range")]
     IntegerOutOfRange(u64),
 
-    #[error("STEP serializer finished with an unclosed nested record")]
-    UnbalancedRecordStack,
+    #[error("error while serializing STEP struct: {0}")]
+    SerializeFailed(String),
+
+    #[error("cannot reserve STEP aggregate capacity")]
+    SerializationCapacity(#[from] std::collections::TryReserveError),
 
     #[error("Lookup failed for #{0}")]
     UnknownEntity(u64),
+
+    #[error("Cyclic entity reference to #{0}")]
+    CyclicEntityReference(u64),
 
     #[error("Reference {0:?} is not an entity reference")]
     UnsupportedReference(crate::ast::Name),
@@ -53,7 +59,7 @@ impl ser::Error for Error {
     where
         T: fmt::Display,
     {
-        Self::DeserializeFailed(msg.to_string())
+        Self::SerializeFailed(msg.to_string())
     }
 }
 

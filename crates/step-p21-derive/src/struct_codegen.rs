@@ -86,13 +86,18 @@ fn lower_field(
     field: &syn::Field,
     value: &TokenStream2,
     table_arg: &syn::Ident,
+    context_arg: &syn::Ident,
     paths: &CratePaths,
 ) -> syn::Result<LoweredField> {
     let attributes = HolderAttr::parse(&field.attrs)?;
     if attributes.place_holder {
         let field_type = FieldType::try_from(field.ty.clone())?;
-        let expression =
-            holder_codegen::into_owned_value(&field_type, value, table_arg);
+        let expression = holder_codegen::into_owned_value(
+            &field_type,
+            value,
+            table_arg,
+            context_arg,
+        );
         let ty = field_type
             .into_holder()?
             .into_place_holder(&paths.step)
@@ -139,6 +144,7 @@ pub fn derive_holder(
         syn::Error::new(ident.span(), "missing holder table attribute")
     })?;
     let table_arg = holder_codegen::table_arg();
+    let context_arg = holder_codegen::context_arg();
     let fields = shape
         .fields()
         .iter()
@@ -152,7 +158,7 @@ pub fn derive_holder(
                     quote!(self.#index)
                 }
             };
-            lower_field(field, &value, &table_arg, paths)
+            lower_field(field, &value, &table_arg, &context_arg, paths)
         })
         .collect::<syn::Result<Vec<_>>>()?;
     let holder_ident = as_holder_ident(ident);
@@ -185,7 +191,7 @@ pub fn derive_holder(
         impl #step_p21::tables::IntoOwned for #holder_ident {
             type Table = #table;
             type Owned = #ident;
-            fn into_owned(self, #table_arg: &Self::Table) -> #step_p21::error::Result<Self::Owned> {
+            fn into_owned_with(self, #table_arg: &Self::Table, #context_arg: &mut #step_p21::tables::ResolutionContext) -> #step_p21::error::Result<Self::Owned> {
                 #destructure
                 Ok(#constructor)
             }

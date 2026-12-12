@@ -12,13 +12,18 @@ impl ::step_p21::tables::IntoOwned for S1Holder {
     type Owned = S1;
     type Table = Table;
 
-    fn into_owned(
+    fn into_owned_with(
         self,
         table: &Self::Table,
+        _resolution: &mut ::step_p21::tables::ResolutionContext,
     ) -> ::step_p21::error::Result<Self::Owned> {
         Ok(match self {
-            S1Holder::A(sub) => S1::A(Box::new(sub.into_owned(table)?)),
-            S1Holder::B(sub) => S1::B(Box::new(sub.into_owned(table)?)),
+            S1Holder::A(sub) => {
+                S1::A(Box::new(sub.into_owned_with(table, _resolution)?))
+            }
+            S1Holder::B(sub) => {
+                S1::B(Box::new(sub.into_owned_with(table, _resolution)?))
+            }
         })
     }
 }
@@ -88,18 +93,26 @@ impl ::step_p21::tables::WithVisitor for S1Holder {
     }
 }
 impl ::step_p21::tables::EntityTable<S1Holder> for Table {
-    fn get_owned(&self, entity_id: u64) -> ::step_p21::error::Result<S1> {
-        if let Ok(owned) = ::step_p21::tables::EntityTable::<AHolder>::get_owned(
-            self, entity_id,
-        ) {
-            return Ok(S1::A(Box::new(owned.into())));
+    fn resolve_entity(
+        &self,
+        entity_id: u64,
+        context: &mut ::step_p21::tables::ResolutionContext,
+    ) -> ::step_p21::error::Result<Option<S1>> {
+        if let Some(owned) =
+            ::step_p21::tables::EntityTable::<AHolder>::resolve_entity(
+                self, entity_id, context,
+            )?
+        {
+            return Ok(Some(S1::A(Box::new(owned.into()))));
         }
-        if let Ok(owned) = ::step_p21::tables::EntityTable::<BHolder>::get_owned(
-            self, entity_id,
-        ) {
-            return Ok(S1::B(Box::new(owned.into())));
+        if let Some(owned) =
+            ::step_p21::tables::EntityTable::<BHolder>::resolve_entity(
+                self, entity_id, context,
+            )?
+        {
+            return Ok(Some(S1::B(Box::new(owned.into()))));
         }
-        Err(::step_p21::error::Error::UnknownEntity(entity_id))
+        Ok(None)
     }
 
     fn owned_iter<'table>(

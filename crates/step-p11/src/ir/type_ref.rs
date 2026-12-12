@@ -116,8 +116,10 @@ impl TypeRef {
             }
             ScopeType::Type => {
                 let mut p = path.clone();
+                let mut visited = std::collections::HashSet::new();
                 let is_simple = loop {
-                    match ns.get(&p)?.0 {
+                    let (declaration, index) = ns.get(&p)?;
+                    match declaration {
                         Named::Type(ast::TypeDecl {
                             underlying_type, ..
                         }) => match underlying_type {
@@ -132,6 +134,11 @@ impl TypeRef {
                             ast::Type::Simple(_)
                             | ast::Type::Enumeration { .. } => break true,
                             ast::Type::Named(name) => {
+                                if !visited.insert(index) {
+                                    return Err(
+                                        SemanticError::CyclicTypeAlias(p),
+                                    );
+                                }
                                 p = ns.resolve(&p.scope, name)?.0;
                             }
                             _ => break false,
@@ -223,5 +230,33 @@ impl Legalize for TypeRef {
                 });
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod alias_cycle_tests {
+    use crate::{
+        ast::SyntaxTree,
+        ir::{IR, SemanticError},
+    };
+
+    #[test]
+    fn alias_cycles_fail_instead_of_looping() {
+        for input in [
+            "SCHEMA s; TYPE a = a; END_TYPE; END_SCHEMA;",
+            "SCHEMA s; TYPE a = b; END_TYPE; TYPE b = a; END_TYPE; END_SCHEMA;",
+        ] {
+            let tree = SyntaxTree::parse(input).unwrap();
+            assert!(matches!(
+                IR::from_syntax_tree(&tree),
+                Err(SemanticError::CyclicTypeAlias(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn acyclic_alias_chains_are_valid() {
+        let tree = SyntaxTree::parse("SCHEMA s; TYPE a = b; END_TYPE; TYPE b = c; END_TYPE; TYPE c = INTEGER; END_TYPE; END_SCHEMA;").unwrap();
+        assert!(IR::from_syntax_tree(&tree).is_ok());
     }
 }
