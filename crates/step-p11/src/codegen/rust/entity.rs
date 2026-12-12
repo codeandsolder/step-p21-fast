@@ -302,7 +302,7 @@ impl Entity {
         let name = self.name_ident();
         let field_name = self.field_ident();
         let wire_name = self.name.to_ascii_uppercase();
-        let entity_kind = if self.abstract_entity {
+        let entity_kind = if self.is_abstract {
             quote!(#[holder(abstract_entity)])
         } else {
             quote!(#[holder(entity)])

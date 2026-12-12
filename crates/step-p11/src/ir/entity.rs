@@ -16,7 +16,7 @@ pub struct Entity {
     /// and `SUPERTYPE OF` declaration in EXPRESS schema
     pub constraints: Vec<TypeRef>,
     pub subtypes: Vec<TypeRef>,
-    pub abstract_entity: bool,
+    pub is_abstract: bool,
     pub total_over: Vec<Vec<Path>>,
 
     /// Full symbolic constraint; unlike the singleton projection above this
@@ -117,7 +117,7 @@ impl Legalize for Entity {
             attributes,
             constraints,
             subtypes,
-            abstract_entity: ss.is_abstract(&path),
+            is_abstract: ss.is_abstract(&path),
             total_over: ss.total_over(&path).to_vec(),
             subtype_constraint,
             supertypes,

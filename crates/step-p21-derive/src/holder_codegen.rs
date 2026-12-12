@@ -82,7 +82,7 @@ pub fn impl_with_visitor(
         #[automatically_derived]
         impl #step_p21::tables::WithVisitor for #holder_ident {
             type Visitor = #visitor_ident;
-            fn visitor_new() -> Self::Visitor {
+            fn visitor_new() -> #visitor_ident {
                 #visitor_ident {}
             }
         }

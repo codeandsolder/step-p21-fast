@@ -1,5 +1,15 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Retain multi-leaf external instances under one file-wide ID, validate all
+  partial records atomically, and index concrete leaf projections.
+- Expose nonrecursive graph access through `EntityTable::get_holder`,
+  `matching_holders`, and `PlaceHolder::resolve_holders`. Owned lookup
+  rejects ambiguous leaf projections rather than silently selecting one.
+- Enforce symbolic subtype constraints, abstract declarations and TOTAL_OVER
+  coverage during hydration; parse comma-separated TOTAL_OVER names.
+- Generated tables no longer derive Eq or store redundant SELECT maps.
+  SELECT access projects the actual stored alternatives.
+
 - Decode flat STEP inheritance records directly into generated entity holders,
   sharing borrowed attribute slices for diamond inheritance. Support external
   mapping of an entity with a single concrete leaf and reject malformed partial

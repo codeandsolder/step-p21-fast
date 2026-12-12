@@ -56,10 +56,9 @@ impl Schema {
                 &step_p21_path,
             );
         }
-        let type_decls = self
-            .types
-            .iter()
-            .filter(|e| !matches!(e, TypeDecl::Enumeration(_)));
+        let type_decls = self.types.iter().filter(|e| {
+            !matches!(e, TypeDecl::Enumeration(_) | TypeDecl::Select(_))
+        });
         let entity_types: Vec<_> = entities
             .iter()
             .map(|e| format_ident!("{}", e.name.to_pascal_case()))

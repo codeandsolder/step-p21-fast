@@ -39,10 +39,12 @@ step_p11_derive::inline_express!(
       END_ENTITY;
       ENTITY covered SUBTYPE OF (object);
       END_ENTITY;
+      ENTITY covered_again SUBTYPE OF (object);
+      END_ENTITY;
       ENTITY other SUBTYPE OF (object);
       END_ENTITY;
       SUBTYPE_CONSTRAINT coverage FOR object;
-        TOTAL_OVER(covered);
+        TOTAL_OVER(covered, covered_again);
       END_SUBTYPE_CONSTRAINT;
     END_SCHEMA;
     "
@@ -121,6 +123,7 @@ fn separate_abstract_and_total_coverage_constraints_are_enforced() {
         "DOG()",
         "CAT()",
         "COVERED()",
+        "COVERED_AGAIN()",
         "(OBJECT() COVERED() OTHER())",
     ] {
         let result = format!("DATA; #1={source}; ENDSEC;").parse::<Tables>();

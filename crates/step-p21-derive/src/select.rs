@@ -9,7 +9,6 @@ use quote::quote;
 struct Input {
     name: String,
     table: syn::Path,
-    field: Option<syn::Member>,
     ident: syn::Ident,
     holder_ident: syn::Ident,
     holder_visitor_ident: syn::Ident,
@@ -109,7 +108,6 @@ impl Input {
         Ok(Self {
             name,
             table,
-            field: attr.field.clone(),
             ident: ident.clone(),
             holder_ident,
             holder_visitor_ident,
@@ -156,7 +154,7 @@ impl Input {
             impl #step_p21::tables::IntoOwned for #holder_ident {
                 type Owned = #ident;
                 type Table = #table;
-                fn into_owned_with(self, table: &Self::Table, _resolution: &mut #step_p21::tables::ResolutionContext) -> #step_p21::error::Result<Self::Owned> {
+                fn into_owned_with(self, table: &#table, _resolution: &mut #step_p21::tables::ResolutionContext) -> #step_p21::error::Result<#ident> {
                     Ok(match self {
                         #(#holder_ident::#variants(sub) => #ident::#variants(#holder_exprs)),*
                     })
@@ -241,7 +239,7 @@ impl Input {
 
             impl #step_p21::tables::WithVisitor for #holder_ident {
                 type Visitor = #holder_visitor_ident;
-                fn visitor_new() -> Self::Visitor {
+                fn visitor_new() -> #holder_visitor_ident {
                     #holder_visitor_ident {}
                 }
             }
@@ -257,7 +255,6 @@ impl Input {
             variants,
             holder_types,
             table,
-            field,
             variant_exprs,
             place_holders,
             ..
@@ -283,25 +280,13 @@ impl Input {
                 }
             }
         }
-        let own_match = field.as_ref().map(|member| quote! {
-            if let Some(holder) = self.#member.get(&entity_id) {
-                return Ok(vec![#step_p21::tables::HolderMatch {
-                    type_name: <#holder_ident as #step_p21::tables::Holder>::name(),
-                    holder: ::std::borrow::Cow::Borrowed(holder),
-                }]);
-            }
-        });
-        let own_ids = field
-            .as_ref()
-            .map(|member| quote!(self.#member.keys().copied(),));
-        let ids = if holders.is_empty() && field.is_none() {
+        let ids = if holders.is_empty() {
             quote!(Box::new(::std::iter::empty()))
         } else {
             quote! {
                 {
                     use #itertools::Itertools as _;
                     Box::new(#itertools::chain![
-                        #own_ids
                         #(#step_p21::tables::EntityTable::<#holders>::entity_ids(self),)*
                     ].unique())
                 }
@@ -333,7 +318,6 @@ impl Input {
                     #step_p21::tables::unique_projection(entity_id, #step_p21::tables::EntityTable::<#holder_ident>::matching_holders(self, entity_id)?)
                 }
                 fn matching_holders(&self, entity_id: u64) -> #step_p21::error::Result<Vec<#step_p21::tables::HolderMatch<'_, #holder_ident>>> {
-                    #own_match
                     #collect
                 }
                 fn entity_ids(&self) -> Box<dyn Iterator<Item = u64> + '_> {
