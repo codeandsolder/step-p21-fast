@@ -28,10 +28,12 @@ impl<'de> de::Deserializer<'de> for &'de Parameter {
             Parameter::Binary(_) => {
                 Err(crate::error::Error::DomainShape("BINARY newtype"))
             }
-            Parameter::List(params) => {
-                de::value::SeqDeserializer::<_, Self::Error>::new(params.iter())
-                    .deserialize_any(visitor)
-            }
+            Parameter::List(params) => de::Deserializer::deserialize_any(
+                de::value::SeqDeserializer::<_, Self::Error>::new(
+                    params.iter(),
+                ),
+                visitor,
+            ),
             Parameter::Ref(name) => visitor.visit_enum(name),
             Parameter::NotProvided => visitor.visit_none(),
             Parameter::Omitted => {

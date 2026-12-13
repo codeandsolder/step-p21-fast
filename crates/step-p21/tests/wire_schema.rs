@@ -185,3 +185,29 @@ fn schema_sets_require_agreement_on_actual_wire_positions() -> anyhow::Result<()
     assert!(SCHEMAS.attribute(&external, attribute).is_none());
     Ok(())
 }
+
+step_p11_derive::inline_express_wire!(
+    "SCHEMA edition_missing;
+        ENTITY pair;
+            other : INTEGER;
+            y : INTEGER;
+        END_ENTITY;
+    END_SCHEMA;"
+);
+
+#[test]
+fn matching_edition_without_attribute_vetoes_consensus() -> anyhow::Result<()> {
+    use step_p21::schema::WireSchemaSet;
+    static SCHEMAS: WireSchemaSet =
+        WireSchemaSet::new(&[&edition_one::SCHEMA, &edition_missing::SCHEMA]);
+    for source in ["#1=PAIR(7,8);", "#1=(PAIR(7,8));"] {
+        let entity: EntityInstance = source.parse()?;
+        let attribute = edition_one::attributes::pair::X;
+        assert_eq!(
+            edition_one::SCHEMA.attribute(&entity, attribute),
+            Some(&Parameter::Integer(7))
+        );
+        assert!(SCHEMAS.attribute(&entity, attribute).is_none());
+    }
+    Ok(())
+}
