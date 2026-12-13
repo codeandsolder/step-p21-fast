@@ -237,6 +237,7 @@ pub struct NumericPathCandidate {
 }
 
 /// A cursor into a finite graph of type-directed observation operations.
+///
 /// Node IDs, rather than recursive references, make equality and hashing
 /// finite even when a SELECT alias points back to its own declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
