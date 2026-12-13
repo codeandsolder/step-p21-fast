@@ -3,8 +3,8 @@ use super::{
     AttributeSlot,
     domain::NumericCheck,
     numeric::{
-        NumericAttribute, NumericContext, NumericInstruction, NumericProgram,
-        NumericRead, NumericValue,
+        IndexOffset, NumericAttribute, NumericContext, NumericInstruction,
+        NumericProgram, NumericRead, NumericValue,
     },
     numeric_evaluation::{Evaluation, GraphLookup},
 };
@@ -41,8 +41,10 @@ impl CapturedRead {
         if let Some((index, next)) = read.indexed_tail() {
             if let Some(offset) = index.constant_offset() {
                 let selected = match offset {
-                    Some(offset) => Self::element(value, offset, next)?,
-                    None => Self::indeterminate(),
+                    IndexOffset::At(offset) => {
+                        Self::element(value, offset, next)?
+                    }
+                    IndexOffset::Indeterminate => Self::indeterminate(),
                 };
                 return Ok(Self::selected(next, selected));
             }
@@ -100,7 +102,7 @@ impl CapturedRead {
     fn unit(kind: NumericRead, read: NumericRead) -> Self {
         if let Some((index, next)) = read.indexed_tail() {
             if let Some(offset) = index.constant_offset() {
-                return if offset == Some(0) {
+                return if offset == IndexOffset::At(0) {
                     Self::selected(next, Self::unit(kind, next))
                 } else {
                     Self::indeterminate()

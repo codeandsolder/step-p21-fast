@@ -1,8 +1,8 @@
 //! Iterative evaluation of local and graph-dependent numeric reads.
 use super::{
     numeric::{
-        self, NumericAttribute, NumericInstruction, NumericProgram,
-        NumericRead, NumericValue,
+        self, IndexOffset, NumericAttribute, NumericInstruction,
+        NumericProgram, NumericRead, NumericValue,
     },
     numeric_inputs::CapturedRead,
 };
@@ -298,10 +298,10 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
     fn select(
         &self,
         input: CapturedRead,
-        offset: Option<usize>,
+        offset: IndexOffset,
         read: NumericRead,
     ) -> Result<CapturedRead> {
-        let Some(offset) = offset else {
+        let IndexOffset::At(offset) = offset else {
             return Ok(CapturedRead::indeterminate());
         };
         match input {
