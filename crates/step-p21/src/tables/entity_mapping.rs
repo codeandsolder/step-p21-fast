@@ -625,18 +625,47 @@ impl NumericContext for EntityParts<'_> {
         read: NumericRead,
     ) -> super::numeric_inputs::CapturedRead {
         use super::numeric_inputs::CapturedRead;
-        if let Some(programs) = self.mapping.programs(attribute)
-            && matches!(
+        if let Some(programs) = self.mapping.programs(attribute) {
+            if matches!(
                 read,
                 NumericRead::Value
                     | NumericRead::RealValue
                     | NumericRead::IntegerValue
-            )
-        {
-            CapturedRead::Derived(programs.to_vec())
+            ) {
+                CapturedRead::Derived(programs.to_vec())
+            } else {
+                CapturedRead::from_result(self.read(attribute, read), read)
+            }
         } else if let NumericAttribute::Explicit(slot) = attribute {
             let read = self.effective_read(slot, read);
-            read.read(self.parameter(slot)?)
+            CapturedRead::from_result(
+                self.parameter(slot).and_then(|value| read.read(value)),
+                read,
+            )
+        } else {
+            CapturedRead::from_result(self.read(attribute, read), read)
+        }
+    }
+
+    fn read(
+        &self,
+        attribute: NumericAttribute,
+        read: NumericRead,
+    ) -> Result<NumericValue> {
+        if let Some(programs) = self.mapping.programs(attribute) {
+            if !matches!(
+                read,
+                NumericRead::Value
+                    | NumericRead::RealValue
+                    | NumericRead::IntegerValue
+            ) {
+                return Err(Error::NumericEvaluation(
+                    "derived aggregate or string observation unsupported",
+                ));
+            }
+            self.derived_value(attribute, programs)
+        } else if let NumericAttribute::Explicit(slot) = attribute {
+            self.effective_read(slot, read).read(self.parameter(slot)?)
         } else {
             Err(Error::NumericEvaluation("missing derived declaration"))
         }
