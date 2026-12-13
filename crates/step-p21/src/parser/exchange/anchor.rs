@@ -55,7 +55,8 @@ pub fn anchor(input: &str) -> ParseResult<'_, Anchor> {
 }
 
 /// `anchor_item` = `$` | [`integer`](crate::parser::token::integer) |
-/// [`real`](crate::parser::token::real) | [string] | [enumeration] | binary |
+/// [`real`](crate::parser::token::real) | [`string`](crate::parser::token::string) |
+/// [enumeration] | [`binary`](crate::parser::token::binary) |
 /// [`rhs_occurrence_name`] | [`crate::parser::token::resource`] |
 /// [`anchor_item_list`] .
 ///
