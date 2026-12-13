@@ -1,0 +1,132 @@
+//! Graph observations traverse statically resolved entity attributes.
+use step_p21::{
+    error::Error,
+    tables::{EntityTable, TableInit},
+};
+
+step_p11_derive::inline_express!(
+    r"
+SCHEMA entity_numeric;
+    TYPE count_type = INTEGER;
+    END_TYPE;
+    TYPE samples_type = LIST [0:?] OF INTEGER;
+    END_TYPE;
+    ENTITY target_base;
+        count_hint : NUMBER;
+        samples : samples_type;
+    DERIVE
+        adjusted : NUMBER := count_hint + 1;
+    END_ENTITY;
+    ENTITY target_child SUBTYPE OF (target_base);
+        SELF\target_base.count_hint : INTEGER;
+    END_ENTITY;
+    ENTITY target_derived SUBTYPE OF (target_base);
+        hint : INTEGER;
+    DERIVE
+        SELF\target_base.count_hint : INTEGER := hint;
+        SELF\target_base.adjusted : INTEGER := hint + 2;
+    END_ENTITY;
+    ENTITY target_other SUBTYPE OF (target_base);
+    END_ENTITY;
+    ENTITY middle;
+        destination : target_base;
+    END_ENTITY;
+    ENTITY consumer;
+        items : LIST [0:destination.adjusted] OF INTEGER;
+        text : STRING(SIZEOF(destination.samples)) FIXED;
+        destination : target_base;
+    END_ENTITY;
+    ENTITY consumer_a SUBTYPE OF (consumer);
+    END_ENTITY;
+    ENTITY consumer_b SUBTYPE OF (consumer);
+    END_ENTITY;
+    ENTITY chained;
+        items : LIST [0:route.destination\target_base.count_hint] OF INTEGER;
+        route : middle;
+    END_ENTITY;
+    ENTITY node;
+        n : INTEGER;
+        link : OPTIONAL node;
+    DERIVE
+        total : INTEGER := n + link.total;
+    END_ENTITY;
+    ENTITY finite_path;
+        items : LIST [0:target.link.link.n] OF INTEGER;
+        target : node;
+    END_ENTITY;
+    ENTITY recursive_check;
+        items : LIST [0:target.total] OF INTEGER;
+        target : node;
+    END_ENTITY;
+END_SCHEMA;
+"
+);
+use entity_numeric::*;
+
+#[test]
+fn forward_entity_reads_and_referenced_observations_are_atomic() {
+    let mut table: Tables = "DATA; #1=CONSUMER((1,2,3),'ab',#2); ENDSEC;"
+        .parse()
+        .unwrap();
+    table
+        .append_data_section(
+            &"DATA; #2=TARGET_CHILD(2.0,#3); ENDSEC;".parse().unwrap(),
+        )
+        .unwrap();
+    let before = table.clone();
+    assert!(matches!(
+        table.append_data_section(
+            &"DATA; #3=SAMPLES_TYPE((1)); ENDSEC;".parse().unwrap()
+        ),
+        Err(Error::ReferencedNumericDomain { source_id: 1, .. })
+    ));
+    assert_eq!(table, before);
+    table
+        .append_data_section(
+            &"DATA; #3=SAMPLES_TYPE((1,2)); ENDSEC;".parse().unwrap(),
+        )
+        .unwrap();
+    table.validate_references().unwrap();
+    let reversed: Tables = "DATA; #3=SAMPLES_TYPE((1,2)); #2=TARGET_CHILD(2.0,#3); #1=CONSUMER((1,2,3),'ab',#2); ENDSEC;".parse().unwrap();
+    assert_eq!(table, reversed);
+}
+
+#[test]
+fn effective_target_derivations_include_all_complex_facets() {
+    let source = "DATA; #1=(CONSUMER((1,2,3,4),'ab',#2) CONSUMER_A() CONSUMER_B()); #2=(TARGET_OTHER() TARGET_BASE(*,(1,2)) TARGET_DERIVED(2)); ENDSEC;";
+    let table: Tables = source.parse().unwrap();
+    table.validate_references().unwrap();
+    let holder = EntityTable::<ConsumerAHolder>::get_holder(&table, 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(holder.consumer.items.len(), 4);
+    assert!(matches!(
+        source.replace("(1,2,3,4)", "(1,2,3,4,5)").parse::<Tables>(),
+        Err(Error::ReferencedNumericDomain { .. })
+    ));
+}
+
+#[test]
+fn multi_hop_paths_and_group_qualification_use_original_slots() {
+    let source = "DATA; #1=CHAINED((1,2),#2); #2=MIDDLE(#3); #3=TARGET_CHILD(2.0,()); ENDSEC;";
+    let table: Tables = source.parse().unwrap();
+    table.validate_references().unwrap();
+    assert!(matches!(
+        source
+            .replace("CHAINED((1,2)", "CHAINED((1,2,3)")
+            .parse::<Tables>(),
+        Err(Error::ReferencedNumericDomain { .. })
+    ));
+}
+
+#[test]
+fn finite_paths_can_revisit_entity_ids_but_recursive_derivations_cannot() {
+    let source =
+        "DATA; #1=FINITE_PATH((1,2),#2); #2=NODE(2,#3); #3=NODE(1,#2); ENDSEC;";
+    let table: Tables = source.parse().unwrap();
+    table.validate_references().unwrap();
+    let source = "DATA; #1=RECURSIVE_CHECK((1),#2); #2=NODE(2,#3); #3=NODE(1,#2); ENDSEC;";
+    assert!(
+        matches!(source.parse::<Tables>(), Err(Error::ReferencedNumericDomain { source, .. }) if matches!(*source, Error::CyclicDerivedAttribute(_)))
+    );
+}

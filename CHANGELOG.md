@@ -1,5 +1,9 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Compile numeric attribute paths through entity references, retaining only
+  schema-selected target observations and effective derivation dependencies.
+  Resolve multi-hop paths across sections and detect recursive derivation cycles.
+
 - Defer numeric domain predicates that read referenced defined values, including
   alias chains and derived expressions. Capture only required input observations
   and validate width, cardinality and precision atomically on target arrival.

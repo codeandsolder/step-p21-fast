@@ -616,8 +616,17 @@ pub fn find_holder<'table, T: Holder + de::DeserializeOwned>(
         .and_then(|store| store.get(id))
         .filter(|instance| instance.has_leaf(T::name()))
         .map(|instance| {
-            T::decode_projection(id, instance.record(), instance.mapping())
-                .map(Cow::Owned)
+            // The canonical record was hydrated and its graph obligations
+            // registered before commit. A projection must not require every
+            // graph target to be present again just to expose its holder.
+            let collector = ReferenceCollector::new(id);
+            T::decode_projection_collect(
+                id,
+                instance.record(),
+                instance.mapping(),
+                Some(&collector),
+            )
+            .map(Cow::Owned)
         })
         .transpose()
 }
