@@ -5,10 +5,7 @@ use super::{
 };
 use crate::ast::{self, SyntaxTree};
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::OnceLock,
-};
+use std::{collections::HashMap, sync::OnceLock};
 
 /// Named AST portion of corresponding [Path]
 #[derive(Debug, Clone, Copy)] // Copy since this is actually immutable reference
@@ -36,10 +33,10 @@ struct SchemaContext<'st> {
     schema: &'st ast::Schema,
     constants: HashMap<&'st str, &'st ast::Constant>,
     attributes: OnceLock<Result<HashMap<String, Visible>, SemanticError>>,
-    entity_components: OnceLock<HashMap<&'st str, usize>>,
+    entity_components: OnceLock<HashMap<String, usize>>,
 }
 
-fn entity_components(schema: &ast::Schema) -> HashMap<&str, usize> {
+fn entity_components(schema: &ast::Schema) -> HashMap<String, usize> {
     let mut edges = HashMap::<&str, Vec<&str>>::new();
     for entity in &schema.entities {
         let name = entity.name.as_str();
@@ -52,16 +49,15 @@ fn entity_components(schema: &ast::Schema) -> HashMap<&str, usize> {
         }
     }
     let mut components = HashMap::with_capacity(edges.len());
-    let mut seen = HashSet::new();
     for &root in edges.keys() {
-        if seen.contains(root) {
+        if components.contains_key(root) {
             continue;
         }
         let component = components.len();
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
-            if seen.insert(node) {
-                components.insert(node, component);
+            if !components.contains_key(node) {
+                components.insert(node.to_owned(), component);
                 pending.extend(edges.get(node).into_iter().flatten().copied());
             }
         }
@@ -198,7 +194,7 @@ impl<'st> Namespace<'st> {
     fn related_component(
         &self,
         scope: &Scope,
-    ) -> Option<(Scope, &HashMap<&'st str, usize>, usize)> {
+    ) -> Option<(Scope, &HashMap<String, usize>, usize)> {
         let (ScopeType::Entity, name) = scope.last()? else {
             return None;
         };
@@ -228,8 +224,8 @@ impl<'st> Namespace<'st> {
         };
         let mut names: Vec<_> = components
             .iter()
-            .filter_map(|(&name, &candidate)| {
-                (candidate == component).then_some(name)
+            .filter_map(|(name, &candidate)| {
+                (candidate == component).then_some(name.as_str())
             })
             .collect();
         names.sort_unstable();
