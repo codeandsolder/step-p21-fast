@@ -302,7 +302,7 @@ impl<'a> StepList<'a> {
 fn exact_integer(value: i64) -> Option<f64> {
     let magnitude = value.unsigned_abs();
     if magnitude != 0
-        && u64::BITS - magnitude.leading_zeros() - magnitude.trailing_zeros()
+        && magnitude.bit_width() - magnitude.trailing_zeros()
             > f64::MANTISSA_DIGITS
     {
         return None;
@@ -333,7 +333,7 @@ struct SectionCache {
 
 impl IndexedExchange {
     /// Take ownership of the original exchange without indexing any entities.
-    #[must_use]
+    #[must_use = "The returned exchange owns the source records."]
     pub const fn new(exchange: Exchange) -> Self {
         Self {
             exchange,
@@ -342,13 +342,13 @@ impl IndexedExchange {
     }
 
     /// The original exchange, including all non-DATA sections.
-    #[must_use]
+    #[must_use = "The returned exchange exposes the original source."]
     pub const fn exchange(&self) -> &Exchange {
         &self.exchange
     }
 
     /// Recover the owned exchange without copying its records.
-    #[must_use]
+    #[must_use = "The returned exchange contains the original records."]
     pub fn into_exchange(self) -> Exchange {
         self.exchange
     }
@@ -371,7 +371,7 @@ impl IndexedExchange {
     }
 
     /// Authored ID to ordinal, scoped to a single DATA section.
-    #[must_use]
+    #[must_use = "The returned index locates records by entity ID."]
     pub fn index(&self, section: usize) -> Option<&HashMap<u64, usize>> {
         let data = self.exchange.data.get(section)?;
         let cache = self.caches().get(section)?;
@@ -379,7 +379,7 @@ impl IndexedExchange {
     }
 
     /// Borrow the authored section, retaining its original coordinates.
-    #[must_use]
+    #[must_use = "The returned view exposes the authored section."]
     pub fn section(&self, section: usize) -> Option<StepSection<'_>> {
         let data = self.exchange.data.get(section)?;
         Some(StepSection::new(
@@ -390,7 +390,7 @@ impl IndexedExchange {
     }
 
     /// Reference adjacency, computed only for consumers needing it.
-    #[must_use]
+    #[must_use = "The returned graph exposes section-local dependencies."]
     pub fn references(&self, section: usize) -> Option<&ReferenceGraph> {
         let data = self.exchange.data.get(section)?;
         let cache = self.caches().get(section)?;
