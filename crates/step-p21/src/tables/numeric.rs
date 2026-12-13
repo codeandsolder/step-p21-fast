@@ -301,6 +301,12 @@ pub enum NumericInstruction {
 pub(super) trait NumericContext {
     fn reference(&self, _domain: super::Domain, _name: &crate::ast::Name) {}
 
+    fn unique_values(
+        &self,
+        _keys: Vec<(usize, super::domain::ValueKey<'static>)>,
+    ) {
+    }
+
     fn restricted_reference(
         &self,
         _original: super::Domain,

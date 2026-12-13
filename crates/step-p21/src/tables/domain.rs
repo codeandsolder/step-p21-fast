@@ -2,12 +2,13 @@
 use super::{
     numeric::{self, NumericContext, NumericInstruction, NumericValue},
     references::ReferenceTypes,
+    uniqueness::UniqueKeys,
 };
 use crate::{
     ast::{Name, Parameter},
     error::{Error, Result},
 };
-use std::collections::HashSet;
+use std::{borrow::Cow, collections::HashSet};
 
 /// Aggregate bounds may be constant, unbounded, or depend on EXPRESS
 /// expressions.
@@ -419,6 +420,22 @@ impl Domain {
         reads.into_iter()
     }
 
+    pub(super) fn equality_key(
+        self,
+        value: &Parameter,
+    ) -> Result<Option<ValueKey<'_>>> {
+        self.check(value, true, None)
+    }
+
+    fn indirect_reference(self) -> bool {
+        self.reference_types().is_some_and(|types| {
+            types
+                .as_slice()
+                .iter()
+                .any(|kind| matches!(kind, super::ReferenceType::Defined(_)))
+        })
+    }
+
     fn check<'a>(
         self,
         value: &'a Parameter,
@@ -429,7 +446,13 @@ impl Domain {
             if let Some(context) = context {
                 context.reference(self, name);
             }
-            return Ok(key.then_some(ValueKey::Reference(name)));
+            return Ok(key.then(|| {
+                if self.indirect_reference() {
+                    ValueKey::Indirect(Cow::Borrowed(name))
+                } else {
+                    ValueKey::Reference(Cow::Borrowed(name))
+                }
+            }));
         }
         match self {
             Self::Scalar(scalar) => {
@@ -447,7 +470,7 @@ impl Domain {
                     WidthKind::Binary,
                     context,
                 )?;
-                Ok(key.then_some(ValueKey::Binary(binary)))
+                Ok(key.then_some(ValueKey::Binary(Cow::Borrowed(binary))))
             }
             Self::Enumeration { name, members } => {
                 let Parameter::Enumeration(value) = value else {
@@ -459,7 +482,10 @@ impl Domain {
                         member: value.clone(),
                     });
                 }
-                Ok(key.then_some(ValueKey::EnumMember(name, value)))
+                Ok(key.then_some(ValueKey::EnumMember(
+                    name,
+                    Cow::Borrowed(value),
+                )))
             }
             Self::Optional(inner) => {
                 if matches!(value, Parameter::NotProvided) {
@@ -479,7 +505,7 @@ impl Domain {
                     WidthKind::String,
                     context,
                 )?;
-                Ok(key.then_some(ValueKey::String(string)))
+                Ok(key.then_some(ValueKey::String(Cow::Borrowed(string))))
             }
             Self::RealPrecision(precision) => {
                 check_real_precision(precision, value, context)?;
@@ -669,20 +695,16 @@ fn check_restricted_elements(
     values: &[Parameter],
     context: &dyn NumericContext,
 ) -> Result<()> {
-    let mut seen = if unique {
-        HashSet::with_capacity(values.len())
-    } else {
-        HashSet::new()
-    };
+    let mut seen = UniqueKeys::new(unique, values.len());
     for (index, value) in values.iter().enumerate() {
         narrowed.validate_restriction(*original, value, context)?;
         if unique
             && let Some(key) = original.check(value, true, Some(context))?
-            && !seen.insert(key)
         {
-            return Err(Error::DuplicateAggregateElement(index));
+            seen.insert(index, key)?;
         }
     }
+    seen.finish(Some(context));
     Ok(())
 }
 
@@ -699,54 +721,95 @@ fn check_elements<'a>(
     } else {
         Vec::new()
     };
-    let mut seen = if unique {
-        HashSet::with_capacity(values.len())
-    } else {
-        HashSet::new()
-    };
+    let mut seen = UniqueKeys::new(unique, values.len());
     let mut all_known = true;
     for (index, value) in values.iter().enumerate() {
         let candidate = element.check(value, key || unique, context)?;
         if let Some(candidate) = candidate {
             if key {
-                if unique && !seen.insert(candidate.clone()) {
-                    return Err(Error::DuplicateAggregateElement(index));
+                if unique {
+                    seen.insert(index, candidate.clone())?;
                 }
                 keys.push(candidate);
-            } else if unique && !seen.insert(candidate) {
-                return Err(Error::DuplicateAggregateElement(index));
+            } else if unique {
+                seen.insert(index, candidate)?;
             }
         } else if key {
             // An indeterminate element does not establish value equality.
             all_known = false;
         }
     }
+    seen.finish(context);
     if !key || !all_known {
         return Ok(None);
     }
-    if matches!(kind, AggregateKind::Set | AggregateKind::Bag) {
+    let unordered = matches!(kind, AggregateKind::Set | AggregateKind::Bag);
+    if unordered {
         keys.sort_unstable();
     }
-    Ok(Some(ValueKey::Aggregate(keys)))
+    Ok(Some(ValueKey::Aggregate { unordered, keys }))
 }
 
 /// Equality of known inline values. Numeric representations are normalized,
 /// unordered aggregate children are sorted by their schema, and entity
 /// references retain their identity. Indeterminate values do not compare equal.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-enum ValueKey<'a> {
+pub(super) enum ValueKey<'a> {
     Integer(i64),
     Real(u64),
-    String(&'a str),
-    Binary(&'a crate::primitive::Binary),
-    Enumeration(&'a str),
-    EnumMember(&'static str, &'a str),
-    Reference(&'a Name),
-    Typed(&'a str, Box<Self>),
-    Aggregate(Vec<Self>),
+    String(Cow<'a, str>),
+    Binary(Cow<'a, crate::primitive::Binary>),
+    Enumeration(Cow<'a, str>),
+    EnumMember(&'static str, Cow<'a, str>),
+    Reference(Cow<'a, Name>),
+    Indirect(Cow<'a, Name>),
+    Typed(Cow<'a, str>, Box<Self>),
+    Aggregate { unordered: bool, keys: Vec<Self> },
 }
 
 impl<'a> ValueKey<'a> {
+    pub(super) fn indirect(&self) -> bool {
+        match self {
+            Self::Indirect(_) => true,
+            Self::Aggregate { keys, .. } => keys.iter().any(Self::indirect),
+            Self::Typed(_, key) => key.indirect(),
+            _ => false,
+        }
+    }
+
+    pub(super) fn into_owned(self) -> ValueKey<'static> {
+        match self {
+            Self::Integer(value) => ValueKey::Integer(value),
+            Self::Real(value) => ValueKey::Real(value),
+            Self::String(value) => {
+                ValueKey::String(Cow::Owned(value.into_owned()))
+            }
+            Self::Binary(value) => {
+                ValueKey::Binary(Cow::Owned(value.into_owned()))
+            }
+            Self::Enumeration(value) => {
+                ValueKey::Enumeration(Cow::Owned(value.into_owned()))
+            }
+            Self::EnumMember(name, value) => {
+                ValueKey::EnumMember(name, Cow::Owned(value.into_owned()))
+            }
+            Self::Reference(name) => {
+                ValueKey::Reference(Cow::Owned(name.into_owned()))
+            }
+            Self::Indirect(name) => {
+                ValueKey::Indirect(Cow::Owned(name.into_owned()))
+            }
+            Self::Typed(name, key) => ValueKey::Typed(
+                Cow::Owned(name.into_owned()),
+                Box::new(key.into_owned()),
+            ),
+            Self::Aggregate { unordered, keys } => ValueKey::Aggregate {
+                unordered,
+                keys: keys.into_iter().map(Self::into_owned).collect(),
+            },
+        }
+    }
+
     fn untyped(value: &'a Parameter) -> Option<Self> {
         match value {
             Parameter::Integer(value) => Some(Self::Integer(*value)),
@@ -761,16 +824,29 @@ impl<'a> ValueKey<'a> {
                 }
                 Some(Self::Real(value.to_bits()))
             }
-            Parameter::String(value) => Some(Self::String(value)),
-            Parameter::Binary(value) => Some(Self::Binary(value)),
-            Parameter::Enumeration(value) => Some(Self::Enumeration(value)),
-            Parameter::Ref(value) => Some(Self::Reference(value)),
-            Parameter::Typed { keyword, parameter } => {
-                Some(Self::Typed(keyword, Box::new(Self::untyped(parameter)?)))
+            Parameter::String(value) => {
+                Some(Self::String(Cow::Borrowed(value)))
             }
-            Parameter::List(values) => Some(Self::Aggregate(
-                values.iter().map(Self::untyped).collect::<Option<_>>()?,
+            Parameter::Binary(value) => {
+                Some(Self::Binary(Cow::Borrowed(value)))
+            }
+            Parameter::Enumeration(value) => {
+                Some(Self::Enumeration(Cow::Borrowed(value)))
+            }
+            Parameter::Ref(value) => {
+                Some(Self::Reference(Cow::Borrowed(value)))
+            }
+            Parameter::Typed { keyword, parameter } => Some(Self::Typed(
+                Cow::Borrowed(keyword),
+                Box::new(Self::untyped(parameter)?),
             )),
+            Parameter::List(values) => Some(Self::Aggregate {
+                unordered: false,
+                keys: values
+                    .iter()
+                    .map(Self::untyped)
+                    .collect::<Option<_>>()?,
+            }),
             Parameter::NotProvided | Parameter::Omitted => None,
         }
     }
