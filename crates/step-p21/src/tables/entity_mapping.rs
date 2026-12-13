@@ -688,13 +688,7 @@ impl EntityParts<'_> {
             ));
         };
         let read = self.effective_read(slot, read);
-        match read.read(self.parameter(slot)?) {
-            Ok(value) => Ok(CapturedRead::Value(value)),
-            Err(Error::PendingNumericReference(name)) => {
-                Ok(CapturedRead::Reference(name, read))
-            }
-            Err(error) => Err(error),
-        }
+        CapturedRead::parameter(self.parameter(slot)?, read)
     }
 }
 

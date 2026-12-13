@@ -213,7 +213,14 @@ pub enum NumericRead {
     SizeOf,
     Length,
     BitLength,
-    Path { steps: &'static [NumericPathStep] },
+    Path {
+        steps: &'static [NumericPathStep],
+    },
+    Indexed {
+        indices: &'static [NumericIndex],
+        terminal: &'static Self,
+        steps: &'static [NumericPathStep],
+    },
 }
 
 /// A qualified graph observation names both the logical attribute and the
@@ -228,9 +235,44 @@ pub struct NumericPathCandidate {
     pub attribute: NumericAttribute,
     pub group: &'static str,
     pub read: NumericRead,
+    pub indices: &'static [NumericIndex],
+}
+
+/// Index expressions are lexical to their originating program; ARRAY
+/// lower bounds are evaluated in the owner of the indexed attribute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NumericIndex {
+    pub index: &'static [NumericInstruction],
+    pub lower: &'static [NumericInstruction],
 }
 
 impl NumericRead {
+    pub(super) const fn indexed_tail(self) -> Option<(NumericIndex, Self)> {
+        let Self::Indexed {
+            indices,
+            terminal,
+            steps,
+        } = self
+        else {
+            return None;
+        };
+        let Some((index, remaining)) = indices.split_first() else {
+            return None;
+        };
+        let next = if !remaining.is_empty() {
+            Self::Indexed {
+                indices: remaining,
+                terminal,
+                steps,
+            }
+        } else if steps.is_empty() {
+            *terminal
+        } else {
+            Self::Path { steps }
+        };
+        Some((*index, next))
+    }
+
     pub(super) fn read(
         self,
         mut parameter: &Parameter,

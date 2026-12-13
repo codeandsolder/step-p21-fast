@@ -9,10 +9,10 @@ use super::{
     numeric_evaluation::{Evaluation, GraphLookup},
 };
 use crate::{
-    ast::Name,
+    ast::{Name, Parameter},
     error::{Error, Result},
 };
-use std::{cell::RefCell, collections::BTreeMap};
+use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 
 type ReadKey = (NumericAttribute, NumericRead);
 
@@ -21,10 +21,44 @@ pub(super) enum CapturedRead {
     Value(NumericValue),
     Reference(Name, NumericRead),
     Derived(Vec<NumericProgram>),
+    Indexed(Arc<[Self]>),
     Failed(String),
 }
 
 impl CapturedRead {
+    pub(super) fn parameter(
+        mut value: &Parameter,
+        read: NumericRead,
+    ) -> Result<Self> {
+        while let Parameter::Typed { parameter, .. } = value {
+            value = parameter;
+        }
+        if let Parameter::Ref(name) = value {
+            return Ok(Self::Reference(name.clone(), read));
+        }
+        if let Some((_, next)) = read.indexed_tail() {
+            return match value {
+                Parameter::NotProvided => {
+                    Ok(Self::Value(NumericValue::Indeterminate))
+                }
+                Parameter::List(values) => Ok(Self::Indexed(
+                    values
+                        .iter()
+                        .map(|value| {
+                            Self::parameter(value, next).unwrap_or_else(
+                                |error| Self::Failed(error.to_string()),
+                            )
+                        })
+                        .collect(),
+                )),
+                _ => Err(Error::NumericEvaluation(
+                    "indexed value is not an ordered aggregate",
+                )),
+            };
+        }
+        read.read(value).map(Self::Value)
+    }
+
     pub(super) fn from_result(
         result: Result<NumericValue>,
         read: NumericRead,
@@ -56,6 +90,13 @@ impl CapturedInputs {
         while let Some((attribute, read)) = pending.pop() {
             if inputs.contains_key(&(attribute, read)) {
                 continue;
+            }
+            // The declared ARRAY lower bound belongs to this instance,
+            // even if the index expression was written in a different one.
+            let mut indexed = read;
+            while let Some((spec, next)) = indexed.indexed_tail() {
+                pending.extend(program_reads(spec.lower));
+                indexed = next;
             }
             let input = context.capture_read(attribute, read);
             if let CapturedRead::Derived(programs) = &input {
@@ -104,11 +145,43 @@ impl CapturedInputs {
 
 pub(super) fn program_reads(
     program: &[NumericInstruction],
-) -> impl Iterator<Item = ReadKey> + '_ {
-    program.iter().filter_map(|instruction| match instruction {
-        NumericInstruction::Read(attribute, read) => Some((*attribute, *read)),
-        _ => None,
-    })
+) -> impl Iterator<Item = ReadKey> {
+    // All subscript expressions are evaluated in the lexical source
+    // instance, including expressions embedded in later graph hops.
+    let mut reads = Vec::new();
+    let mut programs = vec![program];
+    while let Some(program) = programs.pop() {
+        for instruction in program {
+            if let NumericInstruction::Read(attribute, read) = instruction {
+                reads.push((*attribute, *read));
+                match read {
+                    NumericRead::Indexed { indices, steps, .. } => {
+                        programs
+                            .extend(indices.iter().map(|index| index.index));
+                        path_index_programs(steps, &mut programs);
+                    }
+                    NumericRead::Path { steps } => {
+                        path_index_programs(steps, &mut programs);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    reads.into_iter()
+}
+
+fn path_index_programs(
+    steps: &[super::numeric::NumericPathStep],
+    programs: &mut Vec<&[NumericInstruction]>,
+) {
+    programs.extend(
+        steps
+            .iter()
+            .flat_map(|step| step.candidates.iter())
+            .flat_map(|candidate| candidate.indices.iter())
+            .map(|index| index.index),
+    );
 }
 
 pub(super) struct CapturedEvaluation<'a> {

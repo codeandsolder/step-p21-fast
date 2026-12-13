@@ -728,12 +728,13 @@ struct GraphNumericContext<'a> {
     existing: &'a ReferenceIndex,
 }
 
-impl GraphLookup for GraphNumericContext<'_> {
-    fn reference(
-        &self,
-        name: &Name,
-        read: NumericRead,
-    ) -> Result<ResolvedReference> {
+enum GraphValue<'a> {
+    Entity(u64, &'a [&'static str]),
+    Parameter(&'a Parameter),
+}
+
+impl GraphNumericContext<'_> {
+    fn value(&self, name: &Name) -> Result<GraphValue<'_>> {
         let mut aliases = HashSet::new();
         let mut name = name;
         loop {
@@ -750,7 +751,7 @@ impl GraphLookup for GraphNumericContext<'_> {
                     return Err(Error::PendingNumericReference(name.clone()));
                 }
                 Some(ReferenceTarget::Entity(groups)) => {
-                    return Self::entity_reference(*id, read, groups);
+                    return Ok(GraphValue::Entity(*id, groups));
                 }
                 Some(ReferenceTarget::Defined(_)) => {}
             }
@@ -773,8 +774,47 @@ impl GraphLookup for GraphNumericContext<'_> {
             if let Parameter::Ref(next) = parameter {
                 name = next;
             } else {
-                return read.read(parameter).map(ResolvedReference::Value);
+                return Ok(GraphValue::Parameter(parameter));
             }
+        }
+    }
+}
+
+impl GraphLookup for GraphNumericContext<'_> {
+    fn reference(
+        &self,
+        name: &Name,
+        read: NumericRead,
+    ) -> Result<ResolvedReference> {
+        match self.value(name)? {
+            GraphValue::Entity(id, groups) => {
+                Self::entity_reference(id, read, groups)
+            }
+            GraphValue::Parameter(parameter) => {
+                read.read(parameter).map(ResolvedReference::Value)
+            }
+        }
+    }
+
+    fn index(
+        &self,
+        name: &Name,
+        offset: usize,
+        read: NumericRead,
+    ) -> Result<CapturedRead> {
+        match self.value(name)? {
+            GraphValue::Parameter(Parameter::List(values)) => {
+                values.get(offset).map_or(
+                    Ok(CapturedRead::Value(NumericValue::Indeterminate)),
+                    |value| CapturedRead::parameter(value, read),
+                )
+            }
+            GraphValue::Parameter(Parameter::NotProvided) => {
+                Ok(CapturedRead::Value(NumericValue::Indeterminate))
+            }
+            _ => Err(Error::NumericEvaluation(
+                "indexed value is not an ordered aggregate",
+            )),
         }
     }
 
@@ -815,26 +855,38 @@ impl GraphNumericContext<'_> {
             if groups.binary_search(&candidate.group).is_err() {
                 continue;
             }
-            let identity = (candidate.attribute, candidate.read);
-            if selected.is_some_and(|previous| previous != identity) {
+            if selected.is_some_and(
+                |previous: &super::numeric::NumericPathCandidate| {
+                    previous.attribute != candidate.attribute
+                        || previous.read != candidate.read
+                        || previous.indices != candidate.indices
+                },
+            ) {
                 // Two distinct actual attributes bear the requested name.
                 return Ok(ResolvedReference::Value(
                     NumericValue::Indeterminate,
                 ));
             }
-            selected = Some(identity);
+            selected = Some(candidate);
         }
-        let Some((attribute, terminal)) = selected else {
+        let Some(candidate) = selected else {
             return Ok(ResolvedReference::Value(NumericValue::Indeterminate));
         };
-        let read = if tail.is_empty() {
-            terminal
+        let read = if !candidate.indices.is_empty() {
+            NumericRead::Indexed {
+                indices: candidate.indices,
+                terminal: &candidate.read,
+                steps: tail,
+            }
+        } else if tail.is_empty() {
+            candidate.read
         } else {
             NumericRead::Path { steps: tail }
         };
         Ok(ResolvedReference::Read(ReadAddress {
             entity: Some(id),
-            attribute,
+            scope: Some(id),
+            attribute: candidate.attribute,
             read,
         }))
     }

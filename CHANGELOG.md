@@ -1,5 +1,9 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Evaluate indexed LIST and ARRAY observations in numeric expressions,
+  including nested aggregates, referenced values and selected entity paths.
+  Preserve lexical index scope and the owning instance’s ARRAY bounds.
+
 - Dispatch graph attribute reads by actual entity facets, including distinct
   same-named declarations and renamed inherited attributes. Ambiguous or
   missing actual attributes yield indeterminate observations, while multiple
