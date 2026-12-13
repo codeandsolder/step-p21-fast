@@ -14,7 +14,7 @@ use step_p21::tables::{
 
 /// Numeric expression instructions resolve attribute names to original wire
 /// slots.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Instruction {
     Constant(NumericValue),
     Read(AttributeIdentity, NumericRead),
@@ -36,6 +36,19 @@ pub struct PathAttribute {
     pub attribute: AttributeIdentity,
     pub group: String,
     pub read: NumericRead,
+    pub indices: Vec<IndexSpec>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct IndexSpec {
+    pub index: Vec<Instruction>,
+    pub lower: Vec<Instruction>,
+}
+
+struct AttributeStep<'a> {
+    group: Option<&'a str>,
+    name: &'a str,
+    indices: Vec<&'a Expression>,
 }
 
 impl AttributeIdentity {
@@ -404,12 +417,77 @@ impl<'a, 'st> Compiler<'a, 'st> {
         Ok(result)
     }
 
+    fn index_program(
+        &mut self,
+        scope: &Scope,
+        expr: &Expression,
+    ) -> Result<Option<Vec<Instruction>>, SemanticError> {
+        let value = self
+            .compile(scope, expr)?
+            .unary(NumericUnary::RequireInteger, expr)?;
+        if matches!(value, Value::Unsupported) {
+            return Ok(None);
+        }
+        let mut program = Vec::new();
+        value.append(&mut program);
+        Ok(Some(program))
+    }
+
+    fn indexed_type(
+        &mut self,
+        scope: &mut Scope,
+        mut ty: &'st ast::Type,
+        programs: &[Vec<Instruction>],
+    ) -> Result<Option<(&'st ast::Type, Vec<IndexSpec>)>, SemanticError> {
+        let mut indices = Vec::with_capacity(programs.len());
+        for index in programs {
+            let mut seen = HashSet::new();
+            while let ast::Type::Named(name) = ty {
+                let (path, id) = self.namespace.resolve(scope, name)?;
+                if !seen.insert(id) {
+                    return Err(SemanticError::CyclicTypeAlias(path));
+                }
+                let Named::Type(declaration) = self.namespace.at(id)?.1 else {
+                    return Ok(None);
+                };
+                *scope = path.scope;
+                ty = &declaration.underlying_type;
+            }
+            let (base, lower) = match ty {
+                ast::Type::List { base, .. } => (
+                    base,
+                    vec![Instruction::Constant(NumericValue::Integer(1))],
+                ),
+                ast::Type::Array {
+                    base,
+                    bound: Some(bound),
+                    ..
+                } => {
+                    let Some(lower) =
+                        self.index_program(scope, &bound.lower)?
+                    else {
+                        return Ok(None);
+                    };
+                    (base, lower)
+                }
+                _ => return Ok(None),
+            };
+            indices.push(IndexSpec {
+                index: index.clone(),
+                lower,
+            });
+            ty = base;
+        }
+        Ok(Some((ty, indices)))
+    }
+
     fn path_candidate(
-        &self,
+        &mut self,
         owner: &Scope,
         origin: Origin,
         read: NumericRead,
         terminal: bool,
+        programs: &[Vec<Instruction>],
         next: &mut HashSet<Scope>,
     ) -> Result<Option<PathAttribute>, SemanticError> {
         let Some((decl_scope, ty)) =
@@ -423,10 +501,16 @@ impl<'a, 'st> Compiler<'a, 'st> {
         let Some((_, group)) = owner.last() else {
             return Ok(None);
         };
+        let mut type_scope = decl_scope.entity(attribute.entity());
+        let Some((ty, indices)) =
+            self.indexed_type(&mut type_scope, ty, programs)?
+        else {
+            return Ok(None);
+        };
         let read = if terminal {
             if read == NumericRead::Value
                 && matches!(
-                    self.simple_type(&decl_scope, ty)?,
+                    self.simple_type(&type_scope, ty)?,
                     Some(ast::SimpleType::Real { .. })
                 )
             {
@@ -435,18 +519,19 @@ impl<'a, 'st> Compiler<'a, 'st> {
                 read
             }
         } else {
-            next.extend(self.entity_scopes(&decl_scope, ty)?);
+            next.extend(self.entity_scopes(&type_scope, ty)?);
             read
         };
         Ok(Some(PathAttribute {
             attribute,
             group: group.to_owned(),
             read,
+            indices,
         }))
     }
 
     fn attribute(
-        &self,
+        &mut self,
         scope: &Scope,
         expr: &Expression,
         read: NumericRead,
@@ -456,9 +541,11 @@ impl<'a, 'st> Compiler<'a, 'st> {
         };
         let mut steps = Vec::new();
         match factor {
-            QualifiableFactor::Reference(name) => {
-                steps.push((None, name.as_str()));
-            }
+            QualifiableFactor::Reference(name) => steps.push(AttributeStep {
+                group: None,
+                name,
+                indices: Vec::new(),
+            }),
             QualifiableFactor::BuiltInConstant(BuiltInConstant::Self_) => {}
             _ => return Ok(Value::Unsupported),
         }
@@ -466,10 +553,18 @@ impl<'a, 'st> Compiler<'a, 'st> {
         for qualifier in qualifiers {
             match qualifier {
                 Qualifier::Group(name) if group.is_none() => {
-                    group = Some(name.as_str());
+                    group = Some(name.as_str())
                 }
-                Qualifier::Attribute(name) => {
-                    steps.push((group.take(), name.as_str()));
+                Qualifier::Attribute(name) => steps.push(AttributeStep {
+                    group: group.take(),
+                    name,
+                    indices: Vec::new(),
+                }),
+                Qualifier::Index(expr) if group.is_none() => {
+                    let Some(step) = steps.last_mut() else {
+                        return Ok(Value::Unsupported);
+                    };
+                    step.indices.push(expr);
                 }
                 _ => return Ok(Value::Unsupported),
             }
@@ -477,41 +572,48 @@ impl<'a, 'st> Compiler<'a, 'st> {
         if group.is_some() || steps.is_empty() {
             return Ok(Value::Unsupported);
         }
-        if let [(group, name)] = steps.as_slice() {
-            return self.read(scope, *group, name, read);
+        if let [step] = steps.as_slice()
+            && step.indices.is_empty()
+        {
+            return self.read(scope, step.group, step.name, read);
         }
         self.attribute_path(scope, &steps, read)
     }
 
     fn attribute_path(
-        &self,
+        &mut self,
         scope: &Scope,
-        steps: &[(Option<&str>, &str)],
+        steps: &[AttributeStep<'_>],
         read: NumericRead,
     ) -> Result<Value, SemanticError> {
         let mut scopes = vec![scope.clone()];
         let mut path = Vec::with_capacity(steps.len());
-        for (index, (group, name)) in steps.iter().enumerate() {
+        for (index, step) in steps.iter().enumerate() {
             let origins = if index == 0 {
                 self.namespace
-                    .attribute_origin(scope, *group, name)?
+                    .attribute_origin(scope, step.group, step.name)?
                     .map(|origin| (scope.clone(), origin))
                     .into_iter()
                     .collect()
             } else {
-                self.navigation_origins(&scopes, *group, name)?
+                self.navigation_origins(&scopes, step.group, step.name)?
             };
+            let mut programs = Vec::new();
+            for expr in &step.indices {
+                let Some(program) = self.index_program(scope, expr)? else {
+                    return Ok(Value::Unsupported);
+                };
+                programs.push(program);
+            }
             let terminal = index + 1 == steps.len();
             let mut next = HashSet::new();
             let mut candidates = Vec::new();
             for (owner, origin) in origins {
-                if let Some(candidate) = self
-                    .path_candidate(&owner, origin, read, terminal, &mut next)?
-                {
+                if let Some(candidate) = self.path_candidate(
+                    &owner, origin, read, terminal, &programs, &mut next,
+                )? {
                     candidates.push(candidate);
                 } else {
-                    // Inverse or otherwise unsupported alternatives must
-                    // not disappear from ambiguity detection.
                     return Ok(Value::Unsupported);
                 }
             }

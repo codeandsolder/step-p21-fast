@@ -406,14 +406,7 @@ impl Domain {
             };
             for bound in bounds.into_iter().flatten() {
                 if let BoundValue::Dynamic(program) = bound {
-                    reads.extend(program.iter().filter_map(|instruction| {
-                        match instruction {
-                            NumericInstruction::Read(attribute, read) => {
-                                Some((*attribute, *read))
-                            }
-                            _ => None,
-                        }
-                    }));
+                    reads.extend(super::numeric_inputs::program_reads(program));
                 }
             }
         }

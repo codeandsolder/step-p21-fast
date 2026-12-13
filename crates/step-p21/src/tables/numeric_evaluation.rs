@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct ReadAddress {
     pub entity: Option<u64>,
+    pub scope: Option<u64>,
     pub attribute: NumericAttribute,
     pub read: NumericRead,
 }
@@ -33,6 +34,12 @@ pub(super) trait GraphLookup {
         read: NumericRead,
     ) -> Result<ResolvedReference>;
     fn input(&self, address: ReadAddress) -> Result<CapturedRead>;
+    fn index(
+        &self,
+        name: &Name,
+        offset: usize,
+        read: NumericRead,
+    ) -> Result<CapturedRead>;
 }
 
 /// Local decoding can discover graph dependencies, but cannot resolve them
@@ -51,6 +58,15 @@ impl GraphLookup for Unresolved {
     fn input(&self, _address: ReadAddress) -> Result<CapturedRead> {
         Err(Error::NumericEvaluation("no graph observation context"))
     }
+
+    fn index(
+        &self,
+        name: &Name,
+        _offset: usize,
+        _read: NumericRead,
+    ) -> Result<CapturedRead> {
+        Err(Error::PendingNumericReference(name.clone()))
+    }
 }
 
 #[derive(Default)]
@@ -65,6 +81,11 @@ enum Frame {
         entity: Option<u64>,
         code: &'static [NumericInstruction],
         base: usize,
+    },
+    Index {
+        address: ReadAddress,
+        input: CapturedRead,
+        next: NumericRead,
     },
     Derive {
         address: ReadAddress,
@@ -93,6 +114,7 @@ impl Evaluation {
     ) -> Result<NumericValue> {
         let address = ReadAddress {
             entity: None,
+            scope: None,
             attribute,
             read,
         };
@@ -137,6 +159,11 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
             Frame::Program { entity, code, base } => {
                 self.program(entity, code, base)?;
             }
+            Frame::Index {
+                address,
+                input,
+                next,
+            } => self.index(address, input, next)?,
             Frame::Derive {
                 address,
                 remaining,
@@ -169,12 +196,46 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
             return Err(Error::CyclicDerivedAttribute(address.attribute));
         }
         self.frames.push(Frame::Finish(address));
+        self.observe(address, address.read, input)
+    }
+
+    fn observe(
+        &mut self,
+        address: ReadAddress,
+        read: NumericRead,
+        input: CapturedRead,
+    ) -> Result<()> {
+        if let Some((index, next)) = read.indexed_tail()
+            && matches!(
+                input,
+                CapturedRead::Indexed(_) | CapturedRead::Reference(_, _)
+            )
+        {
+            let base = self.stack.len();
+            self.frames.push(Frame::Index {
+                address,
+                input,
+                next,
+            });
+            self.frames.push(Frame::Program {
+                entity: address.entity,
+                code: index.lower,
+                base: base + 1,
+            });
+            self.frames.push(Frame::Program {
+                entity: address.scope,
+                code: index.index,
+                base,
+            });
+            return Ok(());
+        }
         match input {
             CapturedRead::Value(value) => self.stack.push(value),
             CapturedRead::Reference(name, read) => {
                 match self.graph.reference(&name, read)? {
                     ResolvedReference::Value(value) => self.stack.push(value),
-                    ResolvedReference::Read(target) => {
+                    ResolvedReference::Read(mut target) => {
+                        target.scope = address.scope;
                         self.frames.push(Frame::Read(target));
                     }
                 }
@@ -187,6 +248,7 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
                     awaiting: false,
                 });
             }
+            CapturedRead::Indexed(_) => return Err(numeric::invalid_program()),
             CapturedRead::Failed(reason) => {
                 return Err(Error::CapturedNumericInput {
                     attribute: address.attribute,
@@ -196,6 +258,45 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
             }
         }
         Ok(())
+    }
+
+    fn index(
+        &mut self,
+        address: ReadAddress,
+        input: CapturedRead,
+        next: NumericRead,
+    ) -> Result<()> {
+        let lower = self.stack.pop().ok_or_else(numeric::invalid_program)?;
+        let index = self.stack.pop().ok_or_else(numeric::invalid_program)?;
+        let offset = match (index, lower) {
+            (NumericValue::Indeterminate, _)
+            | (_, NumericValue::Indeterminate) => None,
+            (NumericValue::Integer(index), NumericValue::Integer(lower)) => {
+                index
+                    .checked_sub(lower)
+                    .and_then(|offset| usize::try_from(offset).ok())
+            }
+            _ => {
+                return Err(Error::NumericEvaluation(
+                    "aggregate index and lower bound require integers",
+                ));
+            }
+        };
+        let Some(offset) = offset else {
+            self.stack.push(NumericValue::Indeterminate);
+            return Ok(());
+        };
+        let selected = match input {
+            CapturedRead::Indexed(values) => values
+                .get(offset)
+                .cloned()
+                .unwrap_or(CapturedRead::Value(NumericValue::Indeterminate)),
+            CapturedRead::Reference(name, _) => {
+                self.graph.index(&name, offset, next)?
+            }
+            _ => return Err(numeric::invalid_program()),
+        };
+        self.observe(address, next, selected)
     }
 
     fn program(
@@ -218,6 +319,7 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
         if let NumericInstruction::Read(attribute, read) = instruction {
             self.frames.push(Frame::Read(ReadAddress {
                 entity,
+                scope: entity,
                 attribute,
                 read,
             }));

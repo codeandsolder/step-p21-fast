@@ -86,6 +86,7 @@ fn instruction_tokens(
             let (attribute, read) = path_tokens(
                 &steps[0][0].attribute,
                 steps[0][0].read,
+                &steps[0][0].indices,
                 &steps[1..],
                 path,
             );
@@ -102,28 +103,45 @@ fn instruction_tokens(
     }
 }
 
+fn index_tokens(
+    indices: &[crate::ir::IndexSpec],
+    path: &syn::Path,
+) -> TokenStream {
+    let indices = indices.iter().map(|spec| {
+        let index = spec.index.iter().map(|instruction| instruction_tokens(instruction, path));
+        let lower = spec.lower.iter().map(|instruction| instruction_tokens(instruction, path));
+        quote!(#path::tables::NumericIndex { index: &[#(#index),*], lower: &[#(#lower),*] })
+    });
+    quote!(&[#(#indices),*])
+}
+
 pub(super) fn path_tokens(
     first: &crate::ir::AttributeIdentity,
     read: step_p21::tables::NumericRead,
+    indices: &[crate::ir::IndexSpec],
     remaining: &[Vec<crate::ir::PathAttribute>],
     path: &syn::Path,
 ) -> (TokenStream, TokenStream) {
     let attribute = attribute_tokens(first, path);
     let kind = quote!(#path::tables::NumericRead);
     let terminal = format_ident!("{read:?}");
-    let read = if remaining.is_empty() {
+    let steps = remaining.iter().map(|alternatives| {
+        let candidates = alternatives.iter().map(|candidate| {
+            let attribute = attribute_tokens(&candidate.attribute, path);
+            let group = candidate.group.to_ascii_uppercase();
+            let observation = candidate.read;
+            let read = format_ident!("{observation:?}");
+            let indices = index_tokens(&candidate.indices, path);
+            quote!(#path::tables::NumericPathCandidate { attribute: #attribute, group: #group, read: #kind::#read, indices: #indices })
+        });
+        quote!(#path::tables::NumericPathStep { candidates: &[#(#candidates),*] })
+    });
+    let read = if !indices.is_empty() {
+        let indices = index_tokens(indices, path);
+        quote!(#kind::Indexed { indices: #indices, terminal: &#kind::#terminal, steps: &[#(#steps),*] })
+    } else if remaining.is_empty() {
         quote!(#kind::#terminal)
     } else {
-        let steps = remaining.iter().map(|alternatives| {
-            let candidates = alternatives.iter().map(|candidate| {
-                let attribute = attribute_tokens(&candidate.attribute, path);
-                let group = candidate.group.to_ascii_uppercase();
-                let observation = candidate.read;
-                let read = format_ident!("{observation:?}");
-                quote!(#path::tables::NumericPathCandidate { attribute: #attribute, group: #group, read: #kind::#read })
-            });
-            quote!(#path::tables::NumericPathStep { candidates: &[#(#candidates),*] })
-        });
         quote!(#kind::Path { steps: &[#(#steps),*] })
     };
     (attribute, read)
