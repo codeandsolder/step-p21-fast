@@ -96,11 +96,10 @@ fn lookup_export(
     })
 }
 
-pub(super) fn link<'st>(
+fn use_plans<'st>(
     tree: &'st SyntaxTree,
-    names: &mut Names<'st>,
-    ast: &[(Path, Named<'st>)],
-) -> Result<(), SemanticError> {
+    names: &Names<'st>,
+) -> Result<HashMap<Scope, UsePlan<'st>>, SemanticError> {
     let root = Scope::root();
     let mut plans: HashMap<Scope, UsePlan<'st>> = HashMap::new();
     for schema in &tree.schemas {
@@ -132,10 +131,18 @@ pub(super) fn link<'st>(
         }
     }
 
+    Ok(plans)
+}
+
+fn propagate_uses<'st>(
+    plans: &HashMap<Scope, UsePlan<'st>>,
+    names: &mut Names<'st>,
+    ast: &[(Path, Named<'st>)],
+) -> Result<(), SemanticError> {
     // Propagate each newly visible USE binding once. Cyclic interfaces
     // converge even when aliases are introduced along the cycle.
     let mut queue = VecDeque::new();
-    for (scope, plan) in &plans {
+    for (scope, plan) in plans {
         for (&name, binding) in &names[scope] {
             if named_type(ast[binding.index].0.ty)
                 && (!plan.wildcard.is_empty()
@@ -173,6 +180,15 @@ pub(super) fn link<'st>(
         }
     }
 
+    Ok(())
+}
+
+fn complete_interfaces<'st>(
+    tree: &'st SyntaxTree,
+    names: &mut Names<'st>,
+    ast: &[(Path, Named<'st>)],
+) -> Result<(), SemanticError> {
+    let root = Scope::root();
     // Explicit requests must resolve after the entire USE closure, rather
     // than failing because their exporting schema appeared later in the file.
     // REFERENCE sees the closed USE exports, never other REFERENCE bindings.
@@ -228,6 +244,16 @@ pub(super) fn link<'st>(
         }
     }
     Ok(())
+}
+
+pub(super) fn link<'st>(
+    tree: &'st SyntaxTree,
+    names: &mut Names<'st>,
+    ast: &[(Path, Named<'st>)],
+) -> Result<(), SemanticError> {
+    let plans = use_plans(tree, names)?;
+    propagate_uses(&plans, names, ast)?;
+    complete_interfaces(tree, names, ast)
 }
 
 #[cfg(test)]
