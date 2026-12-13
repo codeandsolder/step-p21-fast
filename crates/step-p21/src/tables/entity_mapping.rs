@@ -530,6 +530,15 @@ impl NumericContext for AttributeContext<'_, '_> {
         self.parts.read(attribute, read)
     }
 
+    fn unique_values(
+        &self,
+        keys: Vec<(usize, super::domain::ValueKey<'static>)>,
+    ) {
+        if let Some(collector) = self.parts.collector {
+            collector.record_uniqueness(Some(self.slot), keys);
+        }
+    }
+
     fn reference(&self, domain: Domain, name: &crate::ast::Name) {
         if let Some(collector) = self.parts.collector {
             collector.record(Some(self.slot), domain, name);

@@ -1,5 +1,10 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Check aggregate uniqueness by resolved defined-value equality, including
+  inline/reference mixtures, alias chains and unordered nested aggregates.
+  Defer only unresolved comparisons, intern shared recursive values without
+  expanding their trees, and preserve entity identity semantics.
+
 - Validate referenced defined-type payloads against narrowed attribute
   domains, including dynamic source bounds, alias chains and nested values.
   Preserve atomic section ingestion and report invalid referred values.

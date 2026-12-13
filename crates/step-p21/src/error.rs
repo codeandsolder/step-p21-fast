@@ -67,6 +67,15 @@ pub enum Error {
         reason: String,
     },
 
+    #[error(
+        "Referenced aggregate from #{source_id} at {slot:?} has duplicate element {index}"
+    )]
+    ReferencedAggregateDuplicate {
+        source_id: u64,
+        slot: Option<crate::tables::AttributeSlot>,
+        index: usize,
+    },
+
     #[error("Referenced defined value #{0} has no retained payload")]
     MissingDefinedValue(u64),
 

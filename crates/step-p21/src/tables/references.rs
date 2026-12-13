@@ -1,7 +1,9 @@
 //! Deferred, nonrecursive validation of typed STEP graph edges.
 use super::{
     AttributeSlot, Domain, EntityLayout,
+    domain::ValueKey,
     numeric::{NumericAttribute, NumericContext, NumericRead, NumericValue},
+    uniqueness::{KeyTarget, UniqueCheck},
 };
 use crate::{
     ast::{Name, Parameter},
@@ -124,7 +126,7 @@ impl ValueRestriction {
         name: &'static str,
         value: &DefinedValue,
         obligation: &Obligation,
-    ) -> Result<Vec<(Name, Obligation)>> {
+    ) -> Result<CollectedChecks> {
         if self.path.contains(&id) {
             return Err(Error::CyclicDefinedValue(id));
         }
@@ -155,8 +157,16 @@ impl ValueRestriction {
                 restriction.path.push(id);
             }
         }
-        Ok(edges)
+        Ok(CollectedChecks {
+            edges,
+            unique: context.collector.unique_checks.into_inner(),
+        })
     }
+}
+
+struct CollectedChecks {
+    edges: Vec<(Name, Obligation)>,
+    unique: Vec<UniqueCheck>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -191,6 +201,10 @@ impl NumericContext for DeferredContext<'_> {
                 "unavailable captured numeric input",
             )),
         }
+    }
+
+    fn unique_values(&self, keys: Vec<(usize, ValueKey<'static>)>) {
+        self.collector.record_uniqueness(self.slot, keys);
     }
 
     fn reference(&self, domain: Domain, name: &Name) {
@@ -243,6 +257,7 @@ pub struct ReferenceCollector {
     edges: RefCell<Vec<(Name, Obligation)>>,
     source: u64,
     value: RefCell<Option<DefinedValue>>,
+    unique_checks: RefCell<Vec<UniqueCheck>>,
 }
 
 impl ReferenceCollector {
@@ -252,6 +267,7 @@ impl ReferenceCollector {
             source,
             edges: RefCell::new(Vec::new()),
             value: RefCell::new(None),
+            unique_checks: RefCell::new(Vec::new()),
         }
     }
 
@@ -262,6 +278,18 @@ impl ReferenceCollector {
         name: &Name,
     ) {
         self.record_types(slot, domain.reference_types(), name);
+    }
+
+    pub(super) fn record_uniqueness(
+        &self,
+        slot: Option<AttributeSlot>,
+        keys: Vec<(usize, ValueKey<'static>)>,
+    ) {
+        self.unique_checks.borrow_mut().push(UniqueCheck {
+            source: self.source,
+            slot,
+            keys,
+        });
     }
 
     pub(super) fn retain_value(&self, domain: Domain, parameter: &Parameter) {
@@ -329,6 +357,10 @@ impl NumericContext for ReferenceCollector {
         _read: NumericRead,
     ) -> Result<NumericValue> {
         Err(Error::NumericEvaluation("no entity context"))
+    }
+
+    fn unique_values(&self, keys: Vec<(usize, ValueKey<'static>)>) {
+        self.record_uniqueness(None, keys);
     }
 
     fn reference(&self, domain: Domain, name: &Name) {
@@ -415,6 +447,7 @@ pub struct ReferenceIndex {
     value_graph: ValueGraph,
     pending: BTreeMap<u64, BTreeSet<Obligation>>,
     external: BTreeSet<(Name, Obligation)>,
+    pending_unique: BTreeMap<Name, BTreeSet<UniqueCheck>>,
 }
 
 impl ReferenceIndex {
@@ -462,13 +495,30 @@ impl ReferenceIndex {
         if let Some(value) = collector.value.into_inner() {
             self.values.insert(id, value);
         }
-        self.resolve_edges(existing, edges)
+        let mut unique = collector.unique_checks.into_inner();
+        unique.extend(
+            existing
+                .pending_unique
+                .get(&Name::Entity(id))
+                .into_iter()
+                .flatten()
+                .cloned(),
+        );
+        unique.extend(
+            self.pending_unique
+                .remove(&Name::Entity(id))
+                .into_iter()
+                .flatten(),
+        );
+        self.resolve_edges(existing, edges, &mut unique)?;
+        self.validate_unique(existing, unique)
     }
 
     fn resolve_edges(
         &mut self,
         existing: &Self,
         mut edges: Vec<(Name, Obligation)>,
+        unique: &mut Vec<UniqueCheck>,
     ) -> Result<()> {
         while let Some((name, obligation)) = edges.pop() {
             let Name::Entity(id) = name else {
@@ -498,13 +548,52 @@ impl ReferenceIndex {
                         .get(&id)
                         .or_else(|| existing.values.get(&id))
                         .ok_or(Error::MissingDefinedValue(id))?;
-                    edges.extend(restriction.validate(
-                        id,
-                        name,
-                        value,
-                        &obligation,
-                    )?);
+                    let checks =
+                        restriction.validate(id, name, value, &obligation)?;
+                    edges.extend(checks.edges);
+                    unique.extend(checks.unique);
                 }
+            }
+        }
+        Ok(())
+    }
+
+    fn key_target(&self, existing: &Self, name: &Name) -> Result<KeyTarget> {
+        let Name::Entity(id) = name else {
+            return Ok(KeyTarget::Pending);
+        };
+        match self.targets.get(id).or_else(|| existing.targets.get(id)) {
+            Some(ReferenceTarget::Entity(_)) => Ok(KeyTarget::Entity),
+            Some(ReferenceTarget::Defined(_)) => {
+                let value = self
+                    .values
+                    .get(id)
+                    .or_else(|| existing.values.get(id))
+                    .ok_or(Error::MissingDefinedValue(*id))?;
+                Ok(KeyTarget::Value(
+                    value
+                        .domain
+                        .equality_key(&value.parameter)?
+                        .map(ValueKey::into_owned),
+                ))
+            }
+            None => Ok(KeyTarget::Pending),
+        }
+    }
+
+    fn validate_unique(
+        &mut self,
+        existing: &Self,
+        checks: Vec<UniqueCheck>,
+    ) -> Result<()> {
+        for check in checks {
+            if let Some(missing) =
+                check.validate(|name| self.key_target(existing, name))?
+            {
+                self.pending_unique
+                    .entry(missing)
+                    .or_default()
+                    .insert(check);
             }
         }
         Ok(())
@@ -516,6 +605,7 @@ impl ReferenceIndex {
     pub fn commit(&mut self, staged: Self) {
         for id in staged.targets.keys() {
             self.pending.remove(id);
+            self.pending_unique.remove(&Name::Entity(*id));
         }
         self.targets.extend(staged.targets);
         self.values.extend(staged.values);
@@ -524,6 +614,9 @@ impl ReferenceIndex {
             self.pending.entry(id).or_default().extend(edges);
         }
         self.external.extend(staged.external);
+        for (name, checks) in staged.pending_unique {
+            self.pending_unique.entry(name).or_default().extend(checks);
+        }
     }
 
     /// Check that every reference in the local graph has a known target.

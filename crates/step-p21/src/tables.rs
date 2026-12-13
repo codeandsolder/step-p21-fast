@@ -134,6 +134,7 @@ pub use numeric::{
     NumericProgram, NumericRead, NumericUnary, NumericValue,
 };
 mod subtype_constraint;
+mod uniqueness;
 pub use complex_instances::{
     ComplexInstance, ComplexInstances, ComplexPlan, ComplexSlot,
 };
