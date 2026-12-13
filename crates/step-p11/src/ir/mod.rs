@@ -181,6 +181,7 @@ mod scope;
 mod specialization;
 mod type_decl;
 mod type_ref;
+mod wire;
 
 pub use complex_entity::*;
 pub use constraints::*;
@@ -195,6 +196,7 @@ pub use schema::*;
 pub use scope::*;
 pub use type_decl::*;
 pub use type_ref::*;
+pub use wire::*;
 
 use crate::ast::SyntaxTree;
 use thiserror::Error;

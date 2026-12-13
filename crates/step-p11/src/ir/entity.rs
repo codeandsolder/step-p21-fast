@@ -100,11 +100,7 @@ impl Legalize for Entity {
         let name = entity.name.clone();
         let entity_scope = scope.entity(&name);
         let attributes = entity
-            .attributes
-            .iter()
-            .filter(|attr| {
-                matches!(attr.name, ast::AttributeDecl::Reference(_))
-            })
+            .explicit_attributes()
             .map(|attr| EntityAttribute::legalize(ns, ss, &entity_scope, attr))
             .collect::<Result<Vec<_>, _>>()?;
 

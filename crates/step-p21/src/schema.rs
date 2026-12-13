@@ -3,11 +3,18 @@
 //! This is structural access, not EXPRESS conformance validation. Values are
 //! borrowed from the original AST, including omitted or unset parameters.
 //! No typed holder table, graph validation or entity resolution is performed.
-use crate::{
-    ast::{EntityInstance, Parameter},
-    tables::AttributeSlot,
-};
+use crate::ast::{EntityInstance, Parameter};
 use std::{collections::HashSet, hash::Hash};
+
+/// Original explicit attribute identity, qualified by declaring entity.
+/// Unlike a flat ordinal, this can be resolved across schema editions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WireAttribute {
+    /// Uppercase declaring entity keyword.
+    pub entity: &'static str,
+    /// Uppercase original attribute name.
+    pub name: &'static str,
+}
 
 /// One declaration's explicit attributes in an internally mapped instance.
 #[derive(Debug, Clone, Copy)]
@@ -27,6 +34,8 @@ pub struct WireEntity {
     pub keyword: &'static str,
     /// Total number of parameters in the internally mapped record.
     pub attribute_count: usize,
+    /// Local original explicit attribute names, in declaration order.
+    pub attributes: &'static [&'static str],
     /// Ancestor-first, deduplicated declarations, including this entity last.
     pub components: &'static [WireComponent],
 }
@@ -60,17 +69,24 @@ impl WireSchema {
 
     /// Borrow the original explicit attributes of the nominated component.
     ///
-    /// For internal mapping, require the exact total arity and use the
-    /// compiler's ancestor-first offsets. For external mapping, require an
-    /// unambiguous component with the exact local arity. Other external
-    /// components need not be known or valid; this does not certify the
-    /// complete instance, its attribute domains or subtype constraints.
+    /// Internal mapping requires the exact total arity. External mapping
+    /// requires a unique component of the exact local arity. Other external
+    /// components need not be known or valid.
     #[must_use = "Inspect the borrowed component attributes."]
     pub fn component<'a>(
         &self,
         instance: &'a EntityInstance,
         declaring_entity: &str,
     ) -> Option<&'a [Parameter]> {
+        self.matching_component(instance, declaring_entity)
+            .flatten()
+    }
+
+    fn matching_component<'a>(
+        &self,
+        instance: &'a EntityInstance,
+        declaring_entity: &str,
+    ) -> Option<Option<&'a [Parameter]>> {
         match instance {
             EntityInstance::Simple { record, .. } => {
                 let layout = self.entity(&record.name)?;
@@ -80,18 +96,21 @@ impl WireSchema {
                 if values.len() != layout.attribute_count {
                     return None;
                 }
-                let part = layout
-                    .components
-                    .iter()
-                    .find(|part| part.entity == declaring_entity)?;
-                values.get(part.offset..part.offset.checked_add(part.count)?)
+                Some(
+                    layout
+                        .components
+                        .iter()
+                        .find(|part| part.entity == declaring_entity)
+                        .and_then(|part| {
+                            values.get(
+                                part.offset
+                                    ..part.offset.checked_add(part.count)?,
+                            )
+                        }),
+                )
             }
             EntityInstance::Complex { subsuper, .. } => {
                 let layout = self.entity(declaring_entity)?;
-                let part = layout.components.last()?;
-                if part.entity != declaring_entity {
-                    return None;
-                }
                 let mut matching = subsuper
                     .0
                     .iter()
@@ -103,19 +122,91 @@ impl WireSchema {
                 let Parameter::List(values) = &record.parameter else {
                     return None;
                 };
-                (values.len() == part.count).then_some(values.as_slice())
+                (values.len() == layout.attributes.len())
+                    .then_some(Some(values.as_slice()))
             }
         }
     }
 
-    /// Read an original declared attribute slot without materializing a holder.
+    /// Read an original declared attribute without materializing a holder.
     #[must_use = "Inspect the authored value; omitted and unset remain distinct."]
     pub fn attribute<'a>(
         &self,
         instance: &'a EntityInstance,
-        slot: AttributeSlot,
+        attribute: WireAttribute,
     ) -> Option<&'a Parameter> {
-        self.component(instance, slot.entity)?.get(slot.index)
+        self.matching_attribute(instance, attribute).flatten()
+    }
+
+    fn matching_attribute<'a>(
+        &self,
+        instance: &'a EntityInstance,
+        attribute: WireAttribute,
+    ) -> Option<Option<&'a Parameter>> {
+        let component = self.matching_component(instance, attribute.entity)?;
+        Some(component.and_then(|values| {
+            let layout = self.entity(attribute.entity)?;
+            let index = layout
+                .attributes
+                .iter()
+                .position(|name| *name == attribute.name)?;
+            values.get(index)
+        }))
+    }
+}
+
+/// A collection of schema editions used when an exchange does not nominate
+/// one known schema. Never choose an arbitrary edition's conflicting offset.
+#[derive(Debug, Clone, Copy)]
+pub struct WireSchemaSet {
+    schemas: &'static [&'static WireSchema],
+}
+
+impl WireSchemaSet {
+    /// Construct a set of independently generated schemas.
+    #[must_use = "Use the schema set for unambiguous cross-edition access."]
+    pub const fn new(schemas: &'static [&'static WireSchema]) -> Self {
+        Self { schemas }
+    }
+
+    /// Borrow a component only if every matching wire layout agrees.
+    #[must_use = "Inspect the unambiguously located component."]
+    pub fn component<'a>(
+        &self,
+        entity: &'a EntityInstance,
+        declaration: &str,
+    ) -> Option<&'a [Parameter]> {
+        self.consensus(|schema| schema.matching_component(entity, declaration))
+    }
+
+    /// Borrow an attribute only if every matching wire layout points to the
+    /// very same authored parameter, not merely an equal parameter value.
+    #[must_use = "Inspect the unambiguously located authored attribute."]
+    pub fn attribute<'a>(
+        &self,
+        entity: &'a EntityInstance,
+        attribute: WireAttribute,
+    ) -> Option<&'a Parameter> {
+        self.consensus(|schema| schema.matching_attribute(entity, attribute))
+    }
+
+    fn consensus<'a, T: ?Sized>(
+        &self,
+        locate: impl Fn(&WireSchema) -> Option<Option<&'a T>>,
+    ) -> Option<&'a T> {
+        let mut chosen = None;
+        for schema in self.schemas {
+            let Some(candidate) = locate(schema) else {
+                continue;
+            };
+            let candidate = candidate?;
+            if chosen.is_some_and(|previous| !std::ptr::eq(previous, candidate))
+            {
+                return None;
+            }
+            chosen = Some(candidate);
+        }
+        chosen
     }
 }
 
@@ -130,25 +221,27 @@ pub fn ancestor_first<T: Copy, K: Eq + Hash, P: IntoIterator<Item = T>>(
     root: T,
     identity: impl Fn(T) -> K,
     parents: impl Fn(T) -> P,
-) -> Vec<T>
+) -> impl Iterator<Item = T>
 where
     P::IntoIter: DoubleEndedIterator,
 {
     let mut pending = vec![(root, false)];
     let mut visited = HashSet::new();
-    let mut ordered = Vec::new();
-    while let Some((entity, ready)) = pending.pop() {
-        if ready {
-            ordered.push(entity);
-        } else if visited.insert(identity(entity)) {
-            pending.push((entity, true));
-            pending.extend(
-                parents(entity)
-                    .into_iter()
-                    .rev()
-                    .map(|parent| (parent, false)),
-            );
+    std::iter::from_fn(move || {
+        while let Some((entity, ready)) = pending.pop() {
+            if ready {
+                return Some(entity);
+            }
+            if visited.insert(identity(entity)) {
+                pending.push((entity, true));
+                pending.extend(
+                    parents(entity)
+                        .into_iter()
+                        .rev()
+                        .map(|parent| (parent, false)),
+                );
+            }
         }
-    }
-    ordered
+        None
+    })
 }

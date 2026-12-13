@@ -137,7 +137,7 @@ impl<'a> StepEntity<'a> {
     pub fn attribute(
         self,
         schema: &crate::schema::WireSchema,
-        slot: crate::tables::AttributeSlot,
+        slot: crate::schema::WireAttribute,
     ) -> Option<StepValue<'a>> {
         schema.attribute(self.entity, slot).map(StepValue)
     }
@@ -185,7 +185,7 @@ impl<'a> StepEntityView<'a> {
     pub fn attribute(
         self,
         schema: &crate::schema::WireSchema,
-        slot: crate::tables::AttributeSlot,
+        slot: crate::schema::WireAttribute,
     ) -> Option<StepValue<'a>> {
         schema.attribute(self.entity, slot).map(StepValue)
     }

@@ -1,5 +1,9 @@
 use proc_macro::TokenStream;
-use step_p11::{ast::SyntaxTree, codegen::rust::CratePrefix, ir::IR};
+use step_p11::{
+    ast::SyntaxTree,
+    codegen::rust::CratePrefix,
+    ir::{IR, WireIR},
+};
 
 /// Compile inline EXPRESS into Rust code at the invocation site.
 ///
@@ -43,28 +47,20 @@ fn compile(input: TokenStream, wire: bool) -> TokenStream {
             .into();
         }
     };
-    let ir = match IR::from_syntax_tree(&st) {
-        Ok(ir) => ir,
-        Err(error) => {
-            return syn::Error::new(
-                input.span(),
-                format!("EXPRESS semantic error: {error}"),
-            )
-            .into_compile_error()
-            .into();
-        }
-    };
-    if wire {
-        match ir.to_wire_token_stream(CratePrefix::External) {
-            Ok(tokens) => tokens.into(),
-            Err(error) => syn::Error::new(
-                input.span(),
-                format!("EXPRESS wire layout error: {error}"),
-            )
-            .into_compile_error()
-            .into(),
-        }
+    let result = if wire {
+        WireIR::from_syntax_tree(&st)
+            .map(|ir| ir.to_token_stream(CratePrefix::External))
     } else {
-        ir.to_token_stream(CratePrefix::External).into()
+        IR::from_syntax_tree(&st)
+            .map(|ir| ir.to_token_stream(CratePrefix::External))
+    };
+    match result {
+        Ok(tokens) => tokens.into(),
+        Err(error) => syn::Error::new(
+            input.span(),
+            format!("EXPRESS semantic error: {error}"),
+        )
+        .into_compile_error()
+        .into(),
     }
 }

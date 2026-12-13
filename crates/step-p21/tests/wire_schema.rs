@@ -121,7 +121,8 @@ fn redeclarations_keep_the_original_slot_and_omitted_values_are_preserved()
         SCHEMA.attribute(&derived, root::TAG),
         Some(&Parameter::Omitted)
     );
-    let renamed_leaf: EntityInstance = "#2=RENAMED_LEAF(42,'extra');".parse()?;
+    let renamed_leaf: EntityInstance =
+        "#2=RENAMED_LEAF(42,'extra');".parse()?;
     assert_eq!(
         SCHEMA.attribute(&renamed_leaf, root::TAG),
         Some(&Parameter::Integer(42))
@@ -130,5 +131,57 @@ fn redeclarations_keep_the_original_slot_and_omitted_values_are_preserved()
         SCHEMA.attribute(&renamed_leaf, renamed_leaf::EXTRA),
         Some(&Parameter::String("extra".into()))
     );
+    Ok(())
+}
+
+step_p11_derive::inline_express_wire!(
+    "SCHEMA edition_one;
+        ENTITY pair;
+            x : INTEGER;
+            y : INTEGER;
+        END_ENTITY;
+    END_SCHEMA;
+    SCHEMA edition_two;
+        ENTITY pair;
+            y : INTEGER;
+            x : INTEGER;
+        END_ENTITY;
+    END_SCHEMA;
+    SCHEMA edition_three;
+        ENTITY pair;
+            x : INTEGER;
+            y : INTEGER;
+            z : INTEGER;
+        END_ENTITY;
+    END_SCHEMA;"
+);
+
+#[test]
+fn schema_sets_require_agreement_on_actual_wire_positions() -> anyhow::Result<()>
+{
+    use step_p21::schema::WireSchemaSet;
+    static SCHEMAS: WireSchemaSet = WireSchemaSet::new(&[
+        &edition_one::SCHEMA,
+        &edition_two::SCHEMA,
+        &edition_three::SCHEMA,
+    ]);
+    let attribute = edition_one::attributes::pair::X;
+    let ambiguous: EntityInstance = "#1=PAIR(7,7);".parse()?;
+    assert_eq!(
+        edition_one::SCHEMA.attribute(&ambiguous, attribute),
+        Some(&Parameter::Integer(7))
+    );
+    assert_eq!(
+        edition_two::SCHEMA.attribute(&ambiguous, attribute),
+        Some(&Parameter::Integer(7))
+    );
+    assert!(SCHEMAS.attribute(&ambiguous, attribute).is_none());
+    let newer: EntityInstance = "#1=PAIR(1,2,3);".parse()?;
+    assert_eq!(
+        SCHEMAS.attribute(&newer, attribute),
+        Some(&Parameter::Integer(1))
+    );
+    let external: EntityInstance = "#1=(PAIR(7,7));".parse()?;
+    assert!(SCHEMAS.attribute(&external, attribute).is_none());
     Ok(())
 }
