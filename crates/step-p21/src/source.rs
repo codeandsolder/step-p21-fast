@@ -136,7 +136,7 @@ impl<'a> StepEntity<'a> {
     #[must_use = "Inspect the borrowed authored attribute."]
     pub fn attribute(
         self,
-        schema: &crate::schema::WireSchema,
+        schema: &impl crate::schema::WireAccess,
         slot: crate::schema::WireAttribute,
     ) -> Option<StepValue<'a>> {
         schema.attribute(self.entity, slot).map(StepValue)
@@ -184,10 +184,20 @@ impl<'a> StepEntityView<'a> {
     #[must_use = "Inspect the borrowed authored attribute."]
     pub fn attribute(
         self,
-        schema: &crate::schema::WireSchema,
+        schema: &impl crate::schema::WireAccess,
         slot: crate::schema::WireAttribute,
     ) -> Option<StepValue<'a>> {
         schema.attribute(self.entity, slot).map(StepValue)
+    }
+
+    /// Borrow an explicit component, including inherited zero-attribute facets.
+    #[must_use = "Inspect the borrowed authored component."]
+    pub fn component(
+        self,
+        schema: &impl crate::schema::WireAccess,
+        declaration: &str,
+    ) -> Option<StepList<'a>> {
+        schema.component(self.entity, declaration).map(StepList)
     }
 
     /// Find a named simple record or component of a complex entity.

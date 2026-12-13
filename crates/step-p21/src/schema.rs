@@ -40,6 +40,25 @@ pub struct WireEntity {
     pub components: &'static [WireComponent],
 }
 
+/// Borrow authored attributes through a single schema or an edition set.
+pub trait WireAccess {
+    /// Borrow an original explicit attribute without resolving references.
+    #[must_use = "Inspect the borrowed authored attribute."]
+    fn attribute<'a>(
+        &self,
+        entity: &'a EntityInstance,
+        attribute: WireAttribute,
+    ) -> Option<&'a Parameter>;
+
+    /// Borrow a declaring component, including zero-attribute facets.
+    #[must_use = "Inspect the borrowed authored component."]
+    fn component<'a>(
+        &self,
+        entity: &'a EntityInstance,
+        declaration: &str,
+    ) -> Option<&'a [Parameter]>;
+}
+
 /// Static EXPRESS wire layout metadata generated from a schema.
 ///
 /// Layouts are sorted by keyword; attribute lookup allocates no storage and
@@ -155,6 +174,24 @@ impl WireSchema {
     }
 }
 
+impl WireAccess for WireSchema {
+    fn attribute<'a>(
+        &self,
+        entity: &'a EntityInstance,
+        attribute: WireAttribute,
+    ) -> Option<&'a Parameter> {
+        Self::attribute(self, entity, attribute)
+    }
+
+    fn component<'a>(
+        &self,
+        entity: &'a EntityInstance,
+        declaration: &str,
+    ) -> Option<&'a [Parameter]> {
+        Self::component(self, entity, declaration)
+    }
+}
+
 /// A collection of schema editions used when an exchange does not nominate
 /// one known schema. Never choose an arbitrary edition's conflicting offset.
 #[derive(Debug, Clone, Copy)]
@@ -194,7 +231,7 @@ impl WireSchemaSet {
         &self,
         locate: impl Fn(&WireSchema) -> Option<Option<&'a T>>,
     ) -> Option<&'a T> {
-        let mut chosen = None;
+        let mut chosen: Option<&'a T> = None;
         for schema in self.schemas {
             let Some(candidate) = locate(schema) else {
                 continue;
@@ -207,6 +244,24 @@ impl WireSchemaSet {
             chosen = Some(candidate);
         }
         chosen
+    }
+}
+
+impl WireAccess for WireSchemaSet {
+    fn attribute<'a>(
+        &self,
+        entity: &'a EntityInstance,
+        attribute: WireAttribute,
+    ) -> Option<&'a Parameter> {
+        Self::attribute(self, entity, attribute)
+    }
+
+    fn component<'a>(
+        &self,
+        entity: &'a EntityInstance,
+        declaration: &str,
+    ) -> Option<&'a [Parameter]> {
+        Self::component(self, entity, declaration)
     }
 }
 
