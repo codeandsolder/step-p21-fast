@@ -249,9 +249,20 @@ pub struct NumericAccess {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum NumericAccessNode {
     Read(NumericRead),
-    Index { spec: NumericIndex, next: usize },
+    Index {
+        spec: NumericIndex,
+        next: usize,
+    },
+    Range {
+        begin: &'static [NumericInstruction],
+        end: &'static [NumericInstruction],
+        next: usize,
+    },
     Select(&'static [NumericAlternative]),
-    Alias { keyword: &'static str, next: usize },
+    Alias {
+        keyword: &'static str,
+        next: usize,
+    },
     Forward(usize),
     Unsupported,
 }
@@ -300,15 +311,19 @@ impl NumericAccess {
     ) -> Vec<&'static [NumericInstruction]> {
         // Every node belongs to this descriptor's reachable compilation
         // graph. Visit each once, including shared and recursive branches.
-        self.nodes
-            .iter()
-            .filter_map(|node| match node {
+        let mut programs = Vec::new();
+        for node in self.nodes {
+            match node {
                 NumericAccessNode::Index { spec, .. } => {
-                    Some(if lower { spec.lower } else { spec.index })
+                    programs.push(if lower { spec.lower } else { spec.index })
                 }
-                _ => None,
-            })
-            .collect()
+                NumericAccessNode::Range { begin, end, .. } if !lower => {
+                    programs.extend([*begin, *end]);
+                }
+                _ => {}
+            }
+        }
+        programs
     }
 }
 
@@ -360,6 +375,49 @@ pub(super) fn index_offset(
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(super) struct NumericRange {
+    pub begin: &'static [NumericInstruction],
+    pub end: &'static [NumericInstruction],
+}
+
+impl NumericRange {
+    pub(super) fn constants(self) -> Option<(NumericValue, NumericValue)> {
+        let [NumericInstruction::Constant(begin)] = self.begin else {
+            return None;
+        };
+        let [NumericInstruction::Constant(end)] = self.end else {
+            return None;
+        };
+        Some((*begin, *end))
+    }
+}
+
+/// Inclusive one-based sequence range. Invalid endpoints are indeterminate.
+pub(super) fn range_length(
+    begin: NumericValue,
+    end: NumericValue,
+    length: usize,
+) -> Result<Option<usize>> {
+    match (begin, end) {
+        (NumericValue::Indeterminate, _) | (_, NumericValue::Indeterminate) => {
+            Ok(None)
+        }
+        (NumericValue::Integer(begin), NumericValue::Integer(end)) => {
+            let (Ok(begin), Ok(end)) =
+                (usize::try_from(begin), usize::try_from(end))
+            else {
+                return Ok(None);
+            };
+            Ok((begin != 0 && begin <= end && end <= length)
+                .then(|| end - begin + 1))
+        }
+        _ => Err(Error::NumericEvaluation(
+            "sequence range endpoints require integers",
+        )),
+    }
+}
+
 impl NumericRead {
     pub(super) const fn indexed_tail(self) -> Option<(NumericIndex, Self)> {
         let Self::Access { access, steps } = self else {
@@ -369,6 +427,17 @@ impl NumericRead {
             return None;
         };
         Some((spec, access.at(next).read(steps)))
+    }
+
+    pub(super) const fn range_tail(self) -> Option<(NumericRange, Self)> {
+        let Self::Access { access, steps } = self else {
+            return None;
+        };
+        let NumericAccessNode::Range { begin, end, next } = access.node()
+        else {
+            return None;
+        };
+        Some((NumericRange { begin, end }, access.at(next).read(steps)))
     }
 
     pub(super) fn select_type(self, keyword: &str) -> Result<Self> {

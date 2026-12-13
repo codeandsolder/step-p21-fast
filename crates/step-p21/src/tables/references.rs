@@ -818,7 +818,7 @@ impl GraphLookup for GraphNumericContext<'_> {
         let next = read.select_type(keyword)?;
         // The selected declaration determines the index rules, but the
         // actual element can still be fetched directly from the record.
-        if next.indexed_tail().is_some() {
+        if next.indexed_tail().is_some() || next.range_tail().is_some() {
             return Ok(CapturedRead::selected(
                 next,
                 CapturedRead::Reference(name.clone(), next),
@@ -835,6 +835,17 @@ impl GraphLookup for GraphNumericContext<'_> {
             next,
             CapturedRead::parameter(&value.parameter, next)?,
         ))
+    }
+
+    fn sequence(&self, name: &Name) -> Result<CapturedRead> {
+        match self.value(name)? {
+            GraphValue::Parameter(parameter) => {
+                CapturedRead::sequence_input(parameter)
+            }
+            GraphValue::Entity(..) => {
+                Err(Error::NumericEvaluation("range requires STRING or BINARY"))
+            }
+        }
     }
 
     fn index(
