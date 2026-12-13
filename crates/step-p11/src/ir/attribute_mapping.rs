@@ -38,6 +38,16 @@ impl Visible {
         origins.iter().next().cloned()
     }
 
+    pub(super) fn declared_origin(&self, name: &str) -> Option<Origin> {
+        let mut origins = self
+            .names
+            .get(name)?
+            .iter()
+            .filter(|origin| self.declared.contains(*origin));
+        let origin = origins.next()?;
+        origins.next().is_none().then(|| origin.clone())
+    }
+
     pub(super) fn has_group(&self, group: &str) -> bool {
         self.ancestors.contains(group)
     }

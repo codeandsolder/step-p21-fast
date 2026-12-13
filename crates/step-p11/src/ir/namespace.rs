@@ -216,20 +216,50 @@ impl<'st> Namespace<'st> {
             .then(|| schema.entity(group))
     }
 
-    pub(super) fn related_entities(&self, scope: &Scope) -> Vec<Scope> {
-        let Some((schema, components, component)) =
-            self.related_component(scope)
-        else {
-            return Vec::new();
+    /// Entity and its ancestors/descendants, rather than all siblings
+    /// in the undirected inheritance component.
+    pub(super) fn hierarchical_entities(
+        &self,
+        scope: &Scope,
+    ) -> Result<Vec<Scope>, SemanticError> {
+        let Some((ScopeType::Entity, name)) = scope.last() else {
+            return Ok(Vec::new());
         };
-        let mut names: Vec<_> = components
+        let Some(schema) = scope.popped() else {
+            return Ok(Vec::new());
+        };
+        let layouts = self.attribute_layouts(&schema)?;
+        let Some(visible) = layouts.get(name) else {
+            return Ok(Vec::new());
+        };
+        let mut names: Vec<_> = layouts
             .iter()
-            .filter_map(|(name, &candidate)| {
-                (candidate == component).then_some(name.as_str())
+            .filter_map(|(candidate, layout)| {
+                (candidate == name
+                    || visible.has_group(candidate)
+                    || layout.has_group(name))
+                .then_some(candidate)
             })
             .collect();
         names.sort_unstable();
-        names.into_iter().map(|name| schema.entity(name)).collect()
+        Ok(names.into_iter().map(|name| schema.entity(name)).collect())
+    }
+
+    pub(super) fn declared_attribute_origin(
+        &self,
+        scope: &Scope,
+        name: &str,
+    ) -> Result<Option<Origin>, SemanticError> {
+        let Some((ScopeType::Entity, entity)) = scope.last() else {
+            return Ok(None);
+        };
+        let Some(schema) = scope.popped() else {
+            return Ok(None);
+        };
+        Ok(self
+            .attribute_layouts(&schema)?
+            .get(entity)
+            .and_then(|visible| visible.declared_origin(name)))
     }
 
     pub(super) fn attribute_origin(
@@ -255,7 +285,13 @@ impl<'st> Namespace<'st> {
             Some(_) => None,
             None => Some(visible),
         };
-        Ok(target.and_then(|visible| visible.origin(name)))
+        Ok(target.and_then(|visible| {
+            if group.is_some() {
+                visible.declared_origin(name)
+            } else {
+                visible.origin(name)
+            }
+        }))
     }
 
     pub(super) fn attribute_type(

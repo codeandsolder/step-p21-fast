@@ -428,20 +428,26 @@ impl<'a, 'st> Compiler<'a, 'st> {
         name: &str,
     ) -> Result<Option<(Scope, Origin)>, SemanticError> {
         if let Some(group) = group {
-            let candidates: Vec<_> = scopes
+            for scope in scopes
                 .iter()
                 .filter_map(|scope| self.namespace.related_group(scope, group))
-                .collect();
-            return Ok(self.unique_origin(&candidates, name)?.unique());
+            {
+                if let Some(origin) =
+                    self.namespace.declared_attribute_origin(&scope, name)?
+                {
+                    return Ok(Some((scope, origin)));
+                }
+            }
+            return Ok(None);
         }
         let direct = self.unique_origin(scopes, name)?;
         if matches!(direct, NavigationOrigin::Missing) {
-            // An attribute declared on a possible subtype or another
-            // connected facet is a valid observation when present.
-            let candidates: Vec<_> = scopes
-                .iter()
-                .flat_map(|scope| self.namespace.related_entities(scope))
-                .collect();
+            // An attribute declared on a possible supertype or subtype
+            // is a valid observation when present.
+            let mut candidates = Vec::new();
+            for scope in scopes {
+                candidates.extend(self.namespace.hierarchical_entities(scope)?);
+            }
             Ok(self.unique_origin(&candidates, name)?.unique())
         } else {
             Ok(direct.unique())

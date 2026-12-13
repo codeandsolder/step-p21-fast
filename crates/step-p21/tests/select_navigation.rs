@@ -8,6 +8,7 @@ SCHEMA select_navigation;
         amount : INTEGER;
     END_ENTITY;
     ENTITY first_facet SUBTYPE OF (base_item);
+        SELF\base_item.amount : INTEGER;
         bonus : INTEGER;
     END_ENTITY;
     ENTITY second_facet SUBTYPE OF (base_item);
