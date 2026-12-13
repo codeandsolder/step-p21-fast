@@ -39,6 +39,7 @@ impl Schema {
     pub fn to_token_stream(&self, prefix: CratePrefix) -> TokenStream {
         let name = format_ident!("{}", self.name);
         let equality = Equality::new(self);
+        let indirection = super::indirection::Indirection::new(self);
         let step_p21_path = prefix.as_path();
         let entities = &self.entities;
         let mut declarations = TokenStream::new();
@@ -52,6 +53,7 @@ impl Schema {
                 &mut declarations,
                 equality.supports(Declaration::Type(ty.id())),
                 &step_p21_path,
+                &indirection,
             );
         }
         let observations = super::observations::collect(self, &step_p21_path);
@@ -62,6 +64,7 @@ impl Schema {
                 equality.supports(Declaration::Any(&entity.name)),
                 &step_p21_path,
                 observations.get(&entity.name),
+                &indirection,
             );
         }
         let type_decls = self.types.iter().filter(|e| {

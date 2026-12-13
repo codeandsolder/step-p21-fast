@@ -4,6 +4,7 @@ mod domain;
 mod entity;
 mod equality;
 mod format;
+mod indirection;
 mod observations;
 mod schema;
 mod simple_type;

@@ -89,7 +89,7 @@ impl HolderAttr {
                     }
                 }
                 Attr::NumericObservation(expr) => {
-                    result.numeric_observations.push(expr)
+                    result.numeric_observations.push(expr);
                 }
                 Attr::TotalOver(expr) => result.total_over.push(expr),
                 Attr::DerivedSlot(expr) => result.derived_slots.push(expr),

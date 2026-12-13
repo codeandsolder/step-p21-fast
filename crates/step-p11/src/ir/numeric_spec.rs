@@ -331,7 +331,6 @@ impl<'a, 'st> Compiler<'a, 'st> {
                     scope = path.scope;
                     ty = &declaration.underlying_type;
                 }
-                _ => return Ok(None),
             }
         }
         Ok(None)
