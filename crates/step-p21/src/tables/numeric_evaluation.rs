@@ -205,12 +205,30 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
         read: NumericRead,
         input: CapturedRead,
     ) -> Result<()> {
-        if let Some((index, next)) = read.indexed_tail()
-            && matches!(
+        let mut read = read;
+        let mut input = input;
+        loop {
+            if let CapturedRead::Selected(next, selected) = input {
+                read = next;
+                input = *selected;
+                continue;
+            }
+            let Some((index, next)) = read.indexed_tail() else {
+                break;
+            };
+            if !matches!(
                 input,
-                CapturedRead::Indexed(_) | CapturedRead::Reference(_, _)
-            )
-        {
+                CapturedRead::Indexed(_)
+                    | CapturedRead::Uniform { .. }
+                    | CapturedRead::Reference(_, _)
+            ) {
+                break;
+            }
+            if let Some(offset) = index.constant_offset() {
+                input = self.select(input, offset, next)?;
+                read = next;
+                continue;
+            }
             let base = self.stack.len();
             self.frames.push(Frame::Index {
                 address,
@@ -248,7 +266,11 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
                     awaiting: false,
                 });
             }
-            CapturedRead::Indexed(_) => return Err(numeric::invalid_program()),
+            CapturedRead::Indexed(_)
+            | CapturedRead::Uniform { .. }
+            | CapturedRead::Selected(..) => {
+                return Err(numeric::invalid_program());
+            }
             CapturedRead::Failed(reason) => {
                 return Err(Error::CapturedNumericInput {
                     attribute: address.attribute,
@@ -268,35 +290,26 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
     ) -> Result<()> {
         let lower = self.stack.pop().ok_or_else(numeric::invalid_program)?;
         let index = self.stack.pop().ok_or_else(numeric::invalid_program)?;
-        let offset = match (index, lower) {
-            (NumericValue::Indeterminate, _)
-            | (_, NumericValue::Indeterminate) => None,
-            (NumericValue::Integer(index), NumericValue::Integer(lower)) => {
-                index
-                    .checked_sub(lower)
-                    .and_then(|offset| usize::try_from(offset).ok())
-            }
-            _ => {
-                return Err(Error::NumericEvaluation(
-                    "aggregate index and lower bound require integers",
-                ));
-            }
-        };
-        let Some(offset) = offset else {
-            self.stack.push(NumericValue::Indeterminate);
-            return Ok(());
-        };
-        let selected = match input {
-            CapturedRead::Indexed(values) => values
-                .get(offset)
-                .cloned()
-                .unwrap_or(CapturedRead::Value(NumericValue::Indeterminate)),
-            CapturedRead::Reference(name, _) => {
-                self.graph.index(&name, offset, next)?
-            }
-            _ => return Err(numeric::invalid_program()),
-        };
+        let selected =
+            self.select(input, numeric::index_offset(index, lower)?, next)?;
         self.observe(address, next, selected)
+    }
+
+    fn select(
+        &self,
+        input: CapturedRead,
+        offset: Option<usize>,
+        read: NumericRead,
+    ) -> Result<CapturedRead> {
+        let Some(offset) = offset else {
+            return Ok(CapturedRead::indeterminate());
+        };
+        match input {
+            CapturedRead::Reference(name, _) => {
+                self.graph.index(&name, offset, read)
+            }
+            input => input.select(offset).ok_or_else(numeric::invalid_program),
+        }
     }
 
     fn program(

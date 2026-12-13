@@ -454,6 +454,12 @@ impl<'a, 'st> Compiler<'a, 'st> {
                 ty = &declaration.underlying_type;
             }
             let (base, lower) = match ty {
+                ast::Type::Simple(
+                    ast::SimpleType::String_ { .. }
+                    | ast::SimpleType::Binary { .. },
+                ) => {
+                    (ty, vec![Instruction::Constant(NumericValue::Integer(1))])
+                }
                 ast::Type::List { base, .. } => (
                     base,
                     vec![Instruction::Constant(NumericValue::Integer(1))],

@@ -61,6 +61,32 @@ SCHEMA indexed_numeric;
     DERIVE
         chosen : INTEGER := pick + 1;
     END_ENTITY;
+    TYPE text_type = STRING;
+    END_TYPE;
+    TYPE bits_type = BINARY;
+    END_TYPE;
+    ENTITY constant_check;
+        items : LIST [0:limits[2]] OF INTEGER;
+        limits : counts;
+    END_ENTITY;
+    ENTITY text_check;
+        items : LIST [0:LENGTH(marker[pick])] OF INTEGER;
+        marker : text_type;
+        pick : INTEGER;
+    END_ENTITY;
+    ENTITY bit_check;
+        items : LIST [0:BLENGTH(signature[pick])] OF INTEGER;
+        signature : bits_type;
+        pick : INTEGER;
+    END_ENTITY;
+    ENTITY nested_text_check;
+        items : LIST [0:LENGTH(marker[2][1])] OF INTEGER;
+        marker : text_type;
+    END_ENTITY;
+    ENTITY constant_path;
+        items : LIST [0:destination.members[2].cap] OF INTEGER;
+        destination : collection;
+    END_ENTITY;
 END_SCHEMA;
 "
 );
@@ -202,5 +228,77 @@ fn selected_aggregate_element_can_be_an_entity_path() {
             &"DATA; #4=COUNT_NODE(2); ENDSEC;".parse().unwrap(),
         )
         .unwrap();
+    table.validate_references().unwrap();
+}
+
+#[test]
+fn constant_selection_preserves_remaining_reference_observations() {
+    let source =
+        "DATA; #1=CONSTANT_CHECK((1,2), (1,#2,3)); #2=COUNT_TYPE(2); ENDSEC;";
+    let table: Tables = source.parse().unwrap();
+    table.validate_references().unwrap();
+    assert!(matches!(
+        source
+            .replace("COUNT_TYPE(2)", "COUNT_TYPE(1)")
+            .parse::<Tables>(),
+        Err(Error::ReferencedNumericDomain { source_id: 1, .. })
+    ));
+    let source = "DATA; #1=CONSTANT_PATH((1,2),#2); #2=COLLECTION((#3,#4),1); #3=COUNT_NODE(1); #4=COUNT_NODE(2); ENDSEC;";
+    let table: Tables = source.parse().unwrap();
+    table.validate_references().unwrap();
+    assert!(matches!(
+        source
+            .replace("COUNT_NODE(2)", "COUNT_NODE(1)")
+            .parse::<Tables>(),
+        Err(Error::ReferencedNumericDomain { source_id: 1, .. })
+    ));
+    let table: Tables = "DATA; #1=CONSTANT_CHECK((1,2,3), (1)); ENDSEC;"
+        .parse()
+        .unwrap();
+    table.validate_references().unwrap();
+}
+
+#[test]
+fn string_indices_count_unicode_characters_and_binary_indices_count_bits() {
+    for source in [
+        "DATA; #1=TEXT_CHECK((1),'aé中',3); ENDSEC;",
+        r#"DATA; #1=BIT_CHECK((1),"21",2); ENDSEC;"#,
+        "DATA; #1=NESTED_TEXT_CHECK((1),'aé中'); ENDSEC;",
+    ] {
+        let table: Tables = source.parse().unwrap();
+        table.validate_references().unwrap();
+        assert!(
+            source
+                .replace("((1),", "((1,2),")
+                .parse::<Tables>()
+                .is_err(),
+            "{source}"
+        );
+    }
+    for source in [
+        "DATA; #1=TEXT_CHECK((1,2),'aé中',4); ENDSEC;",
+        r#"DATA; #1=BIT_CHECK((1,2),"21",3); ENDSEC;"#,
+        "DATA; #1=NESTED_TEXT_CHECK((1,2),'a'); ENDSEC;",
+    ] {
+        let table: Tables = source.parse().unwrap();
+        table.validate_references().unwrap();
+    }
+}
+
+#[test]
+fn referenced_string_and_binary_observations_validate_atomically() {
+    let mut table: Tables =
+        "DATA; #1=TEXT_CHECK((1,2),#2,2); #3=BIT_CHECK((1,2),#4,3); ENDSEC;"
+            .parse()
+            .unwrap();
+    let before = table.clone();
+    let invalid = "DATA; #2=TEXT_TYPE('ab'); #4=BITS_TYPE(\"21\"); ENDSEC;";
+    assert!(matches!(
+        table.append_data_section(&invalid.parse().unwrap()),
+        Err(Error::ReferencedNumericDomain { source_id: 1, .. })
+    ));
+    assert_eq!(table, before);
+    let valid = "DATA; #2=TEXT_TYPE('a'); #4=BITS_TYPE(\"21\"); ENDSEC;";
+    table.append_data_section(&valid.parse().unwrap()).unwrap();
     table.validate_references().unwrap();
 }

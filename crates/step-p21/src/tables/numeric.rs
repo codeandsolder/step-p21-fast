@@ -246,6 +246,39 @@ pub struct NumericIndex {
     pub lower: &'static [NumericInstruction],
 }
 
+impl NumericIndex {
+    /// Constant subscripts select only one element during capture. Dynamic
+    /// programs instead defer the selection until their inputs are known.
+    pub(super) fn constant_offset(self) -> Option<Option<usize>> {
+        let [NumericInstruction::Constant(index)] = self.index else {
+            return None;
+        };
+        let [NumericInstruction::Constant(lower)] = self.lower else {
+            return None;
+        };
+        index_offset(*index, *lower).ok()
+    }
+}
+
+pub(super) fn index_offset(
+    index: NumericValue,
+    lower: NumericValue,
+) -> Result<Option<usize>> {
+    match (index, lower) {
+        (NumericValue::Indeterminate, _) | (_, NumericValue::Indeterminate) => {
+            Ok(None)
+        }
+        (NumericValue::Integer(index), NumericValue::Integer(lower)) => {
+            Ok(index
+                .checked_sub(lower)
+                .and_then(|offset| usize::try_from(offset).ok()))
+        }
+        _ => Err(Error::NumericEvaluation(
+            "aggregate index and lower bound require integers",
+        )),
+    }
+}
+
 impl NumericRead {
     pub(super) const fn indexed_tail(self) -> Option<(NumericIndex, Self)> {
         let Self::Indexed {

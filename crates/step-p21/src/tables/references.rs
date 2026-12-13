@@ -803,17 +803,11 @@ impl GraphLookup for GraphNumericContext<'_> {
         read: NumericRead,
     ) -> Result<CapturedRead> {
         match self.value(name)? {
-            GraphValue::Parameter(Parameter::List(values)) => {
-                values.get(offset).map_or(
-                    Ok(CapturedRead::Value(NumericValue::Indeterminate)),
-                    |value| CapturedRead::parameter(value, read),
-                )
+            GraphValue::Parameter(parameter) => {
+                CapturedRead::element(parameter, offset, read)
             }
-            GraphValue::Parameter(Parameter::NotProvided) => {
-                Ok(CapturedRead::Value(NumericValue::Indeterminate))
-            }
-            _ => Err(Error::NumericEvaluation(
-                "indexed value is not an ordered aggregate",
+            GraphValue::Entity(..) => Err(Error::NumericEvaluation(
+                "indexed value is not an indexable sequence",
             )),
         }
     }
