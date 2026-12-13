@@ -297,7 +297,7 @@ impl Value {
     fn append(self, program: &mut Vec<Instruction>) {
         match self {
             Self::Known(ExpressionValue::Number(value)) => {
-                program.push(Instruction::Constant(value))
+                program.push(Instruction::Constant(value));
             }
             Self::Known(ExpressionValue::Sequence(SequenceValue::Text(
                 value,
@@ -384,11 +384,10 @@ impl<'a, 'st> Compiler<'a, 'st> {
         scope: &Scope,
         name: &str,
     ) -> Result<Value, SemanticError> {
-        if let Some(value) = self.constant_value(scope, name)? {
-            Ok(value)
-        } else {
-            self.read(scope, None, name, NumericRead::Value)
-        }
+        self.constant_value(scope, name)?.map_or_else(
+            || self.read(scope, None, name, NumericRead::Value),
+            Ok,
+        )
     }
 
     fn constant_value(
