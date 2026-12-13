@@ -1,14 +1,17 @@
 //! Compile target-side graph observations from all entity domain programs.
 use crate::ir::{
-    BoundValue, DerivationProgram, Instruction, PathAttribute, Schema,
-    SimpleType, TypeRef,
+    AttributeIdentity, BoundValue, DerivationProgram, Instruction,
+    PathAttribute, Schema, SimpleType, TypeRef,
 };
 use proc_macro2::TokenStream;
 use quote::quote;
 use std::collections::{BTreeMap, BTreeSet};
-use step_p21::tables::NumericRead;
 
-type PathReads = BTreeSet<(Vec<PathAttribute>, NumericRead)>;
+type PathReads = BTreeSet<(
+    AttributeIdentity,
+    step_p21::tables::NumericRead,
+    Vec<Vec<PathAttribute>>,
+)>;
 
 pub(super) fn collect(
     schema: &Schema,
@@ -30,10 +33,10 @@ pub(super) fn collect(
         }
     }
     let mut result = BTreeMap::<String, TokenStream>::new();
-    for (attributes, read) in reads {
-        let entity = attributes[0].attribute.entity();
+    for (first, read, remaining) in reads {
+        let entity = first.entity();
         let (attribute, read) =
-            super::domain::path_tokens(&attributes, read, path);
+            super::domain::path_tokens(&first, read, &remaining, path);
         result.entry(entity.to_owned()).or_default().extend(
             quote!(#[holder(numeric_observation = (#attribute, #read))]),
         );
@@ -43,10 +46,16 @@ pub(super) fn collect(
 
 fn program_reads(program: &[Instruction], reads: &mut PathReads) {
     for instruction in program {
-        if let Instruction::ReadPath(attributes, read) = instruction {
-            // Every hop can be a forward reference to another record.
-            for index in 1..attributes.len() {
-                reads.insert((attributes[index..].to_vec(), *read));
+        if let Instruction::ReadPath(steps) = instruction {
+            // Each candidate of each hop may be the selected target.
+            for index in 1..steps.len() {
+                for candidate in &steps[index] {
+                    reads.insert((
+                        candidate.attribute.clone(),
+                        candidate.read,
+                        steps[index + 1..].to_vec(),
+                    ));
+                }
             }
         }
     }

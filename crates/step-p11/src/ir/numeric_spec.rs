@@ -18,7 +18,7 @@ use step_p21::tables::{
 pub enum Instruction {
     Constant(NumericValue),
     Read(AttributeIdentity, NumericRead),
-    ReadPath(Vec<PathAttribute>, NumericRead),
+    ReadPath(Vec<Vec<PathAttribute>>),
     Unary(NumericUnary),
     Binary(NumericOperator),
 }
@@ -35,6 +35,7 @@ pub enum AttributeIdentity {
 pub struct PathAttribute {
     pub attribute: AttributeIdentity,
     pub group: String,
+    pub read: NumericRead,
 }
 
 impl AttributeIdentity {
@@ -217,22 +218,6 @@ impl Value {
     }
 }
 
-enum NavigationOrigin {
-    Missing,
-    Ambiguous,
-    Unique(Scope, Origin),
-}
-
-impl NavigationOrigin {
-    fn unique(self) -> Option<(Scope, Origin)> {
-        if let Self::Unique(scope, origin) = self {
-            Some((scope, origin))
-        } else {
-            None
-        }
-    }
-}
-
 fn type_names(ty: &ast::Type) -> &[String] {
     match ty {
         ast::Type::Named(name) => std::slice::from_ref(name),
@@ -381,77 +366,83 @@ impl<'a, 'st> Compiler<'a, 'st> {
         Ok(entities)
     }
 
-    fn unique_origin(
+    fn navigation_origins(
         &self,
         scopes: &[Scope],
+        group: Option<&str>,
         name: &str,
-    ) -> Result<NavigationOrigin, SemanticError> {
-        let mut result = NavigationOrigin::Missing;
+    ) -> Result<Vec<(Scope, Origin)>, SemanticError> {
+        let mut candidates = HashSet::new();
         for scope in scopes {
+            if let Some(group) = group {
+                if let Some(scope) = self.namespace.related_group(scope, group)
+                {
+                    candidates.insert(scope);
+                }
+            } else {
+                candidates.extend(self.namespace.hierarchical_entities(scope)?);
+            }
+        }
+        let mut result = Vec::new();
+        for scope in candidates {
             let Some((_, entity)) = scope.last() else {
                 continue;
             };
             let Some(schema) = scope.popped() else {
                 continue;
             };
-            let Some(visible) =
+            if let Some(visible) =
                 self.namespace.attribute_layouts(&schema)?.get(entity)
-            else {
-                continue;
-            };
-            let Some(origin) = visible.origin(name) else {
-                if visible.contains(name) {
-                    return Ok(NavigationOrigin::Ambiguous);
-                }
-                continue;
-            };
-            if let NavigationOrigin::Unique(previous_scope, previous) = &result
             {
-                // Slots are schema-local. Equal spellings in different
-                // schemas do not identify a common attribute.
-                if *previous != origin
-                    || Some(schema) != previous_scope.popped()
-                {
-                    return Ok(NavigationOrigin::Ambiguous);
-                }
-            } else {
-                result = NavigationOrigin::Unique(scope.clone(), origin);
+                result.extend(
+                    visible
+                        .declared_origins(name)
+                        .map(|origin| (scope.clone(), origin.clone())),
+                );
             }
         }
         Ok(result)
     }
 
-    fn navigation_origin(
+    fn path_candidate(
         &self,
-        scopes: &[Scope],
-        group: Option<&str>,
-        name: &str,
-    ) -> Result<Option<(Scope, Origin)>, SemanticError> {
-        if let Some(group) = group {
-            for scope in scopes
-                .iter()
-                .filter_map(|scope| self.namespace.related_group(scope, group))
-            {
-                if let Some(origin) =
-                    self.namespace.declared_attribute_origin(&scope, name)?
-                {
-                    return Ok(Some((scope, origin)));
-                }
-            }
+        owner: &Scope,
+        origin: Origin,
+        read: NumericRead,
+        terminal: bool,
+        next: &mut HashSet<Scope>,
+    ) -> Result<Option<PathAttribute>, SemanticError> {
+        let Some((decl_scope, ty)) =
+            self.namespace.attribute_type(owner, &origin)?
+        else {
             return Ok(None);
-        }
-        let direct = self.unique_origin(scopes, name)?;
-        if matches!(direct, NavigationOrigin::Missing) {
-            // An attribute declared on a possible supertype or subtype
-            // is a valid observation when present.
-            let mut candidates = Vec::new();
-            for scope in scopes {
-                candidates.extend(self.namespace.hierarchical_entities(scope)?);
+        };
+        let Some(attribute) = AttributeIdentity::from_origin(origin) else {
+            return Ok(None);
+        };
+        let Some((_, group)) = owner.last() else {
+            return Ok(None);
+        };
+        let read = if terminal {
+            if read == NumericRead::Value
+                && matches!(
+                    self.simple_type(&decl_scope, ty)?,
+                    Some(ast::SimpleType::Real { .. })
+                )
+            {
+                NumericRead::RealValue
+            } else {
+                read
             }
-            Ok(self.unique_origin(&candidates, name)?.unique())
         } else {
-            Ok(direct.unique())
-        }
+            next.extend(self.entity_scopes(&decl_scope, ty)?);
+            read
+        };
+        Ok(Some(PathAttribute {
+            attribute,
+            group: group.to_owned(),
+            read,
+        }))
     }
 
     fn attribute(
@@ -496,49 +487,43 @@ impl<'a, 'st> Compiler<'a, 'st> {
         &self,
         scope: &Scope,
         steps: &[(Option<&str>, &str)],
-        mut read: NumericRead,
+        read: NumericRead,
     ) -> Result<Value, SemanticError> {
         let mut scopes = vec![scope.clone()];
         let mut path = Vec::with_capacity(steps.len());
         for (index, (group, name)) in steps.iter().enumerate() {
-            let origin = if index == 0 {
+            let origins = if index == 0 {
                 self.namespace
                     .attribute_origin(scope, *group, name)?
                     .map(|origin| (scope.clone(), origin))
+                    .into_iter()
+                    .collect()
             } else {
-                self.navigation_origin(&scopes, *group, name)?
+                self.navigation_origins(&scopes, *group, name)?
             };
-            let Some((owner, origin)) = origin else {
-                return Ok(Value::Unsupported);
-            };
-            let Some((decl_scope, ty)) =
-                self.namespace.attribute_type(&owner, &origin)?
-            else {
-                return Ok(Value::Unsupported);
-            };
-            let Some(attribute) = AttributeIdentity::from_origin(origin) else {
-                return Ok(Value::Unsupported);
-            };
-            let group = group
-                .map_or_else(|| attribute.entity().to_owned(), str::to_owned);
-            path.push(PathAttribute { attribute, group });
-            if index + 1 == steps.len() {
-                if read == NumericRead::Value
-                    && matches!(
-                        self.simple_type(&decl_scope, ty)?,
-                        Some(ast::SimpleType::Real { .. })
-                    )
+            let terminal = index + 1 == steps.len();
+            let mut next = HashSet::new();
+            let mut candidates = Vec::new();
+            for (owner, origin) in origins {
+                if let Some(candidate) = self
+                    .path_candidate(&owner, origin, read, terminal, &mut next)?
                 {
-                    read = NumericRead::RealValue;
-                }
-            } else {
-                scopes = self.entity_scopes(&decl_scope, ty)?;
-                if scopes.is_empty() {
+                    candidates.push(candidate);
+                } else {
+                    // Inverse or otherwise unsupported alternatives must
+                    // not disappear from ambiguity detection.
                     return Ok(Value::Unsupported);
                 }
             }
+            if candidates.is_empty() || (!terminal && next.is_empty()) {
+                return Ok(Value::Unsupported);
+            }
+            candidates.sort_unstable();
+            candidates.dedup();
+            path.push(candidates);
+            scopes = next.into_iter().collect();
         }
-        Ok(Value::Program(vec![Instruction::ReadPath(path, read)]))
+        Ok(Value::Program(vec![Instruction::ReadPath(path)]))
     }
 
     fn compile(

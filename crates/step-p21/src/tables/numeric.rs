@@ -213,18 +213,21 @@ pub enum NumericRead {
     SizeOf,
     Length,
     BitLength,
-    Path {
-        steps: &'static [NumericPathStep],
-        terminal: &'static Self,
-    },
+    Path { steps: &'static [NumericPathStep] },
 }
 
 /// A qualified graph observation names both the logical attribute and the
 /// actual partial entity that must be present in the selected instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NumericPathStep {
+    pub candidates: &'static [NumericPathCandidate],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NumericPathCandidate {
     pub attribute: NumericAttribute,
     pub group: &'static str,
+    pub read: NumericRead,
 }
 
 impl NumericRead {
