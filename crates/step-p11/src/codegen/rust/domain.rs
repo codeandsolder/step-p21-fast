@@ -118,7 +118,8 @@ pub(super) fn path_tokens(
             let candidates = alternatives.iter().map(|candidate| {
                 let attribute = attribute_tokens(&candidate.attribute, path);
                 let group = candidate.group.to_ascii_uppercase();
-                let read = format_ident!("{:?}", candidate.read);
+                let observation = candidate.read;
+                let read = format_ident!("{observation:?}");
                 quote!(#path::tables::NumericPathCandidate { attribute: #attribute, group: #group, read: #kind::#read })
             });
             quote!(#path::tables::NumericPathStep { candidates: &[#(#candidates),*] })
