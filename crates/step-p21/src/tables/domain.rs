@@ -436,6 +436,24 @@ impl Domain {
         })
     }
 
+    fn reference_key<'a>(
+        self,
+        name: &'a Name,
+        key: bool,
+        context: Option<&dyn NumericContext>,
+    ) -> Option<ValueKey<'a>> {
+        if let Some(context) = context {
+            context.reference(self, name);
+        }
+        key.then(|| {
+            if self.indirect_reference() {
+                ValueKey::Indirect(Cow::Borrowed(name))
+            } else {
+                ValueKey::Reference(Cow::Borrowed(name))
+            }
+        })
+    }
+
     fn check<'a>(
         self,
         value: &'a Parameter,
@@ -443,16 +461,7 @@ impl Domain {
         context: Option<&dyn NumericContext>,
     ) -> Result<Option<ValueKey<'a>>> {
         if let Parameter::Ref(name) = value {
-            if let Some(context) = context {
-                context.reference(self, name);
-            }
-            return Ok(key.then(|| {
-                if self.indirect_reference() {
-                    ValueKey::Indirect(Cow::Borrowed(name))
-                } else {
-                    ValueKey::Reference(Cow::Borrowed(name))
-                }
-            }));
+            return Ok(self.reference_key(name, key, context));
         }
         match self {
             Self::Scalar(scalar) => {

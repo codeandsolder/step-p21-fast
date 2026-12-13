@@ -183,7 +183,7 @@ impl Interner {
                     frames.push(Frame::Visit(*key));
                 }
                 Frame::Visit(key) => {
-                    results.push(Some(self.intern(Node::Leaf(key))))
+                    results.push(Some(self.intern(Node::Leaf(key))));
                 }
                 Frame::Typed(name) => {
                     let child = pop_key(&mut results)?;
