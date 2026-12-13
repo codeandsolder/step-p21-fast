@@ -129,6 +129,7 @@ pub use references::{
     ReferenceCollector, ReferenceIndex, ReferenceTarget, ReferenceType,
 };
 mod numeric;
+mod numeric_inputs;
 pub use numeric::{
     NumericAttribute, NumericDerivation, NumericInstruction, NumericOperator,
     NumericProgram, NumericRead, NumericUnary, NumericValue,

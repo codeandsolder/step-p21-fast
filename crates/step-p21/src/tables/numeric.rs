@@ -226,6 +226,9 @@ impl NumericRead {
         {
             parameter = inner;
         }
+        if let Parameter::Ref(name) = parameter {
+            return Err(Error::PendingNumericReference(name.clone()));
+        }
         let count = match (self, parameter) {
             (_, Parameter::NotProvided) => {
                 return Ok(NumericValue::Indeterminate);
@@ -274,7 +277,7 @@ pub enum NumericAttribute {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NumericProgram {
     Code(&'static [NumericInstruction]),
     Unsupported(&'static str),
@@ -299,6 +302,21 @@ pub enum NumericInstruction {
 }
 
 pub(super) trait NumericContext {
+    fn capture_read(
+        &self,
+        attribute: NumericAttribute,
+        read: NumericRead,
+    ) -> super::numeric_inputs::CapturedRead {
+        super::numeric_inputs::CapturedRead::from_result(
+            self.read(attribute, read),
+            read,
+        )
+    }
+
+    fn defer_numeric(&self, _check: super::domain::NumericCheck) -> bool {
+        false
+    }
+
     fn reference(&self, _domain: super::Domain, _name: &crate::ast::Name) {}
 
     fn unique_values(
@@ -348,6 +366,31 @@ pub(super) fn evaluate(
         return Err(invalid());
     }
     stack.pop().ok_or_else(invalid)
+}
+
+/// Evaluate all maximal derivations of one logical attribute and require
+/// agreement. Used by both live entity and deferred graph contexts.
+pub(super) fn evaluate_derivations(
+    attribute: NumericAttribute,
+    programs: &[NumericProgram],
+    context: &dyn NumericContext,
+) -> Result<NumericValue> {
+    let mut value: Option<NumericValue> = None;
+    for program in programs {
+        let next = match *program {
+            NumericProgram::Code(code) => evaluate(code, Some(context))?,
+            NumericProgram::Unsupported(expression) => {
+                return Err(Error::UnsupportedDerivation(expression));
+            }
+        };
+        value = Some(match value {
+            Some(previous) => previous
+                .reconcile(next)
+                .ok_or(Error::AmbiguousDerivedAttribute(attribute))?,
+            None => next,
+        });
+    }
+    value.ok_or(Error::NumericEvaluation("missing derived declaration"))
 }
 
 /// Convert a finite, exactly integral binary64 value without rounding or

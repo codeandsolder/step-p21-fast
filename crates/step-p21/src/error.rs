@@ -58,6 +58,19 @@ pub enum Error {
         target: u64,
     },
 
+    #[error("Numeric expression awaits referenced value {0:?}")]
+    PendingNumericReference(crate::ast::Name),
+
+    #[error(
+        "Numeric specification from #{source_id} at {slot:?} failed: {source}"
+    )]
+    ReferencedNumericDomain {
+        source_id: u64,
+        slot: Option<crate::tables::AttributeSlot>,
+        #[source]
+        source: Box<Self>,
+    },
+
     #[error(
         "Captured numeric input {attribute:?} ({read:?}) is unavailable: {reason}"
     )]
