@@ -1,5 +1,13 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Index SELECT-valued ordered aggregates and sequences according to the
+  actual selected wire declaration, including nested choices, aliases,
+  referenced alternatives and subsequent entity navigation.
+
+- Capture only the selected observation for constant aggregate indices and
+  avoid per-character or per-bit observation allocation for STRING and BINARY
+  element length queries, including referenced sequences.
+
 - Evaluate indexed LIST and ARRAY observations in numeric expressions,
   including nested aggregates, referenced values and selected entity paths.
   Preserve lexical index scope and the owning instance’s ARRAY bounds.

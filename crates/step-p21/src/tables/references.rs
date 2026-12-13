@@ -796,6 +796,47 @@ impl GraphLookup for GraphNumericContext<'_> {
         }
     }
 
+    fn select_type(
+        &self,
+        name: &Name,
+        read: NumericRead,
+    ) -> Result<CapturedRead> {
+        let Name::Entity(id) = name else {
+            return Err(Error::PendingNumericReference(name.clone()));
+        };
+        let target = self
+            .index
+            .targets
+            .get(id)
+            .or_else(|| self.existing.targets.get(id))
+            .ok_or_else(|| Error::PendingNumericReference(name.clone()))?;
+        let ReferenceTarget::Defined(keyword) = target else {
+            return Err(Error::NumericEvaluation(
+                "selected type cannot be indexed",
+            ));
+        };
+        let next = read.select_type(keyword)?;
+        // The selected declaration determines the index rules, but the
+        // actual element can still be fetched directly from the record.
+        if next.indexed_tail().is_some() {
+            return Ok(CapturedRead::selected(
+                next,
+                CapturedRead::Reference(name.clone(), next),
+            ));
+        }
+
+        let value = self
+            .index
+            .values
+            .get(id)
+            .or_else(|| self.existing.values.get(id))
+            .ok_or(Error::MissingDefinedValue(*id))?;
+        Ok(CapturedRead::selected(
+            next,
+            CapturedRead::parameter(&value.parameter, next)?,
+        ))
+    }
+
     fn index(
         &self,
         name: &Name,
@@ -803,17 +844,11 @@ impl GraphLookup for GraphNumericContext<'_> {
         read: NumericRead,
     ) -> Result<CapturedRead> {
         match self.value(name)? {
-            GraphValue::Parameter(Parameter::List(values)) => {
-                values.get(offset).map_or(
-                    Ok(CapturedRead::Value(NumericValue::Indeterminate)),
-                    |value| CapturedRead::parameter(value, read),
-                )
+            GraphValue::Parameter(parameter) => {
+                CapturedRead::element(parameter, offset, read)
             }
-            GraphValue::Parameter(Parameter::NotProvided) => {
-                Ok(CapturedRead::Value(NumericValue::Indeterminate))
-            }
-            _ => Err(Error::NumericEvaluation(
-                "indexed value is not an ordered aggregate",
+            GraphValue::Entity(..) => Err(Error::NumericEvaluation(
+                "indexed value is not an indexable sequence",
             )),
         }
     }
@@ -858,8 +893,7 @@ impl GraphNumericContext<'_> {
             if selected.is_some_and(
                 |previous: &super::numeric::NumericPathCandidate| {
                     previous.attribute != candidate.attribute
-                        || previous.read != candidate.read
-                        || previous.indices != candidate.indices
+                        || previous.access != candidate.access
                 },
             ) {
                 // Two distinct actual attributes bear the requested name.
@@ -872,17 +906,7 @@ impl GraphNumericContext<'_> {
         let Some(candidate) = selected else {
             return Ok(ResolvedReference::Value(NumericValue::Indeterminate));
         };
-        let read = if !candidate.indices.is_empty() {
-            NumericRead::Indexed {
-                indices: candidate.indices,
-                terminal: &candidate.read,
-                steps: tail,
-            }
-        } else if tail.is_empty() {
-            candidate.read
-        } else {
-            NumericRead::Path { steps: tail }
-        };
+        let read = candidate.access.read(tail);
         Ok(ResolvedReference::Read(ReadAddress {
             entity: Some(id),
             scope: Some(id),
