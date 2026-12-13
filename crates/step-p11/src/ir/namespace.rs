@@ -5,7 +5,10 @@ use super::{
 };
 use crate::ast::{self, SyntaxTree};
 
-use std::{collections::HashMap, sync::OnceLock};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::OnceLock,
+};
 
 /// Named AST portion of corresponding [Path]
 #[derive(Debug, Clone, Copy)] // Copy since this is actually immutable reference
@@ -33,6 +36,37 @@ struct SchemaContext<'st> {
     schema: &'st ast::Schema,
     constants: HashMap<&'st str, &'st ast::Constant>,
     attributes: OnceLock<Result<HashMap<String, Visible>, SemanticError>>,
+    entity_components: OnceLock<HashMap<&'st str, usize>>,
+}
+
+fn entity_components(schema: &ast::Schema) -> HashMap<&str, usize> {
+    let mut edges = HashMap::<&str, Vec<&str>>::new();
+    for entity in &schema.entities {
+        let name = entity.name.as_str();
+        edges.entry(name).or_default();
+        if let Some(subtype) = &entity.subtype_of {
+            for parent in &subtype.entity_references {
+                edges.entry(name).or_default().push(parent);
+                edges.entry(parent).or_default().push(name);
+            }
+        }
+    }
+    let mut components = HashMap::with_capacity(edges.len());
+    let mut seen = HashSet::new();
+    for &root in edges.keys() {
+        if seen.contains(root) {
+            continue;
+        }
+        let component = components.len();
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            if seen.insert(node) {
+                components.insert(node, component);
+                pending.extend(edges.get(node).into_iter().flatten().copied());
+            }
+        }
+    }
+    components
 }
 
 impl<'st> Namespace<'st> {
@@ -96,6 +130,7 @@ impl<'st> Namespace<'st> {
                     schema,
                     constants: schema_constants,
                     attributes: OnceLock::new(),
+                    entity_components: OnceLock::new(),
                 },
             );
             slot.insert(current_names);
@@ -156,6 +191,49 @@ impl<'st> Namespace<'st> {
             return Ok(None);
         }
         Ok(Some((parent, *constant)))
+    }
+
+    /// Entity declarations in the same undirected inheritance component.
+    /// Construct the index lazily: ordinary attribute reads never need it.
+    fn related_component(
+        &self,
+        scope: &Scope,
+    ) -> Option<(Scope, &HashMap<&'st str, usize>, usize)> {
+        let (ScopeType::Entity, name) = scope.last()? else {
+            return None;
+        };
+        let schema = scope.popped()?;
+        let context = self.schemas.get(&schema)?;
+        let components = context
+            .entity_components
+            .get_or_init(|| entity_components(context.schema));
+        Some((schema, components, *components.get(name)?))
+    }
+
+    pub(super) fn related_group(
+        &self,
+        scope: &Scope,
+        group: &str,
+    ) -> Option<Scope> {
+        let (schema, components, component) = self.related_component(scope)?;
+        (components.get(group) == Some(&component))
+            .then(|| schema.entity(group))
+    }
+
+    pub(super) fn related_entities(&self, scope: &Scope) -> Vec<Scope> {
+        let Some((schema, components, component)) =
+            self.related_component(scope)
+        else {
+            return Vec::new();
+        };
+        let mut names: Vec<_> = components
+            .iter()
+            .filter_map(|(&name, &candidate)| {
+                (candidate == component).then_some(name)
+            })
+            .collect();
+        names.sort_unstable();
+        names.into_iter().map(|name| schema.entity(name)).collect()
     }
 
     pub(super) fn attribute_origin(

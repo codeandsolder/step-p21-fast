@@ -98,20 +98,22 @@ fn instruction_tokens(
 }
 
 pub(super) fn path_tokens(
-    attributes: &[crate::ir::AttributeIdentity],
+    attributes: &[crate::ir::PathAttribute],
     read: step_p21::tables::NumericRead,
     path: &syn::Path,
 ) -> (TokenStream, TokenStream) {
-    let attribute = attribute_tokens(&attributes[0], path);
+    let attribute = attribute_tokens(&attributes[0].attribute, path);
     let kind = quote!(#path::tables::NumericRead);
     let terminal = format_ident!("{read:?}");
     let read = if attributes.len() == 1 {
         quote!(#kind::#terminal)
     } else {
-        let tail = attributes[1..]
-            .iter()
-            .map(|attribute| attribute_tokens(attribute, path));
-        quote!(#kind::Path { attributes: &[#(#tail),*], terminal: &#kind::#terminal })
+        let tail = attributes[1..].iter().map(|step| {
+            let attribute = attribute_tokens(&step.attribute, path);
+            let group = step.group.to_ascii_uppercase();
+            quote!(#path::tables::NumericPathStep { attribute: #attribute, group: #group })
+        });
+        quote!(#kind::Path { steps: &[#(#tail),*], terminal: &#kind::#terminal })
     };
     (attribute, read)
 }

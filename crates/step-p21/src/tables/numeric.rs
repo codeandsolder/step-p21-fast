@@ -214,9 +214,17 @@ pub enum NumericRead {
     Length,
     BitLength,
     Path {
-        attributes: &'static [NumericAttribute],
+        steps: &'static [NumericPathStep],
         terminal: &'static Self,
     },
+}
+
+/// A qualified graph observation names both the logical attribute and the
+/// actual partial entity that must be present in the selected instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NumericPathStep {
+    pub attribute: NumericAttribute,
+    pub group: &'static str,
 }
 
 impl NumericRead {
@@ -234,7 +242,7 @@ impl NumericRead {
             return Err(Error::PendingNumericReference(name.clone()));
         }
         let count = match (self, parameter) {
-            (_, Parameter::NotProvided) => {
+            (_, Parameter::NotProvided) | (Self::Path { .. }, _) => {
                 return Ok(NumericValue::Indeterminate);
             }
             (Self::Value | Self::IntegerValue, Parameter::Integer(value)) => {
