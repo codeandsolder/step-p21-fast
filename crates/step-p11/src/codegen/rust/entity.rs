@@ -308,6 +308,7 @@ impl Entity {
         supports_eq: bool,
         any_eq: bool,
         step_p21_path: &syn::Path,
+        observations: Option<&TokenStream>,
     ) {
         let eq = supports_eq.then(|| quote! { #[derive(Eq)] #[holder(eq)] });
         let name = self.name_ident();
@@ -388,6 +389,7 @@ impl Entity {
             #(#derived_slots)*
             #(#derivations)*
             #(#restrictions)*
+            #observations
             #[holder(name = #wire_name)]
             #[holder(generate_deserialize)]
             pub struct #name {

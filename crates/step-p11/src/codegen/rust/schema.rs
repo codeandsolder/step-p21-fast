@@ -54,12 +54,14 @@ impl Schema {
                 &step_p21_path,
             );
         }
+        let observations = super::observations::collect(self, &step_p21_path);
         for entity in entities {
             entity.emit(
                 &mut declarations,
                 equality.supports(Declaration::Entity(&entity.name)),
                 equality.supports(Declaration::Any(&entity.name)),
                 &step_p21_path,
+                observations.get(&entity.name),
             );
         }
         let type_decls = self.types.iter().filter(|e| {

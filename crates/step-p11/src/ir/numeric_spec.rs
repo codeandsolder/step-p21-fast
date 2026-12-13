@@ -18,11 +18,12 @@ use step_p21::tables::{
 pub enum Instruction {
     Constant(NumericValue),
     Read(AttributeIdentity, NumericRead),
+    ReadPath(Vec<AttributeIdentity>, NumericRead),
     Unary(NumericUnary),
     Binary(NumericOperator),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum AttributeIdentity {
     Explicit(AttributeSlot),
     Derived { entity: String, name: String },
@@ -311,32 +312,109 @@ impl<'a, 'st> Compiler<'a, 'st> {
         Ok(Value::Program(vec![Instruction::Read(attribute, read)]))
     }
 
+    fn entity_scope(
+        &self,
+        mut scope: Scope,
+        mut ty: &'st ast::Type,
+    ) -> Result<Option<Scope>, SemanticError> {
+        let mut visited = HashSet::new();
+        while let ast::Type::Named(name) = ty {
+            let (path, index) = self.namespace.resolve(&scope, name)?;
+            if !visited.insert(index) {
+                return Err(SemanticError::CyclicTypeAlias(path));
+            }
+            match self.namespace.at(index)?.1 {
+                Named::Entity(_) => {
+                    return Ok(Some(path.scope.entity(&path.name)));
+                }
+                Named::Type(declaration) => {
+                    scope = path.scope;
+                    ty = &declaration.underlying_type;
+                }
+                _ => return Ok(None),
+            }
+        }
+        Ok(None)
+    }
+
     fn attribute(
         &self,
         scope: &Scope,
         expr: &Expression,
         read: NumericRead,
     ) -> Result<Value, SemanticError> {
-        match expr {
-            Expression::QualifiableFactor {
-                factor: QualifiableFactor::Reference(name),
-                qualifiers,
-            } if qualifiers.is_empty() => self.read(scope, None, name, read),
-            Expression::QualifiableFactor {
-                factor:
-                    QualifiableFactor::BuiltInConstant(BuiltInConstant::Self_),
-                qualifiers,
-            } => match qualifiers.as_slice() {
-                [Qualifier::Attribute(name)] => {
-                    self.read(scope, None, name, read)
-                }
-                [Qualifier::Group(group), Qualifier::Attribute(name)] => {
-                    self.read(scope, Some(group), name, read)
-                }
-                _ => Ok(Value::Unsupported),
-            },
-            _ => Ok(Value::Unsupported),
+        let Expression::QualifiableFactor { factor, qualifiers } = expr else {
+            return Ok(Value::Unsupported);
+        };
+        let mut steps = Vec::new();
+        match factor {
+            QualifiableFactor::Reference(name) => {
+                steps.push((None, name.as_str()))
+            }
+            QualifiableFactor::BuiltInConstant(BuiltInConstant::Self_) => {}
+            _ => return Ok(Value::Unsupported),
         }
+        let mut group = None;
+        for qualifier in qualifiers {
+            match qualifier {
+                Qualifier::Group(name) if group.is_none() => {
+                    group = Some(name.as_str())
+                }
+                Qualifier::Attribute(name) => {
+                    steps.push((group.take(), name.as_str()))
+                }
+                _ => return Ok(Value::Unsupported),
+            }
+        }
+        if group.is_some() || steps.is_empty() {
+            return Ok(Value::Unsupported);
+        }
+        if let [(group, name)] = steps.as_slice() {
+            return self.read(scope, *group, name, read);
+        }
+        self.attribute_path(scope, &steps, read)
+    }
+
+    fn attribute_path(
+        &self,
+        scope: &Scope,
+        steps: &[(Option<&str>, &str)],
+        mut read: NumericRead,
+    ) -> Result<Value, SemanticError> {
+        let mut scope = scope.clone();
+        let mut path = Vec::with_capacity(steps.len());
+        for (index, (group, name)) in steps.iter().enumerate() {
+            let Some(origin) =
+                self.namespace.attribute_origin(&scope, *group, name)?
+            else {
+                return Ok(Value::Unsupported);
+            };
+            let Some((decl_scope, ty)) =
+                self.namespace.attribute_type(&scope, &origin)?
+            else {
+                return Ok(Value::Unsupported);
+            };
+            let Some(attribute) = AttributeIdentity::from_origin(origin) else {
+                return Ok(Value::Unsupported);
+            };
+            path.push(attribute);
+            if index + 1 == steps.len() {
+                if read == NumericRead::Value
+                    && matches!(
+                        self.simple_type(&decl_scope, ty)?,
+                        Some(ast::SimpleType::Real { .. })
+                    )
+                {
+                    read = NumericRead::RealValue;
+                }
+            } else {
+                let Some(next) = self.entity_scope(decl_scope, ty)? else {
+                    return Ok(Value::Unsupported);
+                };
+                scope = next;
+            }
+        }
+        Ok(Value::Program(vec![Instruction::ReadPath(path, read)]))
     }
 
     fn compile(

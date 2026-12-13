@@ -213,6 +213,10 @@ pub enum NumericRead {
     SizeOf,
     Length,
     BitLength,
+    Path {
+        attributes: &'static [NumericAttribute],
+        terminal: &'static Self,
+    },
 }
 
 impl NumericRead {

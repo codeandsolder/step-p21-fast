@@ -82,6 +82,10 @@ fn instruction_tokens(
             let read = format_ident!("{read:?}");
             quote!(#token::Read(#attribute, #path::tables::NumericRead::#read))
         }
+        Instruction::ReadPath(attributes, read) => {
+            let (attribute, read) = path_tokens(attributes, *read, path);
+            quote!(#token::Read(#attribute, #read))
+        }
         Instruction::Unary(operator) => {
             let operator = format_ident!("{operator:?}");
             quote!(#token::Unary(#path::tables::NumericUnary::#operator))
@@ -91,6 +95,25 @@ fn instruction_tokens(
             quote!(#token::Binary(#path::tables::NumericOperator::#operator))
         }
     }
+}
+
+pub(super) fn path_tokens(
+    attributes: &[crate::ir::AttributeIdentity],
+    read: step_p21::tables::NumericRead,
+    path: &syn::Path,
+) -> (TokenStream, TokenStream) {
+    let attribute = attribute_tokens(&attributes[0], path);
+    let kind = quote!(#path::tables::NumericRead);
+    let terminal = format_ident!("{read:?}");
+    let read = if attributes.len() == 1 {
+        quote!(#kind::#terminal)
+    } else {
+        let tail = attributes[1..]
+            .iter()
+            .map(|attribute| attribute_tokens(attribute, path));
+        quote!(#kind::Path { attributes: &[#(#tail),*], terminal: &#kind::#terminal })
+    };
+    (attribute, read)
 }
 
 fn attribute_tokens(

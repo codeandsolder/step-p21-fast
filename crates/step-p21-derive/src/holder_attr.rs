@@ -37,6 +37,7 @@ pub struct HolderAttr {
     pub total_over: Vec<syn::Expr>,
     pub derived_slots: Vec<syn::Expr>,
     pub numeric_derivations: Vec<syn::Expr>,
+    pub numeric_observations: Vec<syn::Expr>,
     pub attribute_restrictions: Vec<syn::Expr>,
     pub domain: Option<syn::Expr>,
     pub mapping: FieldMapping,
@@ -86,6 +87,9 @@ impl HolderAttr {
                             "duplicate subtype constraint",
                         ));
                     }
+                }
+                Attr::NumericObservation(expr) => {
+                    result.numeric_observations.push(expr)
                 }
                 Attr::TotalOver(expr) => result.total_over.push(expr),
                 Attr::DerivedSlot(expr) => result.derived_slots.push(expr),
@@ -139,6 +143,7 @@ enum Attr {
     TotalOver(syn::Expr),
     DerivedSlot(syn::Expr),
     NumericDerivation(syn::Expr),
+    NumericObservation(syn::Expr),
     AttributeRestriction(syn::Expr),
     Domain(syn::Expr),
     Supertype,
@@ -194,6 +199,10 @@ impl syn::parse::Parse for Attr {
             "attribute_restriction" => {
                 let _: syn::Token![=] = input.parse()?;
                 Ok(Self::AttributeRestriction(input.parse()?))
+            }
+            "numeric_observation" => {
+                let _: syn::Token![=] = input.parse()?;
+                Ok(Self::NumericObservation(input.parse()?))
             }
             "numeric_derivation" => {
                 let _: syn::Token![=] = input.parse()?;
