@@ -1,5 +1,9 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Evaluate numeric derivations with an explicit work stack and cache values
+  by logical attribute observation and entity identity. Deeply shared graph
+  dependencies no longer consume the Rust call stack or expand exponentially.
+
 - Compile numeric attribute paths through entity references, retaining only
   schema-selected target observations and effective derivation dependencies.
   Resolve multi-hop paths across sections and detect recursive derivation cycles.

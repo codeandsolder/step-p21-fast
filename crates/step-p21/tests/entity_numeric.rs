@@ -1,4 +1,5 @@
 //! Graph observations traverse statically resolved entity attributes.
+use std::fmt::Write as _;
 use step_p21::{
     error::Error,
     tables::{EntityTable, TableInit},
@@ -65,6 +66,20 @@ SCHEMA entity_numeric;
     ENTITY finite_path;
         items : LIST [0:target.link.link.n] OF INTEGER;
         target : node;
+    END_ENTITY;
+    ENTITY chain_node;
+        n : INTEGER;
+        link : OPTIONAL chain_node;
+    DERIVE
+        total : INTEGER := n + (link.total + link.total) DIV 2;
+    END_ENTITY;
+    ENTITY chain_end SUBTYPE OF (chain_node);
+    DERIVE
+        SELF\chain_node.total : INTEGER := n;
+    END_ENTITY;
+    ENTITY chain_check;
+        text : STRING(target.total) FIXED;
+        target : chain_node;
     END_ENTITY;
     ENTITY recursive_check;
         items : LIST [0:target.total] OF INTEGER;
@@ -161,4 +176,36 @@ fn scalar_reference_layouts_support_mutual_and_inherited_recursion() {
         EntityTable::<LeafHolder>::get_owned(&table, 6).unwrap().n,
         8
     );
+}
+
+#[test]
+fn deeply_shared_derived_dependencies_are_evaluated_without_recursion() {
+    // Each derivation reads the next value twice. Naive recursive evaluation
+    // either expands exponentially or runs out of call stack.
+    const DEPTH: usize = 16_384;
+    let mut source = format!("DATA; #{DEPTH}=CHAIN_END(1,$);");
+    for id in (1..DEPTH).rev() {
+        write!(source, "#{id}=CHAIN_NODE(1,#{});", id + 1).unwrap();
+    }
+    source.push_str("ENDSEC;");
+    let mut table: Tables = source.parse().unwrap();
+    table.validate_references().unwrap();
+    let invalid = format!(
+        "DATA; #{}=CHAIN_CHECK('{}',#1); ENDSEC;",
+        DEPTH + 1,
+        "x".repeat(DEPTH - 1)
+    );
+    assert!(matches!(
+        table.append_data_section(&invalid.parse().unwrap()),
+        Err(Error::ReferencedNumericDomain { .. })
+    ));
+    assert!(table.chain_check_holders().is_empty());
+    let valid = format!(
+        "DATA; #{}=CHAIN_CHECK('{}',#1); ENDSEC;",
+        DEPTH + 1,
+        "x".repeat(DEPTH)
+    );
+    table.append_data_section(&valid.parse().unwrap()).unwrap();
+    table.validate_references().unwrap();
+    assert_eq!(table.chain_check_holders().len(), 1);
 }

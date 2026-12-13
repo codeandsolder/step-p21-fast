@@ -96,6 +96,9 @@ impl Evaluation {
             attribute,
             read,
         };
+        if let Some(value) = self.values.get(&address) {
+            return Ok(*value);
+        }
         let mut execution = Execution {
             cache: self,
             local,

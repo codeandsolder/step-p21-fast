@@ -344,7 +344,7 @@ pub(super) trait NumericContext {
     ) -> Result<NumericValue>;
 }
 
-pub(super) fn invalid_program() -> Error {
+pub(super) const fn invalid_program() -> Error {
     Error::NumericEvaluation("invalid expression program")
 }
 
@@ -370,7 +370,9 @@ pub(super) fn apply_value_instruction(
         NumericInstruction::Unary(operator) if stack.len() > base => {
             stack.pop().ok_or_else(invalid_program)?.unary(operator)?
         }
-        NumericInstruction::Binary(operator) if stack.len() - base >= 2 => {
+        NumericInstruction::Binary(operator)
+            if stack.len().saturating_sub(base) >= 2 =>
+        {
             let rhs = stack.pop().ok_or_else(invalid_program)?;
             stack
                 .pop()
