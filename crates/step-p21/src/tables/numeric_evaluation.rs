@@ -318,6 +318,14 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
             });
             return Ok(());
         }
+        self.finish_observation(address, input)
+    }
+
+    fn finish_observation(
+        &mut self,
+        address: ReadAddress,
+        input: CapturedRead,
+    ) -> Result<()> {
         match input {
             CapturedRead::Value(value) => self.stack.push(value),
             CapturedRead::Reference(name, read) => {

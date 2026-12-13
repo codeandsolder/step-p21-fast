@@ -212,10 +212,10 @@ impl CapturedRead {
     ) -> Result<Self> {
         match self {
             Self::Sequence { length, kind } => {
-                match super::numeric::range_length(begin, end, length)? {
-                    Some(length) => Self::sequence(length, kind, read),
-                    None => Ok(Self::indeterminate()),
-                }
+                super::numeric::range_length(begin, end, length)?.map_or_else(
+                    || Ok(Self::indeterminate()),
+                    |length| Self::sequence(length, kind, read),
+                )
             }
             Self::Value(NumericValue::Indeterminate) => {
                 Ok(Self::indeterminate())

@@ -315,7 +315,7 @@ impl NumericAccess {
         for node in self.nodes {
             match node {
                 NumericAccessNode::Index { spec, .. } => {
-                    programs.push(if lower { spec.lower } else { spec.index })
+                    programs.push(if lower { spec.lower } else { spec.index });
                 }
                 NumericAccessNode::Range { begin, end, .. } if !lower => {
                     programs.extend([*begin, *end]);
@@ -382,7 +382,9 @@ pub(super) struct NumericRange {
 }
 
 impl NumericRange {
-    pub(super) fn constants(self) -> Option<(NumericValue, NumericValue)> {
+    pub(super) const fn constants(
+        self,
+    ) -> Option<(NumericValue, NumericValue)> {
         let [NumericInstruction::Constant(begin)] = self.begin else {
             return None;
         };
