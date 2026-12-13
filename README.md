@@ -85,6 +85,13 @@ The `expressc` binary generates Rust source targeting the external
 `::step_p21` crate by default. Pass `--internal` only for code that will be
 compiled inside the runtime crate.
 
+For source inspection without full holder hydration, pass `--wire` to
+generate a static schema and qualified explicit attribute slots. A
+`WireSchema` reads original values from the authored AST without copying,
+using ancestor-first internal mapping and named external components.
+This mode performs structural access, not schema conformance validation.
+It retains omitted/unset values and does not resolve references.
+
 ### Changes Since the Fork
 
 See [`CHANGELOG.md`](CHANGELOG.md); Apache-2.0 requires stating modifications, so

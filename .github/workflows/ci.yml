@@ -29,9 +29,23 @@ jobs:
         for ap in 201 203; do
           cargo run --release --locked --bin expressc -- "./schemas/APs/10303-${ap}-aim-long.exp" --check
         done
-        # Exercise semantic analysis and Rust generation on real CAD schemas.
-        cargo run --release --locked --bin expressc -- ./schemas/APs/10303-203-aim-long.exp > /dev/null
-        cargo run --release --locked --bin expressc -- ./schemas/APs/10303-214-aim-long.exp > /dev/null
+        # Generate and type-check actual external-consumer bindings.
+        # Neither full holders nor borrowed layouts are checked into the repo.
+        generated=crates/step-p21/examples/generated_cad_schema_probe.rs
+        trap 'rm -f "$generated"' EXIT
+        for ap in 203 214; do
+          for mode in full wire; do
+            printf '#![recursion_limit = "512"]\n' > "$generated"
+            if [ "$mode" = wire ]; then
+              cargo run --release --locked --bin expressc -- --wire "./schemas/APs/10303-${ap}-aim-long.exp" >> "$generated"
+            else
+              cargo run --release --locked --bin expressc -- "./schemas/APs/10303-${ap}-aim-long.exp" >> "$generated"
+            fi
+            printf '\nfn main() {}\n' >> "$generated"
+            wc -c "$generated"
+            cargo check -p step-p21 --example generated_cad_schema_probe --locked
+          done
+        done
 
   strict-rust:
     name: Strict Rust

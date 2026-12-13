@@ -1,0 +1,134 @@
+//! Borrow schema-derived slots without constructing typed holder tables.
+use step_p21::{
+    ast::{EntityInstance, Parameter},
+    graph::build_index,
+    source::StepSection,
+};
+
+step_p11_derive::inline_express_wire!(
+    r"
+SCHEMA test_wire;
+    ENTITY leaf SUBTYPE OF (right,left,empty);
+        values : LIST [1:?] OF INTEGER;
+    END_ENTITY;
+    ENTITY root;
+        tag : INTEGER;
+    END_ENTITY;
+    ENTITY left SUBTYPE OF (root);
+        label : STRING;
+    END_ENTITY;
+    ENTITY right SUBTYPE OF (root);
+        flag : BOOLEAN;
+    END_ENTITY;
+    ENTITY empty SUBTYPE OF (root);
+    END_ENTITY;
+    ENTITY derived SUBTYPE OF (root);
+    DERIVE
+        SELF\root.tag : INTEGER := 7;
+    END_ENTITY;
+    ENTITY renamed_leaf SUBTYPE OF (root);
+        SELF\root.tag RENAMED marker : INTEGER;
+        extra : STRING;
+    END_ENTITY;
+END_SCHEMA;
+"
+);
+use test_wire::{
+    SCHEMA,
+    attributes::{leaf, left, renamed_leaf, right, root},
+};
+
+#[test]
+fn inherited_slots_have_the_same_values_in_both_wire_mappings()
+-> anyhow::Result<()> {
+    for source in [
+        "#1=LEAF(42,.T.,'left',(1,2,3));",
+        "#1=(EMPTY() LEAF((1,2,3)) LEFT('left') RIGHT(.T.) ROOT(42));",
+        "#1=(ROOT(42) LEFT('left') RIGHT(.T.) LEAF((1,2,3)) EMPTY());",
+    ] {
+        let entity: EntityInstance = source.parse()?;
+        assert_eq!(
+            SCHEMA.attribute(&entity, root::TAG),
+            Some(&Parameter::Integer(42))
+        );
+        assert_eq!(
+            SCHEMA.attribute(&entity, left::LABEL),
+            Some(&Parameter::String("left".into()))
+        );
+        assert_eq!(
+            SCHEMA.attribute(&entity, right::FLAG),
+            Some(&Parameter::Enumeration("T".into()))
+        );
+        assert_eq!(
+            SCHEMA.attribute(&entity, leaf::VALUES),
+            Some(&Parameter::List(vec![
+                Parameter::Integer(1),
+                Parameter::Integer(2),
+                Parameter::Integer(3)
+            ]))
+        );
+        assert_eq!(SCHEMA.component(&entity, "EMPTY"), Some([].as_slice()));
+        let entities = [entity];
+        let index = build_index(&entities);
+        let source = StepSection::new(0, &entities, &index);
+        let located = source
+            .entity(1)
+            .ok_or_else(|| anyhow::anyhow!("entity missing"))?;
+        assert_eq!(
+            located
+                .attribute(&SCHEMA, left::LABEL)
+                .and_then(|value| value.string()),
+            Some("left")
+        );
+        let list = located
+            .attribute(&SCHEMA, leaf::VALUES)
+            .and_then(|value| value.list())
+            .ok_or_else(|| anyhow::anyhow!("list missing"))?;
+        assert_eq!(list.len(), 3);
+    }
+    Ok(())
+}
+
+#[test]
+fn malformed_or_unknown_wire_layouts_do_not_return_misaligned_values()
+-> anyhow::Result<()> {
+    for source in [
+        "#1=LEAF(42,.T.,'left');",
+        "#1=LEAF(42,.T.,'left',(1,2,3),$);",
+        "#1=UNKNOWN(42);",
+        "#1=(ROOT(42) ROOT(43));",
+        "#1=(ROOT(42,43));",
+        "#1=(LEFT('left') RIGHT(.T.));",
+    ] {
+        let entity: EntityInstance = source.parse()?;
+        assert!(SCHEMA.attribute(&entity, root::TAG).is_none(), "{source}");
+    }
+    // Tolerant structural reads do not impose whole-instance validation:
+    // an unrelated exporter extension does not invalidate a known component.
+    let entity: EntityInstance = "#1=(ROOT(42) VENDOR_EXTENSION());".parse()?;
+    assert_eq!(
+        SCHEMA.attribute(&entity, root::TAG),
+        Some(&Parameter::Integer(42))
+    );
+    Ok(())
+}
+
+#[test]
+fn redeclarations_keep_the_original_slot_and_omitted_values_are_preserved()
+-> anyhow::Result<()> {
+    let derived: EntityInstance = "#1=DERIVED(*);".parse()?;
+    assert_eq!(
+        SCHEMA.attribute(&derived, root::TAG),
+        Some(&Parameter::Omitted)
+    );
+    let renamed: EntityInstance = "#2=RENAMED_LEAF(42,'extra');".parse()?;
+    assert_eq!(
+        SCHEMA.attribute(&renamed_leaf, root::TAG),
+        Some(&Parameter::Integer(42))
+    );
+    assert_eq!(
+        SCHEMA.attribute(&renamed_leaf, renamed_leaf::EXTRA),
+        Some(&Parameter::String("extra".into()))
+    );
+    Ok(())
+}

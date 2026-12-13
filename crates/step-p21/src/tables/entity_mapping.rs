@@ -688,26 +688,21 @@ fn internal_slots<'a>(
     root: &'static EntityLayout,
     mut values: &'a [Parameter],
 ) -> HashMap<&'static str, &'a [Parameter]> {
-    let mut pending = vec![(root, false)];
-    let mut visited = std::collections::HashSet::new();
     let mut slots = HashMap::new();
-    while let Some((layout, ready)) = pending.pop() {
-        if ready {
-            let Some((component, remaining)) =
-                values.split_at_checked(layout.attribute_count)
-            else {
-                // decode_parts will reject a truncated record, including
-                // requests for any slot not present in this partial index.
-                break;
-            };
-            slots.insert(layout.name, component);
-            values = remaining;
-        } else if visited.insert(layout.name) {
-            pending.push((layout, true));
-            pending.extend(
-                layout.parents.iter().rev().map(|parent| (*parent, false)),
-            );
-        }
+    for layout in crate::schema::ancestor_first(
+        root,
+        |layout| layout.name,
+        |layout| layout.parents.iter().copied(),
+    ) {
+        let Some((component, remaining)) =
+            values.split_at_checked(layout.attribute_count)
+        else {
+            // decode_parts rejects a truncated record, including reads of
+            // any slot not present in this partial index.
+            break;
+        };
+        slots.insert(layout.name, component);
+        values = remaining;
     }
     slots
 }
