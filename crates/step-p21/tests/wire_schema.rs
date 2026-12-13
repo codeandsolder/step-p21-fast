@@ -121,7 +121,7 @@ fn redeclarations_keep_the_original_slot_and_omitted_values_are_preserved()
         SCHEMA.attribute(&derived, root::TAG),
         Some(&Parameter::Omitted)
     );
-    let renamed: EntityInstance = "#2=RENAMED_LEAF(42,'extra');".parse()?;
+    let renamed_leaf: EntityInstance = "#2=RENAMED_LEAF(42,'extra');".parse()?;
     assert_eq!(
         SCHEMA.attribute(&renamed_leaf, root::TAG),
         Some(&Parameter::Integer(42))
