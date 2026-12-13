@@ -1,4 +1,5 @@
 //! Derived sequence observations preserve actual value equality.
+use std::fmt::Write as _;
 use step_p21::{error::Error, tables::TableInit};
 
 step_p11_derive::inline_express!(
@@ -47,6 +48,19 @@ SCHEMA sequence_derivations;
         right_value : BINARY;
     DERIVE
         SELF\bit_root.marker : BINARY := right_value;
+    END_ENTITY;
+    ENTITY bit_concat SUBTYPE OF (bit_root);
+        first_bits : BINARY;
+        last_bits : BINARY;
+    DERIVE
+        SELF\bit_root.marker : BINARY := first_bits + last_bits;
+    END_ENTITY;
+    ENTITY bit_slice SUBTYPE OF (bit_root);
+        input_bits : BINARY;
+        first_position : INTEGER;
+        last_position : INTEGER;
+    DERIVE
+        SELF\bit_root.marker : BINARY := input_bits[first_position:last_position];
     END_ENTITY;
     TYPE text_type = STRING;
     END_TYPE;
@@ -172,4 +186,51 @@ fn compound_sequence_expressions_are_usable_directly_in_bounds() {
         table.validate_references().unwrap();
         assert!(invalid.parse::<Tables>().is_err(), "{invalid}");
     }
+}
+
+// Independent wire encoding of a known small bit pattern, including leading
+// zero bits. This does not use the implementation's packing or slicing API.
+fn binary_literal(length: usize, value: u64) -> String {
+    if length == 0 {
+        return r#""0""#.to_owned();
+    }
+    let digits = length.div_ceil(4);
+    let padding = digits * 4 - length;
+    format!("\"{padding}{value:0digits$X}\"")
+}
+
+#[test]
+fn packed_binary_concatenation_and_slicing_preserve_all_bit_alignments() {
+    let mut source = String::from("DATA;");
+    let mut id = 1;
+    for left_len in 0..=17 {
+        for right_len in 0..=17 {
+            let left = 0x125a5 & ((1_u64 << left_len) - 1);
+            let right = 0x0d35b & ((1_u64 << right_len) - 1);
+            let first = binary_literal(left_len, left);
+            let last = binary_literal(right_len, right);
+            let result = binary_literal(
+                left_len + right_len,
+                (left << right_len) | right,
+            );
+            write!(source, "#{id}=(BIT_ROOT(*,()) BIT_CONCAT({first},{last}) BIT_RIGHT({result}));").unwrap();
+            id += 1;
+        }
+    }
+    let bits = 0x0125a5;
+    let input = binary_literal(20, bits);
+    for start in 0..20 {
+        for count in 1..=20 - start {
+            let expected =
+                (bits >> (20 - start - count)) & ((1_u64 << count) - 1);
+            let result = binary_literal(count, expected);
+            write!(source, "#{id}=(BIT_ROOT(*,()) BIT_SLICE({input},{},{}) BIT_RIGHT({result}));", start+1, start+count).unwrap();
+            id += 1;
+        }
+    }
+    source.push_str("ENDSEC;");
+    let table: Tables = source.parse().unwrap();
+    table.validate_references().unwrap();
+    let invalid = r#"DATA; #1=(BIT_ROOT(*,()) BIT_CONCAT("21","15") BIT_RIGHT("31")); ENDSEC;"#;
+    assert!(invalid.parse::<Tables>().is_err());
 }
