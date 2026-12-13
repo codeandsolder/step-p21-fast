@@ -50,6 +50,18 @@ SCHEMA entity_numeric;
     DERIVE
         total : INTEGER := n + link.total;
     END_ENTITY;
+    ENTITY first_link;
+        next_link : OPTIONAL second_link;
+    END_ENTITY;
+    ENTITY second_link;
+        next_link : OPTIONAL first_link;
+    END_ENTITY;
+    ENTITY ancestor;
+        child : OPTIONAL leaf;
+    END_ENTITY;
+    ENTITY leaf SUBTYPE OF (ancestor);
+        n : INTEGER;
+    END_ENTITY;
     ENTITY finite_path;
         items : LIST [0:target.link.link.n] OF INTEGER;
         target : node;
@@ -128,5 +140,25 @@ fn finite_paths_can_revisit_entity_ids_but_recursive_derivations_cannot() {
     let source = "DATA; #1=RECURSIVE_CHECK((1),#2); #2=NODE(2,#3); #3=NODE(1,#2); ENDSEC;";
     assert!(
         matches!(source.parse::<Tables>(), Err(Error::ReferencedNumericDomain { source, .. }) if matches!(*source, Error::CyclicDerivedAttribute(_)))
+    );
+}
+
+#[test]
+fn scalar_reference_layouts_support_mutual_and_inherited_recursion() {
+    let table: Tables = "DATA; #1=FIRST_LINK(#2); #2=SECOND_LINK(#1); #3=LEAF(#3,7); #4=FIRST_LINK(#5); #5=SECOND_LINK($); #6=LEAF($,8); ENDSEC;".parse().unwrap();
+    table.validate_references().unwrap();
+    assert!(matches!(
+        EntityTable::<FirstLinkHolder>::get_owned(&table, 1),
+        Err(Error::CyclicEntityReference(1))
+    ));
+    assert!(matches!(
+        EntityTable::<LeafHolder>::get_owned(&table, 3),
+        Err(Error::CyclicEntityReference(3))
+    ));
+    let finite = EntityTable::<FirstLinkHolder>::get_owned(&table, 4).unwrap();
+    assert!(finite.next_link.as_ref().unwrap().next_link.is_none());
+    assert_eq!(
+        EntityTable::<LeafHolder>::get_owned(&table, 6).unwrap().n,
+        8
     );
 }
