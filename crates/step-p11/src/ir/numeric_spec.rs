@@ -553,7 +553,7 @@ impl<'a, 'st> Compiler<'a, 'st> {
         for qualifier in qualifiers {
             match qualifier {
                 Qualifier::Group(name) if group.is_none() => {
-                    group = Some(name.as_str())
+                    group = Some(name.as_str());
                 }
                 Qualifier::Attribute(name) => steps.push(AttributeStep {
                     group: group.take(),
