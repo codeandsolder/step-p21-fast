@@ -222,6 +222,7 @@ impl TypeRef {
                             _ => break false,
                         },
                         Named::Entity(_) => break false,
+                        _ => return Err(SemanticError::ExpectedNamedType(p)),
                     }
                 };
                 let is_enumerate = match ns.get(path)?.0 {
@@ -240,6 +241,11 @@ impl TypeRef {
                         _ => false,
                     },
                     Named::Entity(_) => false,
+                    _ => {
+                        return Err(SemanticError::ExpectedNamedType(
+                            path.clone(),
+                        ));
+                    }
                 };
                 Ok(Self::Named {
                     scope: path.scope.clone(),

@@ -1,6 +1,7 @@
 use super::{
     SemanticError,
     attribute_mapping::{self, Origin, Visible},
+    interfaces::{self, Binding, Names, Visibility},
     scope::{Path, Scope, ScopeType},
 };
 use crate::ast::{self, SyntaxTree};
@@ -12,6 +13,19 @@ use std::{collections::HashMap, sync::OnceLock};
 pub enum Named<'st> {
     Type(&'st ast::TypeDecl),
     Entity(&'st ast::Entity),
+    Constant(&'st ast::Constant),
+    Function(&'st ast::Function),
+    Procedure(&'st ast::Procedure),
+    Rule(&'st ast::Rule),
+    SubtypeConstraint(&'st ast::SubTypeConstraint),
+}
+
+/// Canonical declaration identity and its visibility at the lookup site.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedSymbol {
+    pub path: Path,
+    pub index: usize,
+    pub visibility: Visibility,
 }
 
 /// Namespace of loaded EXPRESS schema
@@ -23,7 +37,7 @@ pub enum Named<'st> {
 /// - Get a reference to AST portion corresponding to [Path]
 #[derive(Debug, Clone)]
 pub struct Namespace<'st> {
-    names: HashMap<Scope, HashMap<&'st str, usize>>,
+    names: Names<'st>,
     ast: Vec<(Path, Named<'st>)>,
     schemas: HashMap<Scope, SchemaContext<'st>>,
 }
@@ -31,7 +45,6 @@ pub struct Namespace<'st> {
 #[derive(Debug, Clone)]
 struct SchemaContext<'st> {
     schema: &'st ast::Schema,
-    constants: HashMap<&'st str, &'st ast::Constant>,
     attributes: OnceLock<Result<HashMap<String, Visible>, SemanticError>>,
     entity_components: OnceLock<HashMap<String, usize>>,
 }
@@ -85,7 +98,13 @@ impl<'st> Namespace<'st> {
                 ));
             };
             let mut current_names = HashMap::with_capacity(
-                schema.types.len() + schema.entities.len(),
+                schema.types.len()
+                    + schema.entities.len()
+                    + schema.constants.len()
+                    + schema.functions.len()
+                    + schema.procedures.len()
+                    + schema.rules.len()
+                    + schema.subtype_constraints.len(),
             );
             let declarations = schema
                 .types
@@ -99,32 +118,53 @@ impl<'st> Namespace<'st> {
                         ScopeType::Entity,
                         Named::Entity(entity),
                     )
+                }))
+                .chain(schema.constants.iter().map(|value| {
+                    (
+                        value.name.as_str(),
+                        ScopeType::Constant,
+                        Named::Constant(value),
+                    )
+                }))
+                .chain(schema.functions.iter().map(|value| {
+                    (
+                        value.name.as_str(),
+                        ScopeType::Function,
+                        Named::Function(value),
+                    )
+                }))
+                .chain(schema.procedures.iter().map(|value| {
+                    (
+                        value.name.as_str(),
+                        ScopeType::Procedure,
+                        Named::Procedure(value),
+                    )
+                }))
+                .chain(schema.rules.iter().map(|value| {
+                    (value.name.as_str(), ScopeType::Rule, Named::Rule(value))
+                }))
+                .chain(schema.subtype_constraints.iter().map(|value| {
+                    (
+                        value.name.as_str(),
+                        ScopeType::SubType,
+                        Named::SubtypeConstraint(value),
+                    )
                 }));
             for (name, kind, declaration) in declarations {
                 let path = Path::new(&here, kind, name);
                 let Entry::Vacant(name_slot) = current_names.entry(name) else {
                     return Err(SemanticError::DuplicatedDeclaration(path));
                 };
-                name_slot.insert(ast.len());
+                name_slot.insert(Binding {
+                    index: ast.len(),
+                    visibility: Visibility::Local,
+                });
                 ast.push((path, declaration));
-            }
-            let mut schema_constants = HashMap::new();
-            for constant in &schema.constants {
-                if current_names.contains_key(constant.name.as_str())
-                    || schema_constants
-                        .insert(constant.name.as_str(), constant)
-                        .is_some()
-                {
-                    return Err(SemanticError::DuplicatedDeclaration(
-                        Path::new(&here, ScopeType::Constant, &constant.name),
-                    ));
-                }
             }
             schemas.insert(
                 here,
                 SchemaContext {
                     schema,
-                    constants: schema_constants,
                     attributes: OnceLock::new(),
                     entity_components: OnceLock::new(),
                 },
@@ -132,6 +172,7 @@ impl<'st> Namespace<'st> {
             slot.insert(current_names);
         }
 
+        interfaces::link(st, &mut names, &ast)?;
         Ok(Self {
             names,
             ast,
@@ -160,33 +201,43 @@ impl<'st> Namespace<'st> {
         &self,
         scope: &Scope,
         name: &str,
-    ) -> Result<Option<(Scope, &'st ast::Constant)>, SemanticError> {
-        if let Some(context) = self.schemas.get(scope) {
-            return Ok(context
-                .constants
-                .get(name)
-                .map(|constant| (scope.clone(), *constant)));
-        }
-        let Some((ScopeType::Entity, entity)) = scope.last() else {
+    ) -> Result<Option<(Path, &'st ast::Constant)>, SemanticError> {
+        let Some(binding) = self.visible_binding(scope, name) else {
             return Ok(None);
         };
-        let Some(parent) = scope.popped() else {
+        let (path, Named::Constant(constant)) = self.at(binding.index)? else {
             return Ok(None);
         };
-        let Some(context) = self.schemas.get(&parent) else {
-            return Ok(None);
-        };
-        let Some(constant) = context.constants.get(name) else {
-            return Ok(None);
-        };
-        if self
-            .attribute_layouts(&parent)?
-            .get(entity)
-            .is_some_and(|visible| visible.contains(name))
+        if let Some((ScopeType::Entity, entity)) = scope.last()
+            && let Some(parent) = scope.popped()
+            && self
+                .attribute_layouts(&parent)?
+                .get(entity)
+                .is_some_and(|visible| visible.contains(name))
         {
             return Ok(None);
         }
-        Ok(Some((parent, *constant)))
+        Ok(Some((path.clone(), *constant)))
+    }
+
+    /// The current Rust table generator represents a single schema's wire
+    /// layout, not a population extended by USE. Reject an incomplete layout
+    /// instead of silently omitting independently instantiable imports.
+    pub(super) fn require_local_layout(
+        &self,
+        scope: &Scope,
+    ) -> Result<(), SemanticError> {
+        if let Some(names) = self.names.get(scope)
+            && let Some((_, binding)) = names
+                .iter()
+                .filter(|(_, binding)| binding.visibility == Visibility::Used)
+                .min_by_key(|(name, _)| **name)
+        {
+            return Err(SemanticError::UnsupportedInterfacedLayout(
+                self.at(binding.index)?.0.clone(),
+            ));
+        }
+        Ok(())
     }
 
     /// Entity declarations in the same undirected inheritance component.
@@ -330,7 +381,9 @@ impl<'st> Namespace<'st> {
         self.ast.len()
     }
 
-    /// Resolve a `name` referred in a `scope` into the full path.
+    /// Resolve a local named data type for the current wire-layout compiler.
+    ///
+    /// For general schema-level symbol resolution, use [Self::resolve_symbol].
     ///
     /// Error
     /// ------
@@ -344,19 +397,58 @@ impl<'st> Namespace<'st> {
         scope: &Scope,
         name: &str,
     ) -> Result<(Path, usize), SemanticError> {
+        let symbol = self.resolve_symbol(scope, name)?;
+        if !matches!(symbol.path.ty, ScopeType::Type | ScopeType::Entity) {
+            return Err(SemanticError::ExpectedNamedType(symbol.path));
+        }
+        if symbol.visibility != Visibility::Local {
+            return Err(SemanticError::UnsupportedInterfacedLayout(
+                symbol.path,
+            ));
+        }
+        Ok((symbol.path, symbol.index))
+    }
+
+    fn visible_binding(&self, scope: &Scope, name: &str) -> Option<Binding> {
+        let normalized;
+        let name = if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            normalized = name.to_ascii_lowercase();
+            &normalized
+        } else {
+            name
+        };
         let mut scope = scope.clone();
         loop {
-            if let Some(&index) =
+            if let Some(binding) =
                 self.names.get(&scope).and_then(|names| names.get(name))
             {
-                return Ok((self.at(index)?.0.clone(), index));
+                return Some(*binding);
             }
-            scope =
-                scope.popped().ok_or_else(|| SemanticError::TypeNotFound {
-                    scope: scope.clone(),
-                    name: name.to_string(),
-                })?;
+            scope = scope.popped()?;
         }
+    }
+
+    /// Resolve a schema-level declaration through its explicit local or
+    /// interfaced name, preserving canonical identity and import visibility.
+    ///
+    /// # Errors
+    /// Returns an error when the name is not explicitly visible.
+    pub fn resolve_symbol(
+        &self,
+        scope: &Scope,
+        name: &str,
+    ) -> Result<ResolvedSymbol, SemanticError> {
+        let binding = self.visible_binding(scope, name).ok_or_else(|| {
+            SemanticError::TypeNotFound {
+                scope: scope.clone(),
+                name: name.to_owned(),
+            }
+        })?;
+        Ok(ResolvedSymbol {
+            path: self.at(binding.index)?.0.clone(),
+            index: binding.index,
+            visibility: binding.visibility,
+        })
     }
 
     /// Resolve a reference that is required to name an ENTITY declaration.
@@ -388,14 +480,14 @@ impl<'st> Namespace<'st> {
         &self,
         path: &Path,
     ) -> Result<(Named<'_>, usize), SemanticError> {
-        if let Some(&index) = self
+        if let Some(binding) = self
             .names
             .get(&path.scope)
             .and_then(|names| names.get(path.name.as_str()))
         {
-            let (stored_path, declaration) = self.at(index)?;
+            let (stored_path, declaration) = self.at(binding.index)?;
             if stored_path == path {
-                return Ok((*declaration, index));
+                return Ok((*declaration, binding.index));
             }
         }
         Err(SemanticError::InvalidPath(path.clone()))
