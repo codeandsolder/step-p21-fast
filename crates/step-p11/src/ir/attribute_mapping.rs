@@ -485,6 +485,36 @@ mod tests {
     }
 
     #[test]
+    fn entity_select_redeclaration_must_contain_only_subtypes() {
+        for (alternatives, valid) in [
+            ("left, right", true),
+            ("left, unrelated", false),
+            ("left, count", false),
+        ] {
+            let source = format!(
+                r"SCHEMA s;
+                TYPE count = INTEGER; END_TYPE;
+                ENTITY item; END_ENTITY;
+                ENTITY left SUBTYPE OF (item); END_ENTITY;
+                ENTITY right SUBTYPE OF (item); END_ENTITY;
+                ENTITY unrelated; END_ENTITY;
+                TYPE selected = SELECT ({alternatives}); END_TYPE;
+                ENTITY collection; items : SET [1:?] OF item; END_ENTITY;
+                ENTITY narrowed SUBTYPE OF (collection);
+                    SELF\collection.items : SET [1:?] OF selected;
+                END_ENTITY;
+                END_SCHEMA;"
+            );
+            let tree = SyntaxTree::parse(&source).unwrap();
+            assert_eq!(
+                IR::from_syntax_tree(&tree).is_ok(),
+                valid,
+                "{alternatives}"
+            );
+        }
+    }
+
+    #[test]
     fn inherited_derived_attribute_cannot_become_explicit_again() {
         let source = r"SCHEMA s;
           ENTITY root; cap : INTEGER; END_ENTITY;
