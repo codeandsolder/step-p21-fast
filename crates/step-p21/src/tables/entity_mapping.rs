@@ -26,6 +26,7 @@ pub struct EntityLayout {
     pub constraint: Option<SubtypeConstraint>,
     pub derived_slots: &'static [AttributeSlot],
     pub numeric_derivations: &'static [NumericDerivation],
+    pub numeric_observations: &'static [(NumericAttribute, NumericRead)],
     pub attribute_restrictions: &'static [AttributeRestriction],
     pub total_over: &'static [&'static [&'static str]],
 }
@@ -443,6 +444,11 @@ impl<'a> EntityParts<'a> {
             Source::Internal(_) => values.len(),
             Source::External(_) => 1,
         };
+        if let Some(collector) = self.collector
+            && !layout.numeric_observations.is_empty()
+        {
+            collector.retain_observations(layout.numeric_observations, self);
+        }
         Ok(values)
     }
 

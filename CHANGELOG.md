@@ -1,5 +1,11 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Compile numeric attribute paths through entity references, retaining only
+  schema-selected target observations and effective derivation dependencies.
+  Resolve multi-hop paths across sections and detect recursive derivation cycles.
+- Generate finite Rust layouts for recursive scalar entity references by
+  identifying by-value layout cycles, including cycles through inheritance.
+
 - Defer numeric domain predicates that read referenced defined values, including
   alias chains and derived expressions. Capture only required input observations
   and validate width, cardinality and precision atomically on target arrival.

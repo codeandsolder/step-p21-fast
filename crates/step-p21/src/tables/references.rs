@@ -178,9 +178,14 @@ impl DeferredCheck {
             Self::Unique(check) => {
                 check.validate(|name| index.key_target(existing, name))
             }
-            Self::Numeric(check) => check.validate(&|name, read| {
-                index.numeric_reference(existing, name, read)
-            }),
+            Self::Numeric(check) => {
+                let evaluator = GraphNumericContext {
+                    index,
+                    existing,
+                    active: RefCell::new(HashSet::new()),
+                };
+                check.validate(&|name, read| evaluator.reference(name, read))
+            }
         }
     }
 }
@@ -282,6 +287,7 @@ pub struct ReferenceCollector {
     edges: RefCell<Vec<(Name, Obligation)>>,
     source: u64,
     value: RefCell<Option<DefinedValue>>,
+    observations: RefCell<CapturedInputs>,
     deferred: RefCell<Vec<DeferredCheck>>,
 }
 
@@ -292,6 +298,7 @@ impl ReferenceCollector {
             source,
             edges: RefCell::new(Vec::new()),
             value: RefCell::new(None),
+            observations: RefCell::new(CapturedInputs::new()),
             deferred: RefCell::new(Vec::new()),
         }
     }
@@ -333,6 +340,16 @@ impl ReferenceCollector {
                 inputs: CapturedInputs::capture(check.reads(), context),
             },
         ));
+    }
+
+    pub(super) fn retain_observations(
+        &self,
+        reads: &[(NumericAttribute, NumericRead)],
+        context: &dyn NumericContext,
+    ) {
+        self.observations
+            .borrow_mut()
+            .extend(CapturedInputs::capture(reads.iter().copied(), context));
     }
 
     pub(super) fn retain_value(&self, domain: Domain, parameter: &Parameter) {
@@ -487,6 +504,7 @@ impl ValueGraph {
 pub struct ReferenceIndex {
     targets: HashMap<u64, ReferenceTarget>,
     values: HashMap<u64, DefinedValue>,
+    observations: HashMap<u64, CapturedInputs>,
     value_graph: ValueGraph,
     pending: BTreeMap<u64, BTreeSet<Obligation>>,
     external: BTreeSet<(Name, Obligation)>,
@@ -537,6 +555,10 @@ impl ReferenceIndex {
         self.targets.insert(id, target);
         if let Some(value) = collector.value.into_inner() {
             self.values.insert(id, value);
+        }
+        let observations = collector.observations.into_inner();
+        if !observations.is_empty() {
+            self.observations.insert(id, observations);
         }
         let mut deferred = collector.deferred.into_inner();
         let name = Name::Entity(id);
@@ -621,51 +643,6 @@ impl ReferenceIndex {
         }
     }
 
-    fn numeric_reference<'a>(
-        &'a self,
-        existing: &'a Self,
-        mut name: &'a Name,
-        read: NumericRead,
-    ) -> Result<NumericValue> {
-        let mut visited = HashSet::new();
-        loop {
-            let Name::Entity(id) = name else {
-                return Err(Error::PendingNumericReference(name.clone()));
-            };
-            if !visited.insert(*id) {
-                return Err(Error::CyclicDefinedValue(*id));
-            }
-            match self.targets.get(id).or_else(|| existing.targets.get(id)) {
-                None => {
-                    return Err(Error::PendingNumericReference(name.clone()));
-                }
-                Some(ReferenceTarget::Entity(_)) => {
-                    return Err(Error::NumericEvaluation(
-                        "numeric observation of an entity identity",
-                    ));
-                }
-                Some(ReferenceTarget::Defined(_)) => {}
-            }
-            let value = self
-                .values
-                .get(id)
-                .or_else(|| existing.values.get(id))
-                .ok_or(Error::MissingDefinedValue(*id))?;
-            let mut parameter = &value.parameter;
-            while let Parameter::Typed {
-                parameter: inner, ..
-            } = parameter
-            {
-                parameter = inner;
-            }
-            if let Parameter::Ref(next) = parameter {
-                name = next;
-            } else {
-                return read.read(parameter);
-            }
-        }
-    }
-
     fn validate_deferred(
         &mut self,
         existing: &Self,
@@ -692,6 +669,7 @@ impl ReferenceIndex {
         }
         self.targets.extend(staged.targets);
         self.values.extend(staged.values);
+        self.observations.extend(staged.observations);
         self.value_graph.extend(staged.value_graph);
         for (id, edges) in staged.pending {
             self.pending.entry(id).or_default().extend(edges);
@@ -745,5 +723,105 @@ impl ReferenceIndex {
                 .values()
                 .map(BTreeSet::len)
                 .sum::<usize>()
+    }
+}
+
+/// A shared evaluation context detects cycles across entity boundaries, not
+/// just between derivations within one entity. A finite path may revisit an
+/// entity identity with a different observation.
+struct GraphNumericContext<'a> {
+    index: &'a ReferenceIndex,
+    existing: &'a ReferenceIndex,
+    active: RefCell<HashSet<(u64, NumericRead)>>,
+}
+
+impl GraphNumericContext<'_> {
+    fn reference<'a>(
+        &'a self,
+        name: &'a Name,
+        read: NumericRead,
+    ) -> Result<NumericValue> {
+        let mut aliases = HashSet::new();
+        let mut name = name;
+        loop {
+            let Name::Entity(id) = name else {
+                return Err(Error::PendingNumericReference(name.clone()));
+            };
+            match self
+                .index
+                .targets
+                .get(id)
+                .or_else(|| self.existing.targets.get(id))
+            {
+                None => {
+                    return Err(Error::PendingNumericReference(name.clone()));
+                }
+                Some(ReferenceTarget::Entity(_)) => {
+                    return self.entity(*id, read);
+                }
+                Some(ReferenceTarget::Defined(_)) => {}
+            }
+            if !aliases.insert(*id) {
+                return Err(Error::CyclicDefinedValue(*id));
+            }
+            let value = self
+                .index
+                .values
+                .get(id)
+                .or_else(|| self.existing.values.get(id))
+                .ok_or(Error::MissingDefinedValue(*id))?;
+            let mut parameter = &value.parameter;
+            while let Parameter::Typed {
+                parameter: inner, ..
+            } = parameter
+            {
+                parameter = inner;
+            }
+            if let Parameter::Ref(next) = parameter {
+                name = next;
+            } else {
+                return read.read(parameter);
+            }
+        }
+    }
+
+    fn entity(&self, id: u64, read: NumericRead) -> Result<NumericValue> {
+        let NumericRead::Path {
+            attributes,
+            terminal,
+        } = read
+        else {
+            return Err(Error::NumericEvaluation(
+                "numeric observation of an entity identity",
+            ));
+        };
+        let Some((attribute, tail)) = attributes.split_first() else {
+            return Err(Error::NumericEvaluation(
+                "empty entity observation path",
+            ));
+        };
+        let remaining = if tail.is_empty() {
+            *terminal
+        } else {
+            NumericRead::Path {
+                attributes: tail,
+                terminal,
+            }
+        };
+        let observations = self
+            .index
+            .observations
+            .get(&id)
+            .or_else(|| self.existing.observations.get(&id))
+            .ok_or(Error::NumericEvaluation(
+                "missing target entity observations",
+            ))?;
+        if !self.active.borrow_mut().insert((id, read)) {
+            return Err(Error::CyclicDerivedAttribute(*attribute));
+        }
+        let lookup = |name: &Name, read| self.reference(name, read);
+        let result = observations.evaluate(&lookup).read(*attribute, remaining);
+        self.active.borrow_mut().remove(&(id, read));
+        result
     }
 }

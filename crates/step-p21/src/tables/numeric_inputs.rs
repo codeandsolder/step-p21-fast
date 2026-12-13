@@ -41,10 +41,14 @@ impl CapturedRead {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct CapturedInputs(BTreeMap<ReadKey, CapturedRead>);
 
 impl CapturedInputs {
+    pub(super) const fn new() -> Self {
+        Self(BTreeMap::new())
+    }
+
     pub(super) fn capture(
         reads: impl IntoIterator<Item = ReadKey>,
         context: &dyn NumericContext,
@@ -66,6 +70,14 @@ impl CapturedInputs {
             inputs.insert((attribute, read), input);
         }
         Self(inputs)
+    }
+
+    pub(super) const fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(super) fn extend(&mut self, other: Self) {
+        self.0.extend(other.0);
     }
 
     pub(super) fn get(

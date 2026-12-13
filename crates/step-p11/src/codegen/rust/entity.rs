@@ -33,6 +33,7 @@ impl Field {
     fn from_attribute(
         attr: &EntityAttribute,
         step_p21_path: &syn::Path,
+        boxed: bool,
     ) -> Self {
         let EntityAttribute {
             name,
@@ -46,6 +47,11 @@ impl Field {
             vec![parse_quote! { #[holder(use_place_holder)] }]
         } else {
             Vec::new()
+        };
+        let ty: syn::Type = if boxed {
+            parse_quote!(Box<#ty>)
+        } else {
+            parse_quote!(#ty)
         };
         let ty = if *optional {
             parse_quote! { Option<#ty> }
@@ -308,6 +314,8 @@ impl Entity {
         supports_eq: bool,
         any_eq: bool,
         step_p21_path: &syn::Path,
+        observations: Option<&TokenStream>,
+        indirection: &super::indirection::Indirection<'_>,
     ) {
         let eq = supports_eq.then(|| quote! { #[derive(Eq)] #[holder(eq)] });
         let name = self.name_ident();
@@ -359,7 +367,11 @@ impl Entity {
             .attributes
             .iter()
             .map(|attr| {
-                let mut field = Field::from_attribute(attr, step_p21_path);
+                let mut field = Field::from_attribute(
+                    attr,
+                    step_p21_path,
+                    indirection.box_reference(&self.name, &attr.ty),
+                );
                 let domain =
                     super::domain::domain_tokens(&attr.ty, step_p21_path);
                 let domain = if attr.optional {
@@ -388,6 +400,7 @@ impl Entity {
             #(#derived_slots)*
             #(#derivations)*
             #(#restrictions)*
+            #observations
             #[holder(name = #wire_name)]
             #[holder(generate_deserialize)]
             pub struct #name {

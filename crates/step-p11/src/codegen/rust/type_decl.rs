@@ -11,10 +11,16 @@ impl TypeDecl {
         tokens: &mut TokenStream,
         supports_eq: bool,
         path: &syn::Path,
+        indirection: &super::indirection::Indirection<'_>,
     ) {
         match self {
             Self::Simple(simple) => simple.emit(tokens, supports_eq, path),
-            Self::Rename(rename) => rename.emit(tokens, supports_eq, path),
+            Self::Rename(rename) => rename.emit(
+                tokens,
+                supports_eq,
+                path,
+                indirection.box_reference(&rename.id, &rename.ty),
+            ),
             Self::Enumeration(e) => e.emit(tokens, supports_eq),
             Self::Select(select) => select.emit(tokens, supports_eq),
         }
@@ -51,6 +57,7 @@ impl Rename {
         tokens: &mut TokenStream,
         supports_eq: bool,
         path: &syn::Path,
+        boxed: bool,
     ) {
         let eq = supports_eq.then(|| quote! { #[derive(Eq)] #[holder(eq)] });
         let field_name = format_ident!("{}", self.id.as_str().into_safe());
@@ -64,6 +71,7 @@ impl Rename {
             simple_meta(&field_name)
         };
         let domain = super::domain::domain_tokens(ty, path);
+        let ty = if boxed { quote!(Box<#ty>) } else { quote!(#ty) };
         tokens.append_all(quote! {
             #derive
             #eq
