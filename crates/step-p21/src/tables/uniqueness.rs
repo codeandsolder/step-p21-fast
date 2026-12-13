@@ -96,7 +96,7 @@ enum Frame {
 #[derive(Default)]
 struct Interner {
     nodes: HashMap<Node, usize>,
-    references: HashMap<u64, usize>,
+    references: HashMap<u64, Option<usize>>,
     active: HashSet<u64>,
     missing: Option<Name>,
 }
@@ -120,12 +120,15 @@ impl Interner {
             return Ok(());
         };
         if let Some(key) = self.references.get(&id) {
-            results.push(Some(*key));
+            results.push(*key);
             return Ok(());
         }
         match lookup(&name)? {
-            KeyTarget::Entity => results
-                .push(Some(self.intern(Node::Leaf(ValueKey::Reference(name))))),
+            KeyTarget::Entity => {
+                let key = self.intern(Node::Leaf(ValueKey::Reference(name)));
+                self.references.insert(id, Some(key));
+                results.push(Some(key));
+            }
             KeyTarget::Value(Some(key)) => {
                 if !self.active.insert(id) {
                     return Err(Error::CyclicDefinedValue(id));
@@ -133,8 +136,12 @@ impl Interner {
                 frames.push(Frame::Reference(id));
                 frames.push(Frame::Visit(key));
             }
-            KeyTarget::Value(None) => results.push(None),
+            KeyTarget::Value(None) => {
+                self.references.insert(id, None);
+                results.push(None);
+            }
             KeyTarget::Pending => {
+                self.references.insert(id, None);
                 self.remember_missing(name.into_owned());
                 results.push(None);
             }
@@ -200,12 +207,11 @@ impl Interner {
                 }
                 Frame::Reference(id) => {
                     self.active.remove(&id);
-                    if let Some(child) = pop_key(&mut results)? {
-                        self.references.insert(id, child);
-                        results.push(Some(child));
-                    } else {
-                        results.push(None);
-                    }
+                    let child = pop_key(&mut results)?;
+                    // Cache unresolved and indeterminate subgraphs too;
+                    // a pending dependency is recorded for the whole attempt.
+                    self.references.insert(id, child);
+                    results.push(child);
                 }
             }
         }
