@@ -539,12 +539,10 @@ impl NumericContext for AttributeContext<'_, '_> {
     }
 
     fn defer_numeric(&self, check: super::domain::NumericCheck) -> bool {
-        if let Some(collector) = self.parts.collector {
+        self.parts.collector.is_some_and(|collector| {
             collector.record_numeric(Some(self.slot), check, self);
             true
-        } else {
-            false
-        }
+        })
     }
 
     fn unique_values(
@@ -626,7 +624,7 @@ impl NumericContext for EntityParts<'_> {
     ) -> super::numeric_inputs::CapturedRead {
         use super::numeric_inputs::CapturedRead;
         if let Some(programs) = self.mapping.programs(attribute) {
-            if matches!(
+            return if matches!(
                 read,
                 NumericRead::Value
                     | NumericRead::RealValue
@@ -635,16 +633,16 @@ impl NumericContext for EntityParts<'_> {
                 CapturedRead::Derived(programs.to_vec())
             } else {
                 CapturedRead::from_result(self.read(attribute, read), read)
-            }
-        } else if let NumericAttribute::Explicit(slot) = attribute {
-            let read = self.effective_read(slot, read);
-            CapturedRead::from_result(
-                self.parameter(slot).and_then(|value| read.read(value)),
-                read,
-            )
-        } else {
-            CapturedRead::from_result(self.read(attribute, read), read)
+            };
         }
+        let NumericAttribute::Explicit(slot) = attribute else {
+            return CapturedRead::from_result(self.read(attribute, read), read);
+        };
+        let read = self.effective_read(slot, read);
+        CapturedRead::from_result(
+            self.parameter(slot).and_then(|value| read.read(value)),
+            read,
+        )
     }
 
     fn read(

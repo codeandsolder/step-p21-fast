@@ -162,7 +162,7 @@ enum DeferredCheck {
 }
 
 impl DeferredCheck {
-    fn source_slot(&self) -> (u64, Option<AttributeSlot>) {
+    const fn source_slot(&self) -> (u64, Option<AttributeSlot>) {
         match self {
             Self::Unique(check) => (check.source, check.slot),
             Self::Numeric(check) => (check.source, check.slot),
