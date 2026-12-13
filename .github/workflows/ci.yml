@@ -29,6 +29,9 @@ jobs:
         for ap in 201 203; do
           cargo run --release --locked --bin expressc -- "./schemas/APs/10303-${ap}-aim-long.exp" --check
         done
+        # Exercise semantic analysis and Rust generation on real CAD schemas.
+        cargo run --release --locked --bin expressc -- ./schemas/APs/10303-203-aim-long.exp > /dev/null
+        cargo run --release --locked --bin expressc -- ./schemas/APs/10303-214-aim-long.exp > /dev/null
 
   strict-rust:
     name: Strict Rust

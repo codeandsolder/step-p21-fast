@@ -97,6 +97,19 @@ impl Specialization<'_, '_> {
             (Shape::Type(original), Shape::Type(narrowed)) => {
                 self.type_compatible(&original, &narrowed)
             }
+            (
+                Shape::Type(original @ TypeRef::Entity { .. }),
+                Shape::Select(alternatives),
+            ) => {
+                for candidate in &alternatives {
+                    if !matches!(candidate, TypeRef::Entity { .. })
+                        || !self.type_compatible(&original, candidate)?
+                    {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
             _ => Ok(false),
         }
     }
