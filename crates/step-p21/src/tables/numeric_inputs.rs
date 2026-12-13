@@ -32,6 +32,33 @@ impl CapturedRead {
         mut value: &Parameter,
         read: NumericRead,
     ) -> Result<Self> {
+        if let Some((keyword, next)) = read.alias() {
+            if let Parameter::Ref(name) = value {
+                return Ok(Self::Reference(name.clone(), read));
+            }
+            if let Parameter::Typed {
+                keyword: actual,
+                parameter,
+            } = value
+                && actual.as_ref() == keyword
+            {
+                value = parameter;
+            }
+            return Ok(Self::selected(next, Self::parameter(value, next)?));
+        }
+        if read.selects_type() {
+            return match value {
+                Parameter::Typed { keyword, parameter } => {
+                    let next = read.select_type(keyword)?;
+                    Ok(Self::selected(next, Self::parameter(parameter, next)?))
+                }
+                Parameter::Ref(name) => Ok(Self::Reference(name.clone(), read)),
+                Parameter::NotProvided => Ok(Self::indeterminate()),
+                _ => Err(Error::NumericEvaluation(
+                    "selected type cannot be indexed",
+                )),
+            };
+        }
         while let Parameter::Typed { parameter, .. } = value {
             value = parameter;
         }
@@ -82,7 +109,7 @@ impl CapturedRead {
         Self::Value(NumericValue::Indeterminate)
     }
 
-    fn selected(read: NumericRead, value: Self) -> Self {
+    pub(super) fn selected(read: NumericRead, value: Self) -> Self {
         match value {
             Self::Value(_) | Self::Failed(_) => value,
             _ => Self::Selected(read, Box::new(value)),
@@ -199,10 +226,10 @@ impl CapturedInputs {
             }
             // The declared ARRAY lower bound belongs to this instance,
             // even if the index expression was written in a different one.
-            let mut indexed = read;
-            while let Some((spec, next)) = indexed.indexed_tail() {
-                pending.extend(program_reads(spec.lower));
-                indexed = next;
+            if let NumericRead::Access { access, .. } = read {
+                for program in access.programs(true) {
+                    pending.extend(program_reads(program));
+                }
             }
             let input = context.capture_read(attribute, read);
             if let CapturedRead::Derived(programs) = &input {
@@ -261,9 +288,8 @@ pub(super) fn program_reads(
             if let NumericInstruction::Read(attribute, read) = instruction {
                 reads.push((*attribute, *read));
                 match read {
-                    NumericRead::Indexed { indices, steps, .. } => {
-                        programs
-                            .extend(indices.iter().map(|index| index.index));
+                    NumericRead::Access { access, steps } => {
+                        programs.extend(access.programs(false));
                         path_index_programs(steps, &mut programs);
                     }
                     NumericRead::Path { steps } => {
@@ -285,8 +311,7 @@ fn path_index_programs(
         steps
             .iter()
             .flat_map(|step| step.candidates.iter())
-            .flat_map(|candidate| candidate.indices.iter())
-            .map(|index| index.index),
+            .flat_map(|candidate| candidate.access.programs(false)),
     );
 }
 

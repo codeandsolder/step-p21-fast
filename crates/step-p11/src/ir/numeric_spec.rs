@@ -35,14 +35,30 @@ pub enum AttributeIdentity {
 pub struct PathAttribute {
     pub attribute: AttributeIdentity,
     pub group: String,
-    pub read: NumericRead,
-    pub indices: Vec<IndexSpec>,
+    pub access: ValueAccess,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct IndexSpec {
     pub index: Vec<Instruction>,
     pub lower: Vec<Instruction>,
+}
+
+/// A qualifier is resolved against the actual selected wire type before
+/// applying its indexing rules. The descriptor preserves nested selections.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ValueAccess {
+    Read(NumericRead),
+    Index { spec: IndexSpec, next: Box<Self> },
+    Select(Vec<(String, Self)>),
+    Alias { keyword: String, next: Box<Self> },
+}
+
+struct AccessRequest {
+    read: NumericRead,
+    terminal: bool,
+    scopes: HashSet<Scope>,
+    active: HashSet<(usize, usize)>,
 }
 
 struct AttributeStep<'a> {
@@ -433,58 +449,157 @@ impl<'a, 'st> Compiler<'a, 'st> {
         Ok(Some(program))
     }
 
-    fn indexed_type(
+    fn value_access(
         &mut self,
-        scope: &mut Scope,
-        mut ty: &'st ast::Type,
+        scope: &Scope,
+        ty: &'st ast::Type,
         programs: &[Vec<Instruction>],
-    ) -> Result<Option<(&'st ast::Type, Vec<IndexSpec>)>, SemanticError> {
-        let mut indices = Vec::with_capacity(programs.len());
-        for index in programs {
-            let mut seen = HashSet::new();
-            while let ast::Type::Named(name) = ty {
+        request: &mut AccessRequest,
+    ) -> Result<Option<ValueAccess>, SemanticError> {
+        let Some((index, remaining)) = programs.split_first() else {
+            let read = if request.terminal
+                && request.read == NumericRead::Value
+                && matches!(
+                    self.simple_type(scope, ty)?,
+                    Some(ast::SimpleType::Real { .. })
+                ) {
+                NumericRead::RealValue
+            } else {
+                request.read
+            };
+            if !request.terminal {
+                request.scopes.extend(self.entity_scopes(scope, ty)?);
+            }
+            return Ok(Some(ValueAccess::Read(read)));
+        };
+        match ty {
+            ast::Type::Named(name) => {
                 let (path, id) = self.namespace.resolve(scope, name)?;
-                if !seen.insert(id) {
-                    return Err(SemanticError::CyclicTypeAlias(path));
-                }
                 let Named::Type(declaration) = self.namespace.at(id)?.1 else {
                     return Ok(None);
                 };
-                *scope = path.scope;
-                ty = &declaration.underlying_type;
+                let key = (id, programs.len());
+                if !request.active.insert(key) {
+                    return Ok(None);
+                }
+                let access = self.value_access(
+                    &path.scope,
+                    &declaration.underlying_type,
+                    programs,
+                    request,
+                );
+                request.active.remove(&key);
+                // A direct SELECT names its concrete alternatives on the
+                // wire. A defined alias of a SELECT is itself a record
+                // identity and may be the target of a reference.
+                Ok(access?.map(|access| {
+                    if matches!(
+                        declaration.underlying_type,
+                        ast::Type::Named(_)
+                    ) && matches!(
+                        access,
+                        ValueAccess::Select(_) | ValueAccess::Alias { .. }
+                    ) {
+                        ValueAccess::Alias {
+                            keyword: path.name,
+                            next: Box::new(access),
+                        }
+                    } else {
+                        access
+                    }
+                }))
             }
-            let (base, lower) = match ty {
-                ast::Type::Simple(
-                    ast::SimpleType::String_ { .. }
-                    | ast::SimpleType::Binary { .. },
-                ) => {
-                    (ty, vec![Instruction::Constant(NumericValue::Integer(1))])
-                }
-                ast::Type::List { base, .. } => (
-                    base,
-                    vec![Instruction::Constant(NumericValue::Integer(1))],
-                ),
-                ast::Type::Array {
-                    base,
-                    bound: Some(bound),
-                    ..
-                } => {
-                    let Some(lower) =
-                        self.index_program(scope, &bound.lower)?
-                    else {
-                        return Ok(None);
-                    };
-                    (base, lower)
-                }
-                _ => return Ok(None),
-            };
-            indices.push(IndexSpec {
-                index: index.clone(),
-                lower,
-            });
-            ty = base;
+            ast::Type::Select { types, .. } => {
+                self.select_access(scope, types, programs, request)
+            }
+            _ => {
+                let (base, lower) = match ty {
+                    ast::Type::Simple(
+                        ast::SimpleType::String_ { .. }
+                        | ast::SimpleType::Binary { .. },
+                    ) => (
+                        ty,
+                        vec![Instruction::Constant(NumericValue::Integer(1))],
+                    ),
+                    ast::Type::List { base, .. } => (
+                        base.as_ref(),
+                        vec![Instruction::Constant(NumericValue::Integer(1))],
+                    ),
+                    ast::Type::Array {
+                        base,
+                        bound: Some(bound),
+                        ..
+                    } => {
+                        let Some(lower) =
+                            self.index_program(scope, &bound.lower)?
+                        else {
+                            return Ok(None);
+                        };
+                        (base.as_ref(), lower)
+                    }
+                    _ => return Ok(None),
+                };
+                Ok(self.value_access(scope, base, remaining, request)?.map(
+                    |next| ValueAccess::Index {
+                        spec: IndexSpec {
+                            index: index.clone(),
+                            lower,
+                        },
+                        next: Box::new(next),
+                    },
+                ))
+            }
         }
-        Ok(Some((ty, indices)))
+    }
+
+    fn select_access(
+        &mut self,
+        scope: &Scope,
+        types: &[String],
+        programs: &[Vec<Instruction>],
+        request: &mut AccessRequest,
+    ) -> Result<Option<ValueAccess>, SemanticError> {
+        let mut pending = types
+            .iter()
+            .map(|name| self.namespace.resolve(scope, name))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut seen = HashSet::new();
+        let mut alternatives = Vec::new();
+        while let Some((path, id)) = pending.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let Named::Type(declaration) = self.namespace.at(id)?.1 else {
+                continue;
+            };
+            if let ast::Type::Select { types, .. } =
+                &declaration.underlying_type
+            {
+                // A direct nested SELECT has no extra Part 21 wrapper.
+                for name in types {
+                    pending.push(self.namespace.resolve(&path.scope, name)?);
+                }
+            } else {
+                // Alias declarations retain their own selected wire name.
+                let key = (id, programs.len());
+                if !request.active.insert(key) {
+                    continue;
+                }
+                let access = self.value_access(
+                    &path.scope,
+                    &declaration.underlying_type,
+                    programs,
+                    request,
+                )?;
+                request.active.remove(&key);
+                if let Some(access) = access {
+                    alternatives.push((path.name, access));
+                }
+            }
+        }
+        alternatives.sort_unstable();
+        Ok((!alternatives.is_empty())
+            .then_some(ValueAccess::Select(alternatives)))
     }
 
     fn path_candidate(
@@ -507,32 +622,23 @@ impl<'a, 'st> Compiler<'a, 'st> {
         let Some((_, group)) = owner.last() else {
             return Ok(None);
         };
-        let mut type_scope = decl_scope.entity(attribute.entity());
-        let Some((ty, indices)) =
-            self.indexed_type(&mut type_scope, ty, programs)?
+        let type_scope = decl_scope.entity(attribute.entity());
+        let mut request = AccessRequest {
+            read,
+            terminal,
+            scopes: HashSet::new(),
+            active: HashSet::new(),
+        };
+        let Some(access) =
+            self.value_access(&type_scope, ty, programs, &mut request)?
         else {
             return Ok(None);
         };
-        let read = if terminal {
-            if read == NumericRead::Value
-                && matches!(
-                    self.simple_type(&type_scope, ty)?,
-                    Some(ast::SimpleType::Real { .. })
-                )
-            {
-                NumericRead::RealValue
-            } else {
-                read
-            }
-        } else {
-            next.extend(self.entity_scopes(&type_scope, ty)?);
-            read
-        };
+        next.extend(request.scopes);
         Ok(Some(PathAttribute {
             attribute,
             group: group.to_owned(),
-            read,
-            indices,
+            access,
         }))
     }
 

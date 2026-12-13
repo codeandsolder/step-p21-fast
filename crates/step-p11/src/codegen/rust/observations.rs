@@ -1,18 +1,14 @@
 //! Compile target-side graph observations from all entity domain programs.
 use crate::ir::{
-    AttributeIdentity, BoundValue, DerivationProgram, IndexSpec, Instruction,
-    PathAttribute, Schema, SimpleType, TypeRef,
+    AttributeIdentity, BoundValue, DerivationProgram, Instruction,
+    PathAttribute, Schema, SimpleType, TypeRef, ValueAccess,
 };
 use proc_macro2::TokenStream;
 use quote::quote;
 use std::collections::{BTreeMap, BTreeSet};
 
-type PathReads = BTreeSet<(
-    AttributeIdentity,
-    step_p21::tables::NumericRead,
-    Vec<IndexSpec>,
-    Vec<Vec<PathAttribute>>,
-)>;
+type PathReads =
+    BTreeSet<(AttributeIdentity, ValueAccess, Vec<Vec<PathAttribute>>)>;
 
 pub(super) fn collect(
     schema: &Schema,
@@ -34,11 +30,10 @@ pub(super) fn collect(
         }
     }
     let mut result = BTreeMap::<String, TokenStream>::new();
-    for (first, read, indices, remaining) in reads {
+    for (first, access, remaining) in reads {
         let entity = first.entity();
-        let (attribute, read) = super::domain::path_tokens(
-            &first, read, &indices, &remaining, path,
-        );
+        let (attribute, read) =
+            super::domain::path_tokens(&first, &access, &remaining, path);
         result.entry(entity.to_owned()).or_default().extend(
             quote!(#[holder(numeric_observation = (#attribute, #read))]),
         );
@@ -50,23 +45,36 @@ fn program_reads(program: &[Instruction], reads: &mut PathReads) {
     for instruction in program {
         if let Instruction::ReadPath(steps) = instruction {
             for candidate in steps.iter().flatten() {
-                for spec in &candidate.indices {
-                    program_reads(&spec.index, reads);
-                    program_reads(&spec.lower, reads);
-                }
+                access_reads(&candidate.access, reads);
             }
             // Each candidate of each hop may be the selected target.
             for index in 1..steps.len() {
                 for candidate in &steps[index] {
                     reads.insert((
                         candidate.attribute.clone(),
-                        candidate.read,
-                        candidate.indices.clone(),
+                        candidate.access.clone(),
                         steps[index + 1..].to_vec(),
                     ));
                 }
             }
         }
+    }
+}
+
+fn access_reads(access: &ValueAccess, reads: &mut PathReads) {
+    match access {
+        ValueAccess::Index { spec, next } => {
+            program_reads(&spec.index, reads);
+            program_reads(&spec.lower, reads);
+            access_reads(next, reads);
+        }
+        ValueAccess::Select(alternatives) => {
+            for (_, access) in alternatives {
+                access_reads(access, reads);
+            }
+        }
+        ValueAccess::Alias { next, .. } => access_reads(next, reads),
+        ValueAccess::Read(_) => {}
     }
 }
 
