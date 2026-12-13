@@ -44,21 +44,50 @@ pub struct IndexSpec {
     pub lower: Vec<Instruction>,
 }
 
-/// A qualifier is resolved against the actual selected wire type before
-/// applying its indexing rules. The descriptor preserves nested selections.
+/// A finite graph of type-directed qualifier operations. A recursive
+/// SELECT alias can revisit a node without consuming another index.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum ValueAccess {
+pub struct ValueAccess {
+    pub nodes: Vec<AccessNode>,
+    pub root: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum AccessNode {
     Read(NumericRead),
-    Index { spec: IndexSpec, next: Box<Self> },
-    Select(Vec<(String, Self)>),
-    Alias { keyword: String, next: Box<Self> },
+    Index { spec: IndexSpec, next: usize },
+    Select(Vec<(String, usize)>),
+    Alias { keyword: String, next: usize },
+    Forward(usize),
+    Unsupported,
 }
 
 struct AccessRequest {
     read: NumericRead,
     terminal: bool,
     scopes: HashSet<Scope>,
-    active: HashSet<(usize, usize)>,
+    nodes: Vec<AccessNode>,
+    named: HashMap<(usize, usize), usize>,
+}
+
+impl AccessRequest {
+    fn push(&mut self, node: AccessNode) -> usize {
+        let index = self.nodes.len();
+        self.nodes.push(node);
+        index
+    }
+
+    fn finish(self, root: usize) -> Option<ValueAccess> {
+        // A recursive cycle without a terminal read is not an indexable
+        // value. Keep other alternatives, including back edges, intact.
+        self.nodes
+            .iter()
+            .any(|node| matches!(node, AccessNode::Read(_)))
+            .then_some(ValueAccess {
+                nodes: self.nodes,
+                root,
+            })
+    }
 }
 
 struct AttributeStep<'a> {
@@ -455,7 +484,7 @@ impl<'a, 'st> Compiler<'a, 'st> {
         ty: &'st ast::Type,
         programs: &[Vec<Instruction>],
         request: &mut AccessRequest,
-    ) -> Result<Option<ValueAccess>, SemanticError> {
+    ) -> Result<usize, SemanticError> {
         let Some((index, remaining)) = programs.split_first() else {
             let read = if request.terminal
                 && request.read == NumericRead::Value
@@ -470,47 +499,34 @@ impl<'a, 'st> Compiler<'a, 'st> {
             if !request.terminal {
                 request.scopes.extend(self.entity_scopes(scope, ty)?);
             }
-            return Ok(Some(ValueAccess::Read(read)));
+            return Ok(request.push(AccessNode::Read(read)));
         };
-        match ty {
+        let node = match ty {
             ast::Type::Named(name) => {
                 let (path, id) = self.namespace.resolve(scope, name)?;
                 let Named::Type(declaration) = self.namespace.at(id)?.1 else {
-                    return Ok(None);
+                    return Ok(request.push(AccessNode::Unsupported));
                 };
-                let key = (id, programs.len());
-                if !request.active.insert(key) {
-                    return Ok(None);
-                }
-                let access = self.value_access(
+                let next = self.named_access(
+                    id,
                     &path.scope,
                     &declaration.underlying_type,
                     programs,
                     request,
-                );
-                request.active.remove(&key);
-                // A direct SELECT names its concrete alternatives on the
-                // wire. A defined alias of a SELECT is itself a record
-                // identity and may be the target of a reference.
-                Ok(access?.map(|access| {
-                    if matches!(
-                        declaration.underlying_type,
-                        ast::Type::Named(_)
-                    ) && matches!(
-                        access,
-                        ValueAccess::Select(_) | ValueAccess::Alias { .. }
-                    ) {
-                        ValueAccess::Alias {
-                            keyword: path.name,
-                            next: Box::new(access),
-                        }
-                    } else {
-                        access
+                )?;
+                if self
+                    .select_alias(&path.scope, &declaration.underlying_type)?
+                {
+                    AccessNode::Alias {
+                        keyword: path.name,
+                        next,
                     }
-                }))
+                } else {
+                    return Ok(next);
+                }
             }
             ast::Type::Select { types, .. } => {
-                self.select_access(scope, types, programs, request)
+                self.select_access(scope, types, programs, request)?
             }
             _ => {
                 let (base, lower) = match ty {
@@ -533,23 +549,70 @@ impl<'a, 'st> Compiler<'a, 'st> {
                         let Some(lower) =
                             self.index_program(scope, &bound.lower)?
                         else {
-                            return Ok(None);
+                            return Ok(request.push(AccessNode::Unsupported));
                         };
                         (base.as_ref(), lower)
                     }
-                    _ => return Ok(None),
+                    _ => return Ok(request.push(AccessNode::Unsupported)),
                 };
-                Ok(self.value_access(scope, base, remaining, request)?.map(
-                    |next| ValueAccess::Index {
-                        spec: IndexSpec {
-                            index: index.clone(),
-                            lower,
-                        },
-                        next: Box::new(next),
+                let next =
+                    self.value_access(scope, base, remaining, request)?;
+                AccessNode::Index {
+                    spec: IndexSpec {
+                        index: index.clone(),
+                        lower,
                     },
-                ))
+                    next,
+                }
             }
+        };
+        Ok(request.push(node))
+    }
+
+    fn named_access(
+        &mut self,
+        id: usize,
+        scope: &Scope,
+        ty: &'st ast::Type,
+        programs: &[Vec<Instruction>],
+        request: &mut AccessRequest,
+    ) -> Result<usize, SemanticError> {
+        let key = (id, programs.len());
+        if let Some(&node) = request.named.get(&key) {
+            return Ok(node);
         }
+        let node = request.push(AccessNode::Unsupported);
+        request.named.insert(key, node);
+        let next = self.value_access(scope, ty, programs, request)?;
+        request.nodes[node] = AccessNode::Forward(next);
+        Ok(node)
+    }
+
+    /// Only aliases of SELECT declarations require an additional wire
+    /// identity before dispatching their payload.
+    fn select_alias(
+        &self,
+        scope: &Scope,
+        ty: &'st ast::Type,
+    ) -> Result<bool, SemanticError> {
+        let ast::Type::Named(_) = ty else {
+            return Ok(false);
+        };
+        let mut scope = scope.clone();
+        let mut ty = ty;
+        let mut seen = HashSet::new();
+        while let ast::Type::Named(name) = ty {
+            let (path, id) = self.namespace.resolve(&scope, name)?;
+            if !seen.insert(id) {
+                return Err(SemanticError::CyclicTypeAlias(path));
+            }
+            let Named::Type(declaration) = self.namespace.at(id)?.1 else {
+                return Ok(false);
+            };
+            scope = path.scope;
+            ty = &declaration.underlying_type;
+        }
+        Ok(matches!(ty, ast::Type::Select { .. }))
     }
 
     fn select_access(
@@ -558,7 +621,7 @@ impl<'a, 'st> Compiler<'a, 'st> {
         types: &[String],
         programs: &[Vec<Instruction>],
         request: &mut AccessRequest,
-    ) -> Result<Option<ValueAccess>, SemanticError> {
+    ) -> Result<AccessNode, SemanticError> {
         let mut pending = types
             .iter()
             .map(|name| self.namespace.resolve(scope, name))
@@ -575,31 +638,22 @@ impl<'a, 'st> Compiler<'a, 'st> {
             if let ast::Type::Select { types, .. } =
                 &declaration.underlying_type
             {
-                // A direct nested SELECT has no extra Part 21 wrapper.
                 for name in types {
                     pending.push(self.namespace.resolve(&path.scope, name)?);
                 }
             } else {
-                // Alias declarations retain their own selected wire name.
-                let key = (id, programs.len());
-                if !request.active.insert(key) {
-                    continue;
-                }
-                let access = self.value_access(
+                let node = self.named_access(
+                    id,
                     &path.scope,
                     &declaration.underlying_type,
                     programs,
                     request,
                 )?;
-                request.active.remove(&key);
-                if let Some(access) = access {
-                    alternatives.push((path.name, access));
-                }
+                alternatives.push((path.name, node));
             }
         }
         alternatives.sort_unstable();
-        Ok((!alternatives.is_empty())
-            .then_some(ValueAccess::Select(alternatives)))
+        Ok(AccessNode::Select(alternatives))
     }
 
     fn path_candidate(
@@ -627,14 +681,15 @@ impl<'a, 'st> Compiler<'a, 'st> {
             read,
             terminal,
             scopes: HashSet::new(),
-            active: HashSet::new(),
+            nodes: Vec::new(),
+            named: HashMap::new(),
         };
-        let Some(access) =
-            self.value_access(&type_scope, ty, programs, &mut request)?
-        else {
+        let root =
+            self.value_access(&type_scope, ty, programs, &mut request)?;
+        next.extend(request.scopes.iter().cloned());
+        let Some(access) = request.finish(root) else {
             return Ok(None);
         };
-        next.extend(request.scopes);
         Ok(Some(PathAttribute {
             attribute,
             group: group.to_owned(),

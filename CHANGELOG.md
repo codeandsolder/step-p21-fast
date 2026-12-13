@@ -1,5 +1,9 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Compile indexed SELECT qualifier descriptors as finite graphs, preserving
+  recursive named aliases without imposing a fixed wrapper depth or expanding
+  repeated declaration paths.
+
 - Add canonical Part 21 text serialization for unsigned exchanges and decoded
   AST records, including BINARY, Unicode, anchors and external references.
   Reject malformed wire values and signed exchanges rather than emitting

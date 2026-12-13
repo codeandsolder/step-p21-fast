@@ -32,33 +32,60 @@ impl CapturedRead {
         mut value: &Parameter,
         read: NumericRead,
     ) -> Result<Self> {
-        if let Some((keyword, next)) = read.alias() {
-            if let Parameter::Ref(name) = value {
-                return Ok(Self::Reference(name.clone(), read));
-            }
-            if let Parameter::Typed {
-                keyword: actual,
-                parameter,
-            } = value
-                && actual.as_ref() == keyword
-            {
-                value = parameter;
-            }
-            return Ok(Self::selected(next, Self::parameter(value, next)?));
-        }
-        if read.selects_type() {
-            return match value {
-                Parameter::Typed { keyword, parameter } => {
-                    let next = read.select_type(keyword)?;
-                    Ok(Self::selected(next, Self::parameter(parameter, next)?))
+        let original = read;
+        let mut read = read;
+        loop {
+            if let Some((keyword, next)) = read.alias() {
+                if let Parameter::Ref(name) = value {
+                    return Ok(Self::selected(
+                        read,
+                        Self::Reference(name.clone(), read),
+                    ));
                 }
-                Parameter::Ref(name) => Ok(Self::Reference(name.clone(), read)),
-                Parameter::NotProvided => Ok(Self::indeterminate()),
-                _ => Err(Error::NumericEvaluation(
-                    "selected type cannot be indexed",
-                )),
-            };
+                if let Parameter::Typed {
+                    keyword: actual,
+                    parameter,
+                } = value
+                    && actual.as_ref() == keyword
+                {
+                    value = parameter;
+                }
+                read = next;
+            } else if read.selects_type() {
+                match value {
+                    Parameter::Typed { keyword, parameter } => {
+                        read = read.select_type(keyword)?;
+                        value = parameter;
+                    }
+                    Parameter::Ref(name) => {
+                        return Ok(Self::selected(
+                            read,
+                            Self::Reference(name.clone(), read),
+                        ));
+                    }
+                    Parameter::NotProvided => return Ok(Self::indeterminate()),
+                    _ => {
+                        return Err(Error::NumericEvaluation(
+                            "selected type cannot be indexed",
+                        ));
+                    }
+                }
+            } else {
+                break;
+            }
         }
+        let input = Self::parameter_payload(value, read)?;
+        Ok(if original == read {
+            input
+        } else {
+            Self::selected(read, input)
+        })
+    }
+
+    fn parameter_payload(
+        mut value: &Parameter,
+        read: NumericRead,
+    ) -> Result<Self> {
         while let Parameter::Typed { parameter, .. } = value {
             value = parameter;
         }
@@ -111,7 +138,7 @@ impl CapturedRead {
 
     pub(super) fn selected(read: NumericRead, value: Self) -> Self {
         match value {
-            Self::Value(_) | Self::Failed(_) => value,
+            Self::Value(_) | Self::Failed(_) | Self::Selected(..) => value,
             _ => Self::Selected(read, Box::new(value)),
         }
     }

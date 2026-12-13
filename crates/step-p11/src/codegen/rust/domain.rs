@@ -106,39 +106,34 @@ fn access_tokens(
     access: &crate::ir::ValueAccess,
     path: &syn::Path,
 ) -> TokenStream {
-    use crate::ir::ValueAccess;
-    let kind = quote!(#path::tables::NumericAccess);
-    match access {
-        ValueAccess::Read(read) => {
+    use crate::ir::AccessNode;
+    let kind = quote!(#path::tables::NumericAccessNode);
+    let nodes = access.nodes.iter().map(|node| match node {
+        AccessNode::Read(read) => {
             let read = format_ident!("{read:?}");
             quote!(#kind::Read(#path::tables::NumericRead::#read))
         }
-        ValueAccess::Index { spec, next } => {
-            let index = spec
-                .index
-                .iter()
-                .map(|instruction| instruction_tokens(instruction, path));
-            let lower = spec
-                .lower
-                .iter()
-                .map(|instruction| instruction_tokens(instruction, path));
-            let next = access_tokens(next, path);
-            quote!(#kind::Index { spec: #path::tables::NumericIndex { index: &[#(#index),*], lower: &[#(#lower),*] }, next: &#next })
+        AccessNode::Index { spec, next } => {
+            let index = spec.index.iter().map(|instruction| instruction_tokens(instruction, path));
+            let lower = spec.lower.iter().map(|instruction| instruction_tokens(instruction, path));
+            quote!(#kind::Index { spec: #path::tables::NumericIndex { index: &[#(#index),*], lower: &[#(#lower),*] }, next: #next })
         }
-        ValueAccess::Alias { keyword, next } => {
+        AccessNode::Alias { keyword, next } => {
             let keyword = keyword.to_ascii_uppercase();
-            let next = access_tokens(next, path);
-            quote!(#kind::Alias { keyword: #keyword, next: &#next })
+            quote!(#kind::Alias { keyword: #keyword, next: #next })
         }
-        ValueAccess::Select(alternatives) => {
+        AccessNode::Select(alternatives) => {
             let alternatives = alternatives.iter().map(|(keyword, access)| {
                 let keyword = keyword.to_ascii_uppercase();
-                let access = access_tokens(access, path);
-                quote!(#path::tables::NumericAlternative { keyword: #keyword, access: &#access })
+                quote!(#path::tables::NumericAlternative { keyword: #keyword, node: #access })
             });
             quote!(#kind::Select(&[#(#alternatives),*]))
         }
-    }
+        AccessNode::Forward(next) => quote!(#kind::Forward(#next)),
+        AccessNode::Unsupported => quote!(#kind::Unsupported),
+    });
+    let root = access.root;
+    quote!(#path::tables::NumericAccess { nodes: &[#(#nodes),*], root: #root })
 }
 
 pub(super) fn path_tokens(
@@ -154,11 +149,13 @@ pub(super) fn path_tokens(
             let attribute = attribute_tokens(&candidate.attribute, path);
             let group = candidate.group.to_ascii_uppercase();
             let access = access_tokens(&candidate.access, path);
-            quote!(#path::tables::NumericPathCandidate { attribute: #attribute, group: #group, access: &#access })
+            quote!(#path::tables::NumericPathCandidate { attribute: #attribute, group: #group, access: #access })
         });
         quote!(#path::tables::NumericPathStep { candidates: &[#(#candidates),*] })
     });
-    let read = if let crate::ir::ValueAccess::Read(read) = access {
+    let read = if let Some(crate::ir::AccessNode::Read(read)) =
+        access.nodes.get(access.root)
+    {
         if remaining.is_empty() {
             let terminal = format_ident!("{read:?}");
             quote!(#kind::#terminal)
@@ -167,7 +164,7 @@ pub(super) fn path_tokens(
         }
     } else {
         let access = access_tokens(access, path);
-        quote!(#kind::Access { access: &#access, steps: &[#(#steps),*] })
+        quote!(#kind::Access { access: #access, steps: &[#(#steps),*] })
     };
     (attribute, read)
 }

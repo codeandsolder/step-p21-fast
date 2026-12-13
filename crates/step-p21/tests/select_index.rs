@@ -16,6 +16,15 @@ SCHEMA select_index;
     END_TYPE;
     TYPE rows = LIST [0:?] OF nested_choice;
     END_TYPE;
+    TYPE recursive_choice = SELECT (values_list,values_array,recursive_alias);
+    END_TYPE;
+    TYPE recursive_alias = recursive_choice;
+    END_TYPE;
+    ENTITY recursive_sample;
+        items : LIST [0:limits[pick]] OF INTEGER;
+        limits : recursive_choice;
+        pick : INTEGER;
+    END_ENTITY;
     ENTITY sample;
         items : LIST [0:limits[pick]] OF INTEGER;
         limits : nested_choice;
@@ -152,5 +161,56 @@ fn defined_alias_references_resolve_before_select_dispatch() {
     let source =
         "DATA; #1=ALIAS_SAMPLE((1,2),VALUES_ARRAY((1,1,2)),1); ENDSEC;";
     let table: Tables = source.parse().unwrap();
+    table.validate_references().unwrap();
+}
+
+#[test]
+fn recursive_select_aliases_can_repeat_without_a_fixed_compilation_depth() {
+    for depth in [0, 1, 8, 32] {
+        let value = format!(
+            "{}VALUES_ARRAY((1,1,2)){}",
+            "RECURSIVE_ALIAS(".repeat(depth),
+            ")".repeat(depth)
+        );
+        let source =
+            format!("DATA; #1=RECURSIVE_SAMPLE((1,2),{value},1); ENDSEC;");
+        let table: Tables = source.parse().unwrap();
+        table.validate_references().unwrap();
+        assert!(
+            source
+                .replace("((1,2),", "((1,2,3),")
+                .parse::<Tables>()
+                .is_err(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn recursive_alias_reference_chain_resolves_its_terminal_selection_atomically()
+{
+    let mut table: Tables = "DATA; #1=RECURSIVE_SAMPLE((1,2),#2,1); ENDSEC;"
+        .parse()
+        .unwrap();
+    table
+        .append_data_section(
+            &"DATA; #2=RECURSIVE_ALIAS(#3); #3=RECURSIVE_ALIAS(#4); ENDSEC;"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
+    let before = table.clone();
+    assert!(matches!(
+        table.append_data_section(
+            &"DATA; #4=VALUES_ARRAY((2,2,1)); ENDSEC;".parse().unwrap()
+        ),
+        Err(Error::ReferencedNumericDomain { source_id: 1, .. })
+    ));
+    assert_eq!(table, before);
+    table
+        .append_data_section(
+            &"DATA; #4=VALUES_ARRAY((1,1,2)); ENDSEC;".parse().unwrap(),
+        )
+        .unwrap();
     table.validate_references().unwrap();
 }

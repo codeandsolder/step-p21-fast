@@ -62,19 +62,11 @@ fn program_reads(program: &[Instruction], reads: &mut PathReads) {
 }
 
 fn access_reads(access: &ValueAccess, reads: &mut PathReads) {
-    match access {
-        ValueAccess::Index { spec, next } => {
+    for node in &access.nodes {
+        if let crate::ir::AccessNode::Index { spec, .. } = node {
             program_reads(&spec.index, reads);
             program_reads(&spec.lower, reads);
-            access_reads(next, reads);
         }
-        ValueAccess::Select(alternatives) => {
-            for (_, access) in alternatives {
-                access_reads(access, reads);
-            }
-        }
-        ValueAccess::Alias { next, .. } => access_reads(next, reads),
-        ValueAccess::Read(_) => {}
     }
 }
 

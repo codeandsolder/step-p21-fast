@@ -217,7 +217,7 @@ pub enum NumericRead {
         steps: &'static [NumericPathStep],
     },
     Access {
-        access: &'static NumericAccess,
+        access: NumericAccess,
         steps: &'static [NumericPathStep],
     },
 }
@@ -233,39 +233,60 @@ pub struct NumericPathStep {
 pub struct NumericPathCandidate {
     pub attribute: NumericAttribute,
     pub group: &'static str,
-    pub access: &'static NumericAccess,
+    pub access: NumericAccess,
 }
 
-/// Type-directed observation of a qualified value. SELECT branches retain
-/// their wire declaration identity; index steps retain their own bound.
+/// A cursor into a finite graph of type-directed observation operations.
+///
+/// Node IDs, rather than recursive references, make equality and hashing
+/// finite even when a SELECT alias points back to its own declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum NumericAccess {
+pub struct NumericAccess {
+    pub nodes: &'static [NumericAccessNode],
+    pub root: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum NumericAccessNode {
     Read(NumericRead),
-    Index {
-        spec: NumericIndex,
-        next: &'static Self,
-    },
+    Index { spec: NumericIndex, next: usize },
     Select(&'static [NumericAlternative]),
-    Alias {
-        keyword: &'static str,
-        next: &'static Self,
-    },
+    Alias { keyword: &'static str, next: usize },
+    Forward(usize),
+    Unsupported,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NumericAlternative {
     pub keyword: &'static str,
-    pub access: &'static NumericAccess,
+    pub node: usize,
 }
 
 impl NumericAccess {
+    const fn at(self, root: usize) -> Self {
+        Self { root, ..self }
+    }
+
+    const fn node(self) -> NumericAccessNode {
+        let mut current = self.root;
+        let mut remaining = self.nodes.len();
+        while remaining != 0 && current < self.nodes.len() {
+            match self.nodes[current] {
+                NumericAccessNode::Forward(next) => current = next,
+                node => return node,
+            }
+            remaining -= 1;
+        }
+        NumericAccessNode::Unsupported
+    }
+
     pub(super) const fn read(
-        &'static self,
+        self,
         steps: &'static [NumericPathStep],
     ) -> NumericRead {
-        match self {
-            Self::Read(read) if steps.is_empty() => *read,
-            Self::Read(_) => NumericRead::Path { steps },
+        match self.node() {
+            NumericAccessNode::Read(read) if steps.is_empty() => read,
+            NumericAccessNode::Read(_) => NumericRead::Path { steps },
             _ => NumericRead::Access {
                 access: self,
                 steps,
@@ -277,22 +298,17 @@ impl NumericAccess {
         self,
         lower: bool,
     ) -> Vec<&'static [NumericInstruction]> {
-        let mut pending = vec![self];
-        let mut programs = Vec::new();
-        while let Some(access) = pending.pop() {
-            match access {
-                Self::Index { spec, next } => {
-                    programs.push(if lower { spec.lower } else { spec.index });
-                    pending.push(*next);
+        // Every node belongs to this descriptor's reachable compilation
+        // graph. Visit each once, including shared and recursive branches.
+        self.nodes
+            .iter()
+            .filter_map(|node| match node {
+                NumericAccessNode::Index { spec, .. } => {
+                    Some(if lower { spec.lower } else { spec.index })
                 }
-                Self::Select(alternatives) => pending.extend(
-                    alternatives.iter().map(|alternative| *alternative.access),
-                ),
-                Self::Alias { next, .. } => pending.push(*next),
-                Self::Read(_) => {}
-            }
-        }
-        programs
+                _ => None,
+            })
+            .collect()
     }
 }
 
@@ -346,55 +362,53 @@ pub(super) fn index_offset(
 
 impl NumericRead {
     pub(super) const fn indexed_tail(self) -> Option<(NumericIndex, Self)> {
-        let Self::Access {
-            access: NumericAccess::Index { spec, next },
-            steps,
-        } = self
-        else {
+        let Self::Access { access, steps } = self else {
             return None;
         };
-        Some((*spec, next.read(steps)))
+        let NumericAccessNode::Index { spec, next } = access.node() else {
+            return None;
+        };
+        Some((spec, access.at(next).read(steps)))
     }
 
     pub(super) fn select_type(self, keyword: &str) -> Result<Self> {
         let Self::Access { access, steps } = self else {
             return Err(Error::NumericEvaluation("missing SELECT observation"));
         };
-        let next = match access {
-            NumericAccess::Select(alternatives) => alternatives
+        let next = match access.node() {
+            NumericAccessNode::Select(alternatives) => alternatives
                 .iter()
                 .find(|alternative| alternative.keyword == keyword)
-                .map(|alternative| alternative.access),
-            NumericAccess::Alias {
+                .map(|alternative| alternative.node),
+            NumericAccessNode::Alias {
                 keyword: expected,
                 next,
-            } if *expected == keyword => Some(*next),
+            } if expected == keyword => Some(next),
             _ => None,
         }
         .ok_or(Error::NumericEvaluation("selected type cannot be indexed"))?;
-        Ok(next.read(steps))
+        Ok(access.at(next).read(steps))
     }
 
     pub(super) const fn alias(self) -> Option<(&'static str, Self)> {
-        if let Self::Access {
-            access: NumericAccess::Alias { keyword, next },
-            steps,
-        } = self
+        if let Self::Access { access, steps } = self
+            && let NumericAccessNode::Alias { keyword, next } = access.node()
         {
-            Some((*keyword, next.read(steps)))
+            Some((keyword, access.at(next).read(steps)))
         } else {
             None
         }
     }
 
     pub(super) const fn selects_type(self) -> bool {
-        matches!(
-            self,
-            Self::Access {
-                access: NumericAccess::Select(_) | NumericAccess::Alias { .. },
-                ..
-            }
-        )
+        if let Self::Access { access, .. } = self {
+            matches!(
+                access.node(),
+                NumericAccessNode::Select(_) | NumericAccessNode::Alias { .. }
+            )
+        } else {
+            false
+        }
     }
 
     pub(super) fn read(
