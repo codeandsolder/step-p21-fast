@@ -101,12 +101,12 @@ fn section_namespaces_and_mutation_are_consistent() -> anyhow::Result<()> {
         updated.entity(3).map(|entity| entity.source().ordinal),
         Some(0)
     );
-    assert!(
+    assert_eq!(
         document
             .references(0)
             .ok_or_else(|| anyhow::anyhow!("updated graph"))?
-            .refs(1)
-            .is_empty()
+            .refs(1),
+        &[]
     );
     assert_eq!(
         document
