@@ -9,7 +9,7 @@ fn decoded_strings_and_binary_round_trip() -> anyhow::Result<()> {
     let values = [
         Parameter::string("O'Brien\\X2\\not a directive😀é\0\n"),
         r#""30F""#.parse()?,
-        r#"!EXTENSION((#18446744073709551615,@42,#CONST,@CONST,$,*,(),.T.))"#
+        "!EXTENSION((#18446744073709551615,@42,#CONST,@CONST,$,*,(),.T.))"
             .parse()?,
     ];
     for value in values {
@@ -34,8 +34,8 @@ fn real_round_trip_preserves_bits_and_kind() -> anyhow::Result<()> {
         f64::MAX,
         f64::MIN_POSITIVE,
         f64::from_bits(1),
-        1.0000000000000002,
-        -1.2345678901234567e-200,
+        1.000_000_000_000_000_2,
+        -1.234_567_890_123_456_7e-200,
     ] {
         let mut output = String::new();
         write_parameter(&Parameter::Real(number), &mut output)?;
