@@ -383,7 +383,8 @@ impl<'st> Namespace<'st> {
 
     /// Resolve a local named data type for the current wire-layout compiler.
     ///
-    /// For general schema-level symbol resolution, use [Self::resolve_symbol].
+    /// For general schema-level symbol resolution, use
+    /// [`Self::resolve_symbol`].
     ///
     /// Error
     /// ------

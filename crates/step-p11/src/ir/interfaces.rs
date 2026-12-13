@@ -50,7 +50,10 @@ fn bind<'st>(
     binding: Binding,
     ast: &[(Path, Named<'st>)],
 ) -> Result<bool, SemanticError> {
-    match names.get_mut(scope).expect("indexed schema").entry(name) {
+    let bindings = names
+        .get_mut(scope)
+        .ok_or_else(|| SemanticError::UnknownInterfaceSchema(scope.clone()))?;
+    match bindings.entry(name) {
         Entry::Vacant(slot) => {
             slot.insert(binding);
             Ok(true)
