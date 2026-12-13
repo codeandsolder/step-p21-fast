@@ -3,6 +3,9 @@ use super::{
     AttributeSlot, Domain, EntityLayout,
     domain::{NumericCheck, ValueKey},
     numeric::{NumericAttribute, NumericContext, NumericRead, NumericValue},
+    numeric_evaluation::{
+        GraphLookup, ReadAddress, ResolvedReference, Unresolved,
+    },
     numeric_inputs::{CapturedInputs, CapturedRead, DeferredNumericCheck},
     uniqueness::{KeyTarget, UniqueCheck},
 };
@@ -179,12 +182,7 @@ impl DeferredCheck {
                 check.validate(|name| index.key_target(existing, name))
             }
             Self::Numeric(check) => {
-                let evaluator = GraphNumericContext {
-                    index,
-                    existing,
-                    active: RefCell::new(HashSet::new()),
-                };
-                check.validate(&|name, read| evaluator.reference(name, read))
+                check.validate(&GraphNumericContext { index, existing })
             }
         }
     }
@@ -213,11 +211,7 @@ impl NumericContext for DeferredContext<'_> {
         attribute: NumericAttribute,
         read: NumericRead,
     ) -> Result<NumericValue> {
-        self.reads
-            .evaluate(&|name, _| {
-                Err(Error::PendingNumericReference(name.clone()))
-            })
-            .read(attribute, read)
+        self.reads.evaluate(&Unresolved).read(attribute, read)
     }
 
     fn capture_read(
@@ -732,15 +726,14 @@ impl ReferenceIndex {
 struct GraphNumericContext<'a> {
     index: &'a ReferenceIndex,
     existing: &'a ReferenceIndex,
-    active: RefCell<HashSet<(u64, NumericRead)>>,
 }
 
-impl GraphNumericContext<'_> {
-    fn reference<'a>(
-        &'a self,
-        name: &'a Name,
+impl GraphLookup for GraphNumericContext<'_> {
+    fn reference(
+        &self,
+        name: &Name,
         read: NumericRead,
-    ) -> Result<NumericValue> {
+    ) -> Result<ResolvedReference> {
         let mut aliases = HashSet::new();
         let mut name = name;
         loop {
@@ -757,7 +750,8 @@ impl GraphNumericContext<'_> {
                     return Err(Error::PendingNumericReference(name.clone()));
                 }
                 Some(ReferenceTarget::Entity(_)) => {
-                    return self.entity(*id, read);
+                    return Self::entity_address(*id, read)
+                        .map(ResolvedReference::Read);
                 }
                 Some(ReferenceTarget::Defined(_)) => {}
             }
@@ -780,12 +774,29 @@ impl GraphNumericContext<'_> {
             if let Parameter::Ref(next) = parameter {
                 name = next;
             } else {
-                return read.read(parameter);
+                return read.read(parameter).map(ResolvedReference::Value);
             }
         }
     }
 
-    fn entity(&self, id: u64, read: NumericRead) -> Result<NumericValue> {
+    fn input(&self, address: ReadAddress) -> Result<CapturedRead> {
+        let id = address
+            .entity
+            .ok_or(Error::NumericEvaluation("missing graph identity"))?;
+        let observations = self
+            .index
+            .observations
+            .get(&id)
+            .or_else(|| self.existing.observations.get(&id))
+            .ok_or(Error::NumericEvaluation(
+                "missing target entity observations",
+            ))?;
+        Ok(observations.get(address.attribute, address.read))
+    }
+}
+
+impl GraphNumericContext<'_> {
+    const fn entity_address(id: u64, read: NumericRead) -> Result<ReadAddress> {
         let NumericRead::Path {
             attributes,
             terminal,
@@ -800,7 +811,7 @@ impl GraphNumericContext<'_> {
                 "empty entity observation path",
             ));
         };
-        let remaining = if tail.is_empty() {
+        let read = if tail.is_empty() {
             *terminal
         } else {
             NumericRead::Path {
@@ -808,20 +819,10 @@ impl GraphNumericContext<'_> {
                 terminal,
             }
         };
-        let observations = self
-            .index
-            .observations
-            .get(&id)
-            .or_else(|| self.existing.observations.get(&id))
-            .ok_or(Error::NumericEvaluation(
-                "missing target entity observations",
-            ))?;
-        if !self.active.borrow_mut().insert((id, read)) {
-            return Err(Error::CyclicDerivedAttribute(*attribute));
-        }
-        let lookup = |name: &Name, read| self.reference(name, read);
-        let result = observations.evaluate(&lookup).read(*attribute, remaining);
-        self.active.borrow_mut().remove(&(id, read));
-        result
+        Ok(ReadAddress {
+            entity: Some(id),
+            attribute: *attribute,
+            read,
+        })
     }
 }
