@@ -56,6 +56,22 @@ SCHEMA narrowing;
     ENTITY flag_child SUBTYPE OF (flag_root);
         SELF\flag_root.flag : BOOLEAN;
     END_ENTITY;
+    ENTITY item;
+    END_ENTITY;
+    ENTITY left SUBTYPE OF (item);
+    END_ENTITY;
+    ENTITY right SUBTYPE OF (item);
+    END_ENTITY;
+    ENTITY other SUBTYPE OF (item);
+    END_ENTITY;
+    TYPE allowed_items = SELECT (left, right);
+    END_TYPE;
+    ENTITY collection;
+        items : SET [1:?] OF item;
+    END_ENTITY;
+    ENTITY narrowed_collection SUBTYPE OF (collection);
+        SELF\collection.items : SET [1:?] OF allowed_items;
+    END_ENTITY;
 END_SCHEMA;
 "
 );
@@ -192,4 +208,24 @@ fn narrowed_integer_bounds_accept_original_real_encoding() {
             "{record}"
         );
     }
+}
+
+#[test]
+fn entity_select_restriction_keeps_original_reference_encoding() {
+    let table: Tables = "DATA; #1=NARROWED_COLLECTION((#2,#3)); #2=LEFT(); #3=RIGHT(); #4=OTHER(); #5=COLLECTION((#4)); ENDSEC;"
+        .parse()
+        .unwrap();
+    assert_eq!(
+        EntityTable::<NarrowedCollectionHolder>::get_owned(&table, 1)
+            .unwrap()
+            .collection
+            .items
+            .len(),
+        2
+    );
+    assert!(
+        "DATA; #1=NARROWED_COLLECTION((#2)); #2=OTHER(); ENDSEC;"
+            .parse::<Tables>()
+            .is_err()
+    );
 }

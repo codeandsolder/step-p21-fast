@@ -108,11 +108,14 @@
 extern crate self as step_p21;
 
 pub mod ast;
+#[cfg(feature = "legacy-cad-encoding")]
+pub mod encoding;
 pub mod error;
 pub mod graph;
 pub mod header;
 pub mod parser;
 pub mod primitive;
+pub mod source;
 pub mod tables;
 pub mod text;
 

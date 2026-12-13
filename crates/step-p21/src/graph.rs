@@ -5,17 +5,197 @@
 //! external reference resolution and EXPRESS validation are separate concerns.
 
 use crate::ast::{EntityInstance, Name, Parameter, Record};
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    ops::{Index, IndexMut},
+};
+
+/// Ordered STEP records with stable ordinals, independent of their storage.
+pub trait EntityRecords: Index<usize, Output = EntityInstance> {
+    /// Number of original and appended records.
+    fn len(&self) -> usize;
+    /// Whether the table contains no records.
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    /// Resolve a record by ordinal.
+    fn get(&self, ordinal: usize) -> Option<&EntityInstance>;
+    /// Iterate all records in ordinal order.
+    fn iter(&self) -> impl Iterator<Item = &EntityInstance>;
+}
+
+impl<T> EntityRecords for T
+where
+    T: AsRef<[EntityInstance]> + Index<usize, Output = EntityInstance> + ?Sized,
+{
+    fn len(&self) -> usize {
+        self.as_ref().len()
+    }
+
+    fn get(&self, ordinal: usize) -> Option<&EntityInstance> {
+        self.as_ref().get(ordinal)
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &EntityInstance> {
+        self.as_ref().iter()
+    }
+}
+
+/// Editable ordered records that also support appending new entities.
+pub trait AppendEntityRecords: EntityRecords + IndexMut<usize> {
+    /// Append a record without changing any existing ordinal.
+    fn push(&mut self, entity: EntityInstance);
+}
+
+impl AppendEntityRecords for Vec<EntityInstance> {
+    fn push(&mut self, entity: EntityInstance) {
+        Self::push(self, entity);
+    }
+}
+
+/// A disposable semantic projection of an immutable entity table.
+///
+/// Records retain their original ordinals. Only records actually edited are
+/// cloned, and synthetic records are owned in a separate append-only buffer.
+/// A child projection can borrow another projection without copying its edits.
+#[derive(Debug)]
+pub struct EntityOverlay<'a, E: EntityRecords + ?Sized> {
+    base: &'a E,
+    replacements: BTreeMap<usize, EntityInstance>,
+    appended: Vec<EntityInstance>,
+}
+
+impl<'a, E: EntityRecords + ?Sized> EntityOverlay<'a, E> {
+    /// Begin an empty projection borrowing all original records.
+    #[must_use = "use the projection to read and edit the source records"]
+    pub const fn new(base: &'a E) -> Self {
+        Self {
+            base,
+            replacements: BTreeMap::new(),
+            appended: Vec::new(),
+        }
+    }
+}
+
+impl<E: EntityRecords + ?Sized> EntityRecords for EntityOverlay<'_, E> {
+    fn len(&self) -> usize {
+        self.base.len() + self.appended.len()
+    }
+
+    fn get(&self, ordinal: usize) -> Option<&EntityInstance> {
+        if ordinal < self.base.len() {
+            self.replacements
+                .get(&ordinal)
+                .or_else(|| self.base.get(ordinal))
+        } else {
+            self.appended.get(ordinal - self.base.len())
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &EntityInstance> {
+        let mut replacements = self.replacements.iter().peekable();
+        self.base
+            .iter()
+            .enumerate()
+            .map(move |(ordinal, original)| {
+                if replacements.peek().is_some_and(|(key, _)| **key == ordinal)
+                {
+                    replacements
+                        .next()
+                        .map_or(original, |(_, replacement)| replacement)
+                } else {
+                    original
+                }
+            })
+            .chain(self.appended.iter())
+    }
+}
+
+impl<E: EntityRecords + ?Sized> Index<usize> for EntityOverlay<'_, E> {
+    type Output = EntityInstance;
+
+    fn index(&self, ordinal: usize) -> &Self::Output {
+        if ordinal < self.base.len() {
+            self.replacements
+                .get(&ordinal)
+                .unwrap_or_else(|| &self.base[ordinal])
+        } else {
+            &self.appended[ordinal - self.base.len()]
+        }
+    }
+}
+
+impl<E: EntityRecords + ?Sized> IndexMut<usize> for EntityOverlay<'_, E> {
+    fn index_mut(&mut self, ordinal: usize) -> &mut Self::Output {
+        if ordinal < self.base.len() {
+            self.replacements
+                .entry(ordinal)
+                .or_insert_with(|| self.base[ordinal].clone())
+        } else {
+            &mut self.appended[ordinal - self.base.len()]
+        }
+    }
+}
+
+impl<E: EntityRecords + ?Sized> AppendEntityRecords for EntityOverlay<'_, E> {
+    fn push(&mut self, entity: EntityInstance) {
+        self.appended.push(entity);
+    }
+}
 
 /// Index entity IDs by original ordinal. For duplicate IDs this tolerant
 /// index retains the last occurrence, as required by some CAD repair callers.
 #[must_use = "the index is needed to locate authored records"]
-pub fn build_index(entities: &[EntityInstance]) -> HashMap<u64, usize> {
+pub fn build_index(
+    entities: &(impl EntityRecords + ?Sized),
+) -> HashMap<u64, usize> {
     entities
         .iter()
         .enumerate()
         .map(|(index, entity)| (entity_id(entity), index))
         .collect()
+}
+
+pub(crate) fn indexed_entry<'a>(
+    id: u64,
+    entities: &'a (impl EntityRecords + ?Sized),
+    index: &HashMap<u64, usize, impl std::hash::BuildHasher>,
+) -> Option<(usize, &'a EntityInstance)> {
+    let ordinal = *index.get(&id)?;
+    let entity = entities.get(ordinal)?;
+    (entity_id(entity) == id).then_some((ordinal, entity))
+}
+
+/// Resolve an authored ID only when the index names the correct existing
+/// entity.
+#[must_use = "A missing or stale entity must not be used as source evidence."]
+pub fn indexed_entity<'a>(
+    id: u64,
+    entities: &'a (impl EntityRecords + ?Sized),
+    index: &HashMap<u64, usize, impl std::hash::BuildHasher>,
+) -> Option<&'a EntityInstance> {
+    indexed_entry(id, entities, index).map(|(_, entity)| entity)
+}
+
+/// Resolve the checked ordinal of an authored entity for an in-place edit.
+#[must_use = "Use only a validated source ordinal."]
+pub fn indexed_entity_ordinal(
+    id: u64,
+    entities: &(impl EntityRecords + ?Sized),
+    index: &HashMap<u64, usize, impl std::hash::BuildHasher>,
+) -> Option<usize> {
+    indexed_entry(id, entities, index).map(|(ordinal, _)| ordinal)
+}
+
+/// Resolve an authored entity for mutation, rejecting missing or stale indices.
+#[must_use = "Use the checked mutable source entity."]
+pub fn indexed_entity_mut<'a>(
+    id: u64,
+    entities: &'a mut (impl EntityRecords + IndexMut<usize> + ?Sized),
+    index: &HashMap<u64, usize, impl std::hash::BuildHasher>,
+) -> Option<&'a mut EntityInstance> {
+    let ordinal = indexed_entity_ordinal(id, entities, index)?;
+    Some(&mut entities[ordinal])
 }
 
 /// Return a simple record without flattening a complex instance.
@@ -76,6 +256,14 @@ pub const fn entity_id(entity: &EntityInstance) -> u64 {
     }
 }
 
+/// Set an entity's own ID without rewriting its references.
+pub const fn set_entity_id(entity: &mut EntityInstance, new_id: u64) {
+    match entity {
+        EntityInstance::Simple { id, .. }
+        | EntityInstance::Complex { id, .. } => *id = new_id,
+    }
+}
+
 /// Read a local numeric entity reference without coercing other reference
 /// kinds.
 #[must_use = "the ID identifies the referenced entity"]
@@ -86,24 +274,49 @@ pub const fn entity_ref_value(parameter: &Parameter) -> Option<u64> {
     }
 }
 
+// A depth-first traversal shared by borrowed and mutable parameters. Flat
+// records need no worklist allocation; only suspended sibling iterators do.
+fn walk_parameters<I: ExactSizeIterator>(
+    mut current: I,
+    mut descend: impl FnMut(I::Item) -> Option<I>,
+) {
+    let mut pending = Vec::new();
+    loop {
+        if let Some(parameter) = current.next() {
+            if let Some(children) = descend(parameter) {
+                if current.len() != 0 {
+                    pending.push(current);
+                }
+                current = children;
+            }
+        } else if let Some(parent) = pending.pop() {
+            current = parent;
+        } else {
+            break;
+        }
+    }
+}
+
 /// Visit all references in parameter order, including nested typed values
 /// and aggregates. Repeated occurrences and non-entity names are preserved.
 pub fn visit_parameter_refs<'a>(
     parameter: &'a Parameter,
     visit: &mut impl FnMut(&'a Name),
 ) {
-    match parameter {
-        Parameter::Ref(name) => visit(name),
-        Parameter::List(values) => {
-            for value in values {
-                visit_parameter_refs(value, visit);
+    walk_parameters(
+        std::slice::from_ref(parameter).iter(),
+        |value| match value {
+            Parameter::List(values) => Some(values.iter()),
+            Parameter::Typed { parameter, .. } => {
+                Some(std::slice::from_ref(parameter.as_ref()).iter())
             }
-        }
-        Parameter::Typed { parameter, .. } => {
-            visit_parameter_refs(parameter, visit);
-        }
-        _ => {}
-    }
+            Parameter::Ref(name) => {
+                visit(name);
+                None
+            }
+            _ => None,
+        },
+    );
 }
 
 /// Mutably visit all reference occurrences in authored order.
@@ -111,18 +324,19 @@ pub fn visit_parameter_refs_mut(
     parameter: &mut Parameter,
     visit: &mut impl FnMut(&mut Name),
 ) {
-    match parameter {
-        Parameter::Ref(name) => visit(name),
-        Parameter::List(values) => {
-            for value in values {
-                visit_parameter_refs_mut(value, visit);
+    walk_parameters(std::slice::from_mut(parameter).iter_mut(), |value| {
+        match value {
+            Parameter::List(values) => Some(values.iter_mut()),
+            Parameter::Typed { parameter, .. } => {
+                Some(std::slice::from_mut(parameter.as_mut()).iter_mut())
             }
+            Parameter::Ref(name) => {
+                visit(name);
+                None
+            }
+            _ => None,
         }
-        Parameter::Typed { parameter, .. } => {
-            visit_parameter_refs_mut(parameter, visit);
-        }
-        _ => {}
-    }
+    });
 }
 
 /// Visit local numeric entity references in a parameter.
@@ -196,12 +410,12 @@ impl ReferenceGraph {
     /// records. For malformed duplicate IDs, preserve every authored dependency
     /// rather than silently dropping edges from the earlier record.
     #[must_use = "the graph is needed for subsequent reference queries"]
-    pub fn new(entities: &[EntityInstance]) -> Self {
+    pub fn new(entities: &(impl EntityRecords + ?Sized)) -> Self {
         let mut forward: HashMap<u64, Vec<u64>> =
             HashMap::with_capacity(entities.len());
         let mut inbound: HashMap<u64, Vec<u64>> =
             HashMap::with_capacity(entities.len());
-        for entity in entities {
+        for entity in entities.iter() {
             let parent = entity_id(entity);
             let mut children = Vec::new();
             visit_entity_refs(entity, &mut |child| children.push(child));
@@ -251,7 +465,7 @@ impl ReferenceGraph {
     pub fn references_only_in_slot(
         &self,
         id: u64,
-        entities: &[EntityInstance],
+        entities: &(impl EntityRecords + ?Sized),
         index: &HashMap<u64, usize>,
         parent_names: &[&str],
         slot: usize,
@@ -266,7 +480,7 @@ impl ReferenceGraph {
     pub fn references_only_in_slots(
         &self,
         id: u64,
-        entities: &[EntityInstance],
+        entities: &(impl EntityRecords + ?Sized),
         index: &HashMap<u64, usize>,
         slot_for_name: impl Fn(&str) -> Option<usize>,
     ) -> bool {
