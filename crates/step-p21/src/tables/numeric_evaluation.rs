@@ -135,7 +135,7 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
                 self.cache.values.insert(address, value);
             }
             Frame::Program { entity, code, base } => {
-                self.program(entity, code, base)?
+                self.program(entity, code, base)?;
             }
             Frame::Derive {
                 address,
@@ -175,7 +175,7 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
                 match self.graph.reference(&name, read)? {
                     ResolvedReference::Value(value) => self.stack.push(value),
                     ResolvedReference::Read(target) => {
-                        self.frames.push(Frame::Read(target))
+                        self.frames.push(Frame::Read(target));
                     }
                 }
             }
@@ -185,7 +185,7 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
                     remaining: programs.into_iter(),
                     previous: None,
                     awaiting: false,
-                })
+                });
             }
             CapturedRead::Failed(reason) => {
                 return Err(Error::CapturedNumericInput {

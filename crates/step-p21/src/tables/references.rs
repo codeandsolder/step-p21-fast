@@ -796,7 +796,7 @@ impl GraphLookup for GraphNumericContext<'_> {
 }
 
 impl GraphNumericContext<'_> {
-    fn entity_address(id: u64, read: NumericRead) -> Result<ReadAddress> {
+    const fn entity_address(id: u64, read: NumericRead) -> Result<ReadAddress> {
         let NumericRead::Path {
             attributes,
             terminal,
