@@ -70,18 +70,24 @@ fn group_qualification_uses_actual_facet_not_just_inherited_slot() {
     // All these entity alternatives have different actual groups. In the
     // absent-group case the upper bound is indeterminate, not the value of
     // a same-spelled inherited field or another SELECT alternative.
-    for record in ["SECOND_FACET(1)", "UNRELATED(1)", "LABEL_TEXT('x')"] {
+    for record in ["SECOND_FACET(1)", "UNRELATED(1)"] {
         let source = format!(
             "DATA; #1=QUALIFIED_CHECK((1,2,3),#2); #2={record}; ENDSEC;"
         );
         let table: Tables = source.parse().unwrap();
         table.validate_references().unwrap();
     }
-    let table: Tables =
+    // A scalar is not an entity with a missing group.
+    assert!(matches!(
         "DATA; #1=QUALIFIED_CHECK((1,2,3),LABEL_TEXT('x')); ENDSEC;"
-            .parse()
-            .unwrap();
-    table.validate_references().unwrap();
+            .parse::<Tables>(),
+        Err(Error::EntityAttribute { .. })
+    ));
+    assert!(matches!(
+        "DATA; #1=QUALIFIED_CHECK((1,2,3),#2); #2=LABEL_TEXT('x'); ENDSEC;"
+            .parse::<Tables>(),
+        Err(Error::ReferencedNumericDomain { .. })
+    ));
     for record in [
         "FIRST_FACET(1,7)",
         "(BASE_ITEM(1) FIRST_FACET(7) SECOND_FACET())",

@@ -242,7 +242,7 @@ impl NumericRead {
             return Err(Error::PendingNumericReference(name.clone()));
         }
         let count = match (self, parameter) {
-            (_, Parameter::NotProvided) | (Self::Path { .. }, _) => {
+            (_, Parameter::NotProvided) => {
                 return Ok(NumericValue::Indeterminate);
             }
             (Self::Value | Self::IntegerValue, Parameter::Integer(value)) => {
