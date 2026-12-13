@@ -1,8 +1,9 @@
 //! Schema-aware internal and external Part 21 entity mapping.
 use super::{
+    expression_value::ExpressionValue,
     numeric::{
         NumericAttribute, NumericContext, NumericDerivation, NumericProgram,
-        NumericRead, NumericValue,
+        NumericRead,
     },
     numeric_evaluation::{Evaluation, Unresolved},
     numeric_inputs::CapturedRead,
@@ -530,7 +531,7 @@ impl NumericContext for AttributeContext<'_, '_> {
         &self,
         attribute: NumericAttribute,
         read: NumericRead,
-    ) -> Result<NumericValue> {
+    ) -> Result<ExpressionValue> {
         self.parts.read(attribute, read)
     }
 
@@ -634,7 +635,7 @@ impl NumericContext for EntityParts<'_> {
         &self,
         attribute: NumericAttribute,
         read: NumericRead,
-    ) -> Result<NumericValue> {
+    ) -> Result<ExpressionValue> {
         self.evaluation.borrow_mut().read(
             attribute,
             read,

@@ -61,6 +61,14 @@ SCHEMA sequence_derivations;
     DERIVE
         combined : STRING := destination.combined;
     END_ENTITY;
+    ENTITY direct_observation;
+        items : LIST [0:LENGTH(marker + prefix)] OF INTEGER;
+        marker : STRING;
+    END_ENTITY;
+    ENTITY direct_bits;
+        items : LIST [0:BLENGTH(marker + %01)] OF INTEGER;
+        marker : BINARY;
+    END_ENTITY;
     ENTITY cyclic;
         items : LIST [0:LENGTH(a)] OF INTEGER;
     DERIVE
@@ -146,4 +154,22 @@ fn derived_sequence_graph_dependencies_resolve_atomically() {
 #[test]
 fn sequence_derivation_cycles_are_rejected() {
     assert!("DATA; #1=CYCLIC((1)); ENDSEC;".parse::<Tables>().is_err());
+}
+
+#[test]
+fn compound_sequence_expressions_are_usable_directly_in_bounds() {
+    for (valid, invalid) in [
+        (
+            "DATA; #1=DIRECT_OBSERVATION((1,2,3),'é中'); ENDSEC;",
+            "DATA; #1=DIRECT_OBSERVATION((1,2,3,4),'é中'); ENDSEC;",
+        ),
+        (
+            r#"DATA; #1=DIRECT_BITS((1,2,3,4),"22"); ENDSEC;"#,
+            r#"DATA; #1=DIRECT_BITS((1,2,3,4,5),"22"); ENDSEC;"#,
+        ),
+    ] {
+        let table: Tables = valid.parse().unwrap();
+        table.validate_references().unwrap();
+        assert!(invalid.parse::<Tables>().is_err(), "{invalid}");
+    }
 }

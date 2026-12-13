@@ -211,7 +211,7 @@ impl NumericContext for DeferredContext<'_> {
         &self,
         attribute: NumericAttribute,
         read: NumericRead,
-    ) -> Result<NumericValue> {
+    ) -> Result<ExpressionValue> {
         self.reads.evaluate(&Unresolved).read(attribute, read)
     }
 
@@ -410,7 +410,7 @@ impl NumericContext for ReferenceCollector {
         &self,
         _attribute: NumericAttribute,
         _read: NumericRead,
-    ) -> Result<NumericValue> {
+    ) -> Result<ExpressionValue> {
         Err(Error::NumericEvaluation("no entity context"))
     }
 

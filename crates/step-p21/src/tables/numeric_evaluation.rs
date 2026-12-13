@@ -139,7 +139,7 @@ impl Evaluation {
         read: NumericRead,
         local: impl Fn(ReadAddress) -> Result<CapturedRead>,
         graph: &dyn GraphLookup,
-    ) -> Result<NumericValue> {
+    ) -> Result<ExpressionValue> {
         let address = ReadAddress {
             entity: None,
             scope: None,
@@ -147,13 +147,13 @@ impl Evaluation {
             read,
         };
         if let Some(value) = self.values.get(&address) {
-            return value.clone().number();
+            return Ok(value.clone());
         }
         let input = local(address)?;
         // Ordinary explicit bounds do not allocate an evaluator stack or
         // populate a memo table. Most numeric reads are just observations.
         if let CapturedRead::Value(value) = input {
-            return Ok(value);
+            return Ok(ExpressionValue::Number(value));
         }
         let mut execution = Execution {
             cache: self,
@@ -167,7 +167,7 @@ impl Evaluation {
         while let Some(frame) = execution.frames.pop() {
             execution.step(frame)?;
         }
-        numeric::finish_program(&mut execution.stack, 0)?.number()
+        numeric::finish_program(&mut execution.stack, 0)
     }
 }
 
@@ -342,10 +342,10 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
     ) -> Result<()> {
         match input {
             CapturedRead::Value(value) => {
-                self.stack.push(ExpressionValue::Number(value))
+                self.stack.push(ExpressionValue::Number(value));
             }
             CapturedRead::Content(value) => {
-                self.stack.push(value.observe(read)?)
+                self.stack.push(value.observe(read)?);
             }
             CapturedRead::Reference(name, read) => {
                 match self.graph.reference(&name, read)? {

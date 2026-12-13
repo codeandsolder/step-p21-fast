@@ -581,6 +581,7 @@ pub enum NumericInstruction {
     Text(&'static str),
     Bits(&'static [bool]),
     RequireSequence(SequenceKind),
+    ObserveSequence(NumericRead),
     Read(NumericAttribute, NumericRead),
     Unary(NumericUnary),
     Binary(NumericOperator),
@@ -622,7 +623,7 @@ pub(super) trait NumericContext {
         &self,
         attribute: NumericAttribute,
         read: NumericRead,
-    ) -> Result<NumericValue>;
+    ) -> Result<ExpressionValue>;
 }
 
 pub(super) const fn invalid_program() -> Error {
@@ -663,6 +664,12 @@ pub(super) fn apply_value_instruction(
                 .into(),
             ))
         }
+        NumericInstruction::ObserveSequence(read) if stack.len() > base => {
+            stack
+                .pop()
+                .ok_or_else(invalid_program)?
+                .observe_sequence(read)?
+        }
         NumericInstruction::RequireSequence(kind) if stack.len() > base => {
             stack
                 .pop()
@@ -700,11 +707,11 @@ pub(super) fn evaluate(
     let mut stack = Vec::new();
     for &instruction in program {
         if let NumericInstruction::Read(attribute, read) = instruction {
-            stack.push(ExpressionValue::Number(
+            stack.push(
                 context
                     .ok_or(Error::NumericEvaluation("no entity context"))?
                     .read(attribute, read)?,
-            ));
+            );
         } else {
             apply_value_instruction(instruction, &mut stack, 0)?;
         }

@@ -20,6 +20,7 @@ pub enum Instruction {
     Text(String),
     Bits(Box<[bool]>),
     RequireSequence(SequenceKind),
+    ObserveSequence(NumericRead),
     Read(AttributeIdentity, NumericRead),
     ReadPath(Vec<Vec<PathAttribute>>),
     Unary(NumericUnary),
@@ -1016,7 +1017,23 @@ impl<'a, 'st> Compiler<'a, 'st> {
             BuiltInFunction::Blength => NumericRead::BitLength,
             _ => return Ok(Value::Unsupported),
         };
-        self.attribute(scope, arg, read)
+        let observed = self.attribute(scope, arg, read)?;
+        if !matches!(observed, Value::Unsupported) {
+            return Ok(observed);
+        }
+        let kind = match read {
+            NumericRead::Length => SequenceKind::Text,
+            NumericRead::BitLength => SequenceKind::Bits,
+            _ => return Ok(Value::Unsupported),
+        };
+        let value = self.sequence_expression(scope, arg, kind)?;
+        if matches!(value, Value::Unsupported) {
+            return Ok(value);
+        }
+        let mut code = Vec::new();
+        value.append(&mut code);
+        code.push(Instruction::ObserveSequence(read));
+        Ok(Value::Program(code))
     }
 }
 

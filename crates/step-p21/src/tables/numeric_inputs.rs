@@ -2,7 +2,7 @@
 use super::{
     AttributeSlot,
     domain::NumericCheck,
-    expression_value::SequenceValue,
+    expression_value::{ExpressionValue, SequenceValue},
     numeric::{
         IndexOffset, NumericAttribute, NumericContext, NumericInstruction,
         NumericProgram, NumericRead, NumericValue,
@@ -336,11 +336,12 @@ impl CapturedRead {
     }
 
     pub(super) fn from_result(
-        result: Result<NumericValue>,
+        result: Result<ExpressionValue>,
         read: NumericRead,
     ) -> Self {
         match result {
-            Ok(value) => Self::Value(value),
+            Ok(ExpressionValue::Number(value)) => Self::Value(value),
+            Ok(ExpressionValue::Sequence(value)) => Self::Content(value),
             Err(Error::PendingNumericReference(name)) => {
                 Self::Reference(name, read)
             }
@@ -469,7 +470,7 @@ impl NumericContext for CapturedEvaluation<'_> {
         &self,
         attribute: NumericAttribute,
         read: NumericRead,
-    ) -> Result<NumericValue> {
+    ) -> Result<ExpressionValue> {
         self.state.borrow_mut().read(
             attribute,
             read,

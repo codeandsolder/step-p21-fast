@@ -82,6 +82,10 @@ fn instruction_tokens(
             let bits = bits.iter();
             quote!(#token::Bits(&[#(#bits),*]))
         }
+        Instruction::ObserveSequence(read) => {
+            let read = read_tokens(*read, path);
+            quote!(#token::ObserveSequence(#read))
+        }
         Instruction::RequireSequence(kind) => {
             let kind = format_ident!("{kind:?}");
             quote!(#token::RequireSequence(#path::tables::SequenceKind::#kind))

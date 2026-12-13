@@ -133,6 +133,16 @@ impl ExpressionValue {
         }
     }
 
+    pub(super) fn observe_sequence(self, read: NumericRead) -> Result<Self> {
+        match self {
+            Self::Number(NumericValue::Indeterminate) => Ok(self),
+            Self::Sequence(value) => value.observe(read),
+            Self::Number(_) => Err(Error::NumericEvaluation(
+                "sequence observation requires STRING or BINARY",
+            )),
+        }
+    }
+
     pub(super) fn require_sequence(
         self,
         expected: SequenceKind,
