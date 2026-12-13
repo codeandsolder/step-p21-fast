@@ -268,13 +268,10 @@ pub(crate) fn strip_print_directives(input: &str) -> std::borrow::Cow<'_, str> {
 #[cold]
 fn skip_separators<const PRINT: bool>(mut input: &str) -> &str {
     loop {
-        let rest = if let Some(body) = input.strip_prefix("/*") {
-            comment_body(body).map(|(rest, _)| rest)
-        } else if PRINT {
-            print_directive(input)
-        } else {
-            None
-        };
+        let rest = input.strip_prefix("/*").map_or_else(
+            || if PRINT { print_directive(input) } else { None },
+            |body| comment_body(body).map(|(rest, _)| rest),
+        );
         let Some(rest) = rest else { return input };
         input = skip_spaces(rest);
     }

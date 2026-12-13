@@ -72,6 +72,7 @@ pub fn signature_section(input: &str) -> ParseResult<'_, String> {
 }
 
 /// Maximum nesting of aggregate and typed values accepted by the parser.
+///
 /// The owned AST and its consumers recursively drop and inspect nested values;
 /// keep both parsing and downstream processing within a bounded stack depth.
 pub const MAX_VALUE_NESTING: usize = 128;

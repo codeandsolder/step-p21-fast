@@ -45,6 +45,98 @@ impl Binary {
         &self.bytes
     }
 
+    /// Construct a packed sequence from its significant bits, most significant
+    /// first.
+    ///
+    /// # Errors
+    /// Rejects iterators containing a different number of bits.
+    pub fn from_bits(
+        bit_len: usize,
+        bits: impl IntoIterator<Item = bool>,
+    ) -> Result<Self, InvalidBinary> {
+        let mut bytes = vec![0; bit_len.div_ceil(8)];
+        let padding = (8 - bit_len % 8) % 8;
+        let mut bits = bits.into_iter();
+        for index in 0..bit_len {
+            if bits.next().ok_or(InvalidBinary)? {
+                let position = index + padding;
+                bytes[position / 8] |= 1 << (7 - position % 8);
+            }
+        }
+        if bits.next().is_some() {
+            return Err(InvalidBinary);
+        }
+        Self::new(bit_len, bytes)
+    }
+
+    /// Copy a bit range between right-aligned packed buffers. Move complete
+    /// bytes where alignment permits, otherwise transfer runs bounded by
+    /// source and destination byte boundaries rather than unpacking bits.
+    fn copy_bits(
+        &self,
+        start: usize,
+        mut count: usize,
+        destination: &mut [u8],
+        mut offset: usize,
+    ) {
+        let mut source = start + (8 - self.bit_len % 8) % 8;
+        while count != 0 {
+            if source.is_multiple_of(8)
+                && offset.is_multiple_of(8)
+                && count >= 8
+            {
+                let bytes = count / 8;
+                let from = source / 8;
+                let to = offset / 8;
+                destination[to..to + bytes]
+                    .copy_from_slice(&self.bytes[from..from + bytes]);
+                let bits = bytes * 8;
+                source += bits;
+                offset += bits;
+                count -= bits;
+                continue;
+            }
+            let source_end = 8 - source % 8;
+            let target_end = 8 - offset % 8;
+            let take = count.min(source_end).min(target_end);
+            let mask = u8::MAX >> (8 - take);
+            let bits = (self.bytes[source / 8] >> (source_end - take)) & mask;
+            destination[offset / 8] |= bits << (target_end - take);
+            source += take;
+            offset += take;
+            count -= take;
+        }
+    }
+
+    pub(crate) fn slice_bits(
+        &self,
+        start: usize,
+        count: usize,
+    ) -> Result<Self, InvalidBinary> {
+        if start > self.bit_len || count > self.bit_len - start {
+            return Err(InvalidBinary);
+        }
+        let mut bytes = vec![0; count.div_ceil(8)];
+        let padding = (8 - count % 8) % 8;
+        self.copy_bits(start, count, &mut bytes, padding);
+        Self::new(count, bytes)
+    }
+
+    pub(crate) fn concat_bits(
+        &self,
+        other: &Self,
+    ) -> Result<Self, InvalidBinary> {
+        let bit_len = self
+            .bit_len
+            .checked_add(other.bit_len)
+            .ok_or(InvalidBinary)?;
+        let mut bytes = vec![0; bit_len.div_ceil(8)];
+        let padding = (8 - bit_len % 8) % 8;
+        self.copy_bits(0, self.bit_len, &mut bytes, padding);
+        other.copy_bits(0, other.bit_len, &mut bytes, padding + self.bit_len);
+        Self::new(bit_len, bytes)
+    }
+
     /// Parse the contents of a Part 21 binary literal, without quotes.
     ///
     /// # Errors

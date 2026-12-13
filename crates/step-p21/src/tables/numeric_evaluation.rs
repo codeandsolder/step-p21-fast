@@ -1,5 +1,6 @@
 //! Iterative evaluation of local and graph-dependent numeric reads.
 use super::{
+    expression_value::ExpressionValue,
     numeric::{
         self, IndexOffset, NumericAttribute, NumericInstruction,
         NumericProgram, NumericRead, NumericValue,
@@ -22,8 +23,25 @@ pub(super) struct ReadAddress {
     pub read: NumericRead,
 }
 
+/// Qualifiers and lexical index scopes do not alter the actual value
+/// produced by an attribute's effective derivation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct DerivedAddress {
+    entity: Option<u64>,
+    attribute: NumericAttribute,
+}
+
+impl From<ReadAddress> for DerivedAddress {
+    fn from(address: ReadAddress) -> Self {
+        Self {
+            entity: address.entity,
+            attribute: address.attribute,
+        }
+    }
+}
+
 pub(super) enum ResolvedReference {
-    Value(NumericValue),
+    Value(ExpressionValue),
     Read(ReadAddress),
 }
 
@@ -39,7 +57,7 @@ pub(super) trait GraphLookup {
         name: &Name,
         read: NumericRead,
     ) -> Result<CapturedRead>;
-    fn sequence(&self, name: &Name) -> Result<CapturedRead>;
+    fn sequence(&self, name: &Name, read: NumericRead) -> Result<CapturedRead>;
     fn index(
         &self,
         name: &Name,
@@ -73,7 +91,11 @@ impl GraphLookup for Unresolved {
         Err(Error::PendingNumericReference(name.clone()))
     }
 
-    fn sequence(&self, name: &Name) -> Result<CapturedRead> {
+    fn sequence(
+        &self,
+        name: &Name,
+        _read: NumericRead,
+    ) -> Result<CapturedRead> {
         Err(Error::PendingNumericReference(name.clone()))
     }
 
@@ -89,7 +111,8 @@ impl GraphLookup for Unresolved {
 
 #[derive(Default)]
 pub(super) struct Evaluation {
-    values: HashMap<ReadAddress, NumericValue>,
+    values: HashMap<ReadAddress, ExpressionValue>,
+    derived: HashMap<DerivedAddress, ExpressionValue>,
 }
 
 enum Frame {
@@ -113,7 +136,7 @@ enum Frame {
     Derive {
         address: ReadAddress,
         remaining: std::vec::IntoIter<NumericProgram>,
-        previous: Option<NumericValue>,
+        previous: Option<ExpressionValue>,
         awaiting: bool,
     },
 }
@@ -123,8 +146,9 @@ struct Execution<'a, F> {
     local: F,
     graph: &'a dyn GraphLookup,
     frames: Vec<Frame>,
-    stack: Vec<NumericValue>,
+    stack: Vec<ExpressionValue>,
     active: HashSet<ReadAddress>,
+    active_derived: HashSet<DerivedAddress>,
 }
 
 impl Evaluation {
@@ -134,7 +158,7 @@ impl Evaluation {
         read: NumericRead,
         local: impl Fn(ReadAddress) -> Result<CapturedRead>,
         graph: &dyn GraphLookup,
-    ) -> Result<NumericValue> {
+    ) -> Result<ExpressionValue> {
         let address = ReadAddress {
             entity: None,
             scope: None,
@@ -142,13 +166,13 @@ impl Evaluation {
             read,
         };
         if let Some(value) = self.values.get(&address) {
-            return Ok(*value);
+            return Ok(value.clone());
         }
         let input = local(address)?;
         // Ordinary explicit bounds do not allocate an evaluator stack or
         // populate a memo table. Most numeric reads are just observations.
         if let CapturedRead::Value(value) = input {
-            return Ok(value);
+            return Ok(ExpressionValue::Number(value));
         }
         let mut execution = Execution {
             cache: self,
@@ -157,6 +181,7 @@ impl Evaluation {
             frames: Vec::new(),
             stack: Vec::new(),
             active: HashSet::new(),
+            active_derived: HashSet::new(),
         };
         execution.enter(address, input)?;
         while let Some(frame) = execution.frames.pop() {
@@ -174,7 +199,7 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
                 let value = self
                     .stack
                     .last()
-                    .copied()
+                    .cloned()
                     .ok_or_else(numeric::invalid_program)?;
                 self.active.remove(&address);
                 self.cache.values.insert(address, value);
@@ -192,10 +217,16 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
                 input,
                 next,
             } => {
-                let end =
-                    self.stack.pop().ok_or_else(numeric::invalid_program)?;
-                let begin =
-                    self.stack.pop().ok_or_else(numeric::invalid_program)?;
+                let end = self
+                    .stack
+                    .pop()
+                    .ok_or_else(numeric::invalid_program)?
+                    .number()?;
+                let begin = self
+                    .stack
+                    .pop()
+                    .ok_or_else(numeric::invalid_program)?
+                    .number()?;
                 let selected = self.range(input, begin, end, next)?;
                 self.observe(address, next, selected)?;
             }
@@ -211,7 +242,7 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
 
     fn read(&mut self, address: ReadAddress) -> Result<()> {
         if let Some(value) = self.cache.values.get(&address) {
-            self.stack.push(*value);
+            self.stack.push(value.clone());
             return Ok(());
         }
         let input = if address.entity.is_some() {
@@ -258,6 +289,7 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
                 && matches!(
                     input,
                     CapturedRead::Sequence { .. }
+                        | CapturedRead::Content(_)
                         | CapturedRead::Reference(_, _)
                 )
             {
@@ -291,6 +323,7 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
                 input,
                 CapturedRead::Indexed(_)
                     | CapturedRead::Sequence { .. }
+                    | CapturedRead::Content(_)
                     | CapturedRead::Reference(_, _)
             ) {
                 break;
@@ -318,16 +351,22 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
             });
             return Ok(());
         }
-        self.finish_observation(address, input)
+        self.finish_observation(address, read, input)
     }
 
     fn finish_observation(
         &mut self,
         address: ReadAddress,
+        read: NumericRead,
         input: CapturedRead,
     ) -> Result<()> {
         match input {
-            CapturedRead::Value(value) => self.stack.push(value),
+            CapturedRead::Value(value) => {
+                self.stack.push(ExpressionValue::Number(value));
+            }
+            CapturedRead::Content(value) => {
+                self.stack.push(value.observe(read)?);
+            }
             CapturedRead::Reference(name, read) => {
                 match self.graph.reference(&name, read)? {
                     ResolvedReference::Value(value) => self.stack.push(value),
@@ -338,12 +377,7 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
                 }
             }
             CapturedRead::Derived(programs) => {
-                self.frames.push(Frame::Derive {
-                    address,
-                    remaining: programs.into_iter(),
-                    previous: None,
-                    awaiting: false,
-                });
+                self.enter_derivation(address, programs)?;
             }
             CapturedRead::Indexed(_)
             | CapturedRead::Sequence { .. }
@@ -367,8 +401,16 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
         input: CapturedRead,
         next: NumericRead,
     ) -> Result<()> {
-        let lower = self.stack.pop().ok_or_else(numeric::invalid_program)?;
-        let index = self.stack.pop().ok_or_else(numeric::invalid_program)?;
+        let lower = self
+            .stack
+            .pop()
+            .ok_or_else(numeric::invalid_program)?
+            .number()?;
+        let index = self
+            .stack
+            .pop()
+            .ok_or_else(numeric::invalid_program)?
+            .number()?;
         let selected =
             self.select(input, numeric::index_offset(index, lower)?, next)?;
         self.observe(address, next, selected)
@@ -399,7 +441,9 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
         read: NumericRead,
     ) -> Result<CapturedRead> {
         let input = match input {
-            CapturedRead::Reference(name, _) => self.graph.sequence(&name)?,
+            CapturedRead::Reference(name, _) => {
+                self.graph.sequence(&name, read)?
+            }
             input => input,
         };
         input.range(begin, end, read)
@@ -439,11 +483,61 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
         Ok(())
     }
 
+    fn enter_derivation(
+        &mut self,
+        address: ReadAddress,
+        programs: Vec<NumericProgram>,
+    ) -> Result<()> {
+        let derived = DerivedAddress::from(address);
+        if let Some(value) = self.cache.derived.get(&derived) {
+            return self.observe_derived(address, value.clone());
+        }
+        if !self.active_derived.insert(derived) {
+            return Err(Error::CyclicDerivedAttribute(address.attribute));
+        }
+        self.frames.push(Frame::Derive {
+            address,
+            remaining: programs.into_iter(),
+            previous: None,
+            awaiting: false,
+        });
+        Ok(())
+    }
+
+    fn observe_derived(
+        &mut self,
+        address: ReadAddress,
+        value: ExpressionValue,
+    ) -> Result<()> {
+        match value {
+            ExpressionValue::Sequence(value) => self.observe(
+                address,
+                address.read,
+                CapturedRead::Content(value),
+            ),
+            ExpressionValue::Number(value)
+                if matches!(value, NumericValue::Indeterminate)
+                    || matches!(
+                        address.read,
+                        NumericRead::Value
+                            | NumericRead::RealValue
+                            | NumericRead::IntegerValue
+                    ) =>
+            {
+                self.stack.push(ExpressionValue::Number(value));
+                Ok(())
+            }
+            ExpressionValue::Number(_) => Err(Error::NumericEvaluation(
+                "incompatible numeric observation",
+            )),
+        }
+    }
+
     fn derive(
         &mut self,
         address: ReadAddress,
         mut remaining: std::vec::IntoIter<NumericProgram>,
-        previous: Option<NumericValue>,
+        previous: Option<ExpressionValue>,
         awaiting: bool,
     ) -> Result<()> {
         let previous = if awaiting {
@@ -474,9 +568,15 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
             Some(NumericProgram::Unsupported(expression)) => {
                 return Err(Error::UnsupportedDerivation(expression));
             }
-            None => self.stack.push(previous.ok_or(
-                Error::NumericEvaluation("missing derived declaration"),
-            )?),
+            None => {
+                let value = previous.ok_or(Error::NumericEvaluation(
+                    "missing derived declaration",
+                ))?;
+                let derived = DerivedAddress::from(address);
+                self.active_derived.remove(&derived);
+                self.cache.derived.insert(derived, value.clone());
+                self.observe_derived(address, value)?;
+            }
         }
         Ok(())
     }
