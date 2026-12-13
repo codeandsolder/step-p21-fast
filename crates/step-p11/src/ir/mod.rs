@@ -187,7 +187,7 @@ pub use entity::*;
 pub use namespace::*;
 pub use numeric_spec::{
     AttributeIdentity, BoundValue, Derivation, DerivationProgram, IndexSpec,
-    Instruction, PathAttribute,
+    Instruction, PathAttribute, ValueAccess,
 };
 pub use schema::*;
 pub use scope::*;

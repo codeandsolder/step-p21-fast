@@ -34,6 +34,11 @@ pub(super) trait GraphLookup {
         read: NumericRead,
     ) -> Result<ResolvedReference>;
     fn input(&self, address: ReadAddress) -> Result<CapturedRead>;
+    fn select_type(
+        &self,
+        name: &Name,
+        read: NumericRead,
+    ) -> Result<CapturedRead>;
     fn index(
         &self,
         name: &Name,
@@ -57,6 +62,14 @@ impl GraphLookup for Unresolved {
 
     fn input(&self, _address: ReadAddress) -> Result<CapturedRead> {
         Err(Error::NumericEvaluation("no graph observation context"))
+    }
+
+    fn select_type(
+        &self,
+        name: &Name,
+        _read: NumericRead,
+    ) -> Result<CapturedRead> {
+        Err(Error::PendingNumericReference(name.clone()))
     }
 
     fn index(
@@ -211,6 +224,12 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
             if let CapturedRead::Selected(next, selected) = input {
                 read = next;
                 input = *selected;
+                continue;
+            }
+            if read.selects_type()
+                && let CapturedRead::Reference(name, selected) = &input
+            {
+                input = self.graph.select_type(name, *selected)?;
                 continue;
             }
             let Some((index, next)) = read.indexed_tail() else {
