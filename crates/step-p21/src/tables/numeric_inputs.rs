@@ -22,6 +22,8 @@ pub(super) enum CapturedRead {
     Reference(Name, NumericRead),
     Derived(Vec<NumericProgram>),
     Indexed(Arc<[Self]>),
+    Selected(NumericRead, Box<Self>),
+    Uniform { length: usize, element: Arc<Self> },
     Failed(String),
 }
 
@@ -36,11 +38,16 @@ impl CapturedRead {
         if let Parameter::Ref(name) = value {
             return Ok(Self::Reference(name.clone(), read));
         }
-        if let Some((_, next)) = read.indexed_tail() {
+        if let Some((index, next)) = read.indexed_tail() {
+            if let Some(offset) = index.constant_offset() {
+                let selected = match offset {
+                    Some(offset) => Self::element(value, offset, next)?,
+                    None => Self::indeterminate(),
+                };
+                return Ok(Self::selected(next, selected));
+            }
             return match value {
-                Parameter::NotProvided => {
-                    Ok(Self::Value(NumericValue::Indeterminate))
-                }
+                Parameter::NotProvided => Ok(Self::indeterminate()),
                 Parameter::List(values) => Ok(Self::Indexed(
                     values
                         .iter()
@@ -51,12 +58,109 @@ impl CapturedRead {
                         })
                         .collect(),
                 )),
+                Parameter::String(value) => Ok(Self::uniform(
+                    value.chars().count(),
+                    NumericRead::Length,
+                    next,
+                )),
+                Parameter::Binary(value) => Ok(Self::uniform(
+                    value.bit_len(),
+                    NumericRead::BitLength,
+                    next,
+                )),
                 _ => Err(Error::NumericEvaluation(
-                    "indexed value is not an ordered aggregate",
+                    "indexed value is not an indexable sequence",
                 )),
             };
         }
         read.read(value).map(Self::Value)
+    }
+
+    pub(super) const fn indeterminate() -> Self {
+        Self::Value(NumericValue::Indeterminate)
+    }
+
+    fn selected(read: NumericRead, value: Self) -> Self {
+        match value {
+            Self::Value(_) | Self::Failed(_) => value,
+            _ => Self::Selected(read, Box::new(value)),
+        }
+    }
+
+    /// The supported numeric observations of an individual character or
+    /// bit depend only on its length, not its contents. Avoid allocating
+    /// a captured observation for every character or bit in a sequence.
+    fn uniform(length: usize, kind: NumericRead, read: NumericRead) -> Self {
+        Self::Uniform {
+            length,
+            element: Arc::new(Self::unit(kind, read)),
+        }
+    }
+
+    fn unit(kind: NumericRead, read: NumericRead) -> Self {
+        if let Some((index, next)) = read.indexed_tail() {
+            if let Some(offset) = index.constant_offset() {
+                return if offset == Some(0) {
+                    Self::selected(next, Self::unit(kind, next))
+                } else {
+                    Self::indeterminate()
+                };
+            }
+            return Self::uniform(1, kind, next);
+        }
+        if read == kind {
+            Self::Value(NumericValue::Integer(1))
+        } else {
+            Self::Failed(
+                "attribute value unavailable or incompatible".to_owned(),
+            )
+        }
+    }
+
+    pub(super) fn element(
+        value: &Parameter,
+        offset: usize,
+        read: NumericRead,
+    ) -> Result<Self> {
+        match value {
+            Parameter::List(values) => values.get(offset).map_or_else(
+                || Ok(Self::indeterminate()),
+                |value| Self::parameter(value, read),
+            ),
+            Parameter::String(value) => {
+                Ok(if value.chars().nth(offset).is_some() {
+                    Self::unit(NumericRead::Length, read)
+                } else {
+                    Self::indeterminate()
+                })
+            }
+            Parameter::Binary(value) => Ok(if offset < value.bit_len() {
+                Self::unit(NumericRead::BitLength, read)
+            } else {
+                Self::indeterminate()
+            }),
+            Parameter::NotProvided => Ok(Self::indeterminate()),
+            _ => Err(Error::NumericEvaluation(
+                "indexed value is not an indexable sequence",
+            )),
+        }
+    }
+
+    pub(super) fn select(self, offset: usize) -> Option<Self> {
+        match self {
+            Self::Indexed(values) => Some(
+                values
+                    .get(offset)
+                    .cloned()
+                    .unwrap_or_else(Self::indeterminate),
+            ),
+            Self::Uniform { length, element } => Some(if offset < length {
+                (*element).clone()
+            } else {
+                Self::indeterminate()
+            }),
+            _ => None,
+        }
     }
 
     pub(super) fn from_result(
