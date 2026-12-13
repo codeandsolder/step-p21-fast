@@ -1,4 +1,5 @@
 //! Aggregate uniqueness compares values, not the IDs of defined-type records.
+use std::fmt::Write as _;
 use step_p21::{error::Error, tables::TableInit};
 
 step_p11_derive::inline_express!(
@@ -143,7 +144,6 @@ fn shared_recursive_values_do_not_require_expanding_their_tree() {
     let mut source = String::from(
         "DATA; #1=TREES((#2,#3)); #2=RECURSIVE_LIST((#4,#4)); #3=RECURSIVE_LIST((#5,#5)); ",
     );
-    use std::fmt::Write as _;
     for id in (4..124).step_by(2) {
         write!(source, "#{id}=RECURSIVE_LIST((#{next},#{next})); #{}=RECURSIVE_LIST((#{other},#{other})); ", id+1, next=id+2, other=id+3).unwrap();
     }
