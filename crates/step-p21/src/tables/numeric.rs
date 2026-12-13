@@ -489,7 +489,7 @@ impl NumericRead {
     pub(super) fn needs_sequence_contents(self) -> bool {
         match self {
             Self::Sequence(_) => true,
-            Self::Access { access, steps } if steps.is_empty() => {
+            Self::Access { access, steps: [] } => {
                 access.nodes.iter().any(|node| {
                     matches!(node, NumericAccessNode::Read(Self::Sequence(_)))
                 })

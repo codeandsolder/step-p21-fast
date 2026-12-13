@@ -377,7 +377,7 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
                 }
             }
             CapturedRead::Derived(programs) => {
-                self.enter_derivation(address, programs)?
+                self.enter_derivation(address, programs)?;
             }
             CapturedRead::Indexed(_)
             | CapturedRead::Sequence { .. }
