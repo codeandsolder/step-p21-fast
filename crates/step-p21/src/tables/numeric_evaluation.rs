@@ -99,14 +99,21 @@ impl Evaluation {
         if let Some(value) = self.values.get(&address) {
             return Ok(*value);
         }
+        let input = local(address)?;
+        // Ordinary explicit bounds do not allocate an evaluator stack or
+        // populate a memo table. Most numeric reads are just observations.
+        if let CapturedRead::Value(value) = input {
+            return Ok(value);
+        }
         let mut execution = Execution {
             cache: self,
             local,
             graph,
-            frames: vec![Frame::Read(address)],
+            frames: Vec::new(),
             stack: Vec::new(),
             active: HashSet::new(),
         };
+        execution.enter(address, input)?;
         while let Some(frame) = execution.frames.pop() {
             execution.step(frame)?;
         }
@@ -145,14 +152,22 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
             self.stack.push(*value);
             return Ok(());
         }
-        if !self.active.insert(address) {
-            return Err(Error::CyclicDerivedAttribute(address.attribute));
-        }
         let input = if address.entity.is_some() {
             self.graph.input(address)?
         } else {
             (self.local)(address)?
         };
+        self.enter(address, input)
+    }
+
+    fn enter(
+        &mut self,
+        address: ReadAddress,
+        input: CapturedRead,
+    ) -> Result<()> {
+        if !self.active.insert(address) {
+            return Err(Error::CyclicDerivedAttribute(address.attribute));
+        }
         self.frames.push(Frame::Finish(address));
         match input {
             CapturedRead::Value(value) => self.stack.push(value),
