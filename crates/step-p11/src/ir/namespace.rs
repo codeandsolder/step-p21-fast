@@ -33,6 +33,36 @@ struct SchemaContext<'st> {
     schema: &'st ast::Schema,
     constants: HashMap<&'st str, &'st ast::Constant>,
     attributes: OnceLock<Result<HashMap<String, Visible>, SemanticError>>,
+    entity_components: OnceLock<HashMap<String, usize>>,
+}
+
+fn entity_components(schema: &ast::Schema) -> HashMap<String, usize> {
+    let mut edges = HashMap::<&str, Vec<&str>>::new();
+    for entity in &schema.entities {
+        let name = entity.name.as_str();
+        edges.entry(name).or_default();
+        if let Some(subtype) = &entity.subtype_of {
+            for parent in &subtype.entity_references {
+                edges.entry(name).or_default().push(parent);
+                edges.entry(parent).or_default().push(name);
+            }
+        }
+    }
+    let mut components = HashMap::with_capacity(edges.len());
+    for &root in edges.keys() {
+        if components.contains_key(root) {
+            continue;
+        }
+        let component = components.len();
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            if !components.contains_key(node) {
+                components.insert(node.to_owned(), component);
+                pending.extend(edges.get(node).into_iter().flatten().copied());
+            }
+        }
+    }
+    components
 }
 
 impl<'st> Namespace<'st> {
@@ -96,6 +126,7 @@ impl<'st> Namespace<'st> {
                     schema,
                     constants: schema_constants,
                     attributes: OnceLock::new(),
+                    entity_components: OnceLock::new(),
                 },
             );
             slot.insert(current_names);
@@ -158,6 +189,79 @@ impl<'st> Namespace<'st> {
         Ok(Some((parent, *constant)))
     }
 
+    /// Entity declarations in the same undirected inheritance component.
+    /// Construct the index lazily: ordinary attribute reads never need it.
+    fn related_component(
+        &self,
+        scope: &Scope,
+    ) -> Option<(Scope, &HashMap<String, usize>, usize)> {
+        let (ScopeType::Entity, name) = scope.last()? else {
+            return None;
+        };
+        let schema = scope.popped()?;
+        let context = self.schemas.get(&schema)?;
+        let components = context
+            .entity_components
+            .get_or_init(|| entity_components(context.schema));
+        Some((schema, components, *components.get(name)?))
+    }
+
+    pub(super) fn related_group(
+        &self,
+        scope: &Scope,
+        group: &str,
+    ) -> Option<Scope> {
+        let (schema, components, component) = self.related_component(scope)?;
+        (components.get(group) == Some(&component))
+            .then(|| schema.entity(group))
+    }
+
+    /// Entity and its ancestors/descendants, rather than all siblings
+    /// in the undirected inheritance component.
+    pub(super) fn hierarchical_entities(
+        &self,
+        scope: &Scope,
+    ) -> Result<Vec<Scope>, SemanticError> {
+        let Some((ScopeType::Entity, name)) = scope.last() else {
+            return Ok(Vec::new());
+        };
+        let Some(schema) = scope.popped() else {
+            return Ok(Vec::new());
+        };
+        let layouts = self.attribute_layouts(&schema)?;
+        let Some(visible) = layouts.get(name) else {
+            return Ok(Vec::new());
+        };
+        let mut names: Vec<_> = layouts
+            .iter()
+            .filter_map(|(candidate, layout)| {
+                (candidate == name
+                    || visible.has_group(candidate)
+                    || layout.has_group(name))
+                .then_some(candidate)
+            })
+            .collect();
+        names.sort_unstable();
+        Ok(names.into_iter().map(|name| schema.entity(name)).collect())
+    }
+
+    pub(super) fn declared_attribute_origin(
+        &self,
+        scope: &Scope,
+        name: &str,
+    ) -> Result<Option<Origin>, SemanticError> {
+        let Some((ScopeType::Entity, entity)) = scope.last() else {
+            return Ok(None);
+        };
+        let Some(schema) = scope.popped() else {
+            return Ok(None);
+        };
+        Ok(self
+            .attribute_layouts(&schema)?
+            .get(entity)
+            .and_then(|visible| visible.declared_origin(name)))
+    }
+
     pub(super) fn attribute_origin(
         &self,
         scope: &Scope,
@@ -181,7 +285,13 @@ impl<'st> Namespace<'st> {
             Some(_) => None,
             None => Some(visible),
         };
-        Ok(target.and_then(|visible| visible.origin(name)))
+        Ok(target.and_then(|visible| {
+            if group.is_some() {
+                visible.declared_origin(name)
+            } else {
+                visible.origin(name)
+            }
+        }))
     }
 
     pub(super) fn attribute_type(

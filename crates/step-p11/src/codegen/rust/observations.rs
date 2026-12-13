@@ -1,6 +1,6 @@
 //! Compile target-side graph observations from all entity domain programs.
 use crate::ir::{
-    AttributeIdentity, BoundValue, DerivationProgram, Instruction, Schema,
+    BoundValue, DerivationProgram, Instruction, PathAttribute, Schema,
     SimpleType, TypeRef,
 };
 use proc_macro2::TokenStream;
@@ -8,7 +8,7 @@ use quote::quote;
 use std::collections::{BTreeMap, BTreeSet};
 use step_p21::tables::NumericRead;
 
-type PathReads = BTreeSet<(Vec<AttributeIdentity>, NumericRead)>;
+type PathReads = BTreeSet<(Vec<PathAttribute>, NumericRead)>;
 
 pub(super) fn collect(
     schema: &Schema,
@@ -31,13 +31,10 @@ pub(super) fn collect(
     }
     let mut result = BTreeMap::<String, TokenStream>::new();
     for (attributes, read) in reads {
-        let entity = match &attributes[0] {
-            AttributeIdentity::Explicit(slot) => &slot.entity,
-            AttributeIdentity::Derived { entity, .. } => entity,
-        };
+        let entity = attributes[0].attribute.entity();
         let (attribute, read) =
             super::domain::path_tokens(&attributes, read, path);
-        result.entry(entity.clone()).or_default().extend(
+        result.entry(entity.to_owned()).or_default().extend(
             quote!(#[holder(numeric_observation = (#attribute, #read))]),
         );
     }

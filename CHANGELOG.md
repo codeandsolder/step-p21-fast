@@ -1,5 +1,9 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Navigate entity-valued SELECT alternatives and connected subtype groups
+  in numeric expressions. Preserve explicit group membership independently
+  of inherited attribute identity and defer forward observations atomically.
+
 - Evaluate numeric derivations with an explicit work stack and cache values
   by logical attribute observation and entity identity. Deeply shared graph
   dependencies no longer consume the Rust call stack or expand exponentially.

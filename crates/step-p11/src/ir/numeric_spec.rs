@@ -18,7 +18,7 @@ use step_p21::tables::{
 pub enum Instruction {
     Constant(NumericValue),
     Read(AttributeIdentity, NumericRead),
-    ReadPath(Vec<AttributeIdentity>, NumericRead),
+    ReadPath(Vec<PathAttribute>, NumericRead),
     Unary(NumericUnary),
     Binary(NumericOperator),
 }
@@ -29,7 +29,22 @@ pub enum AttributeIdentity {
     Derived { entity: String, name: String },
 }
 
+/// A graph hop carries the original logical slot and the entity group
+/// required by the qualifier. These can differ for inherited attributes.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PathAttribute {
+    pub attribute: AttributeIdentity,
+    pub group: String,
+}
+
 impl AttributeIdentity {
+    pub(crate) fn entity(&self) -> &str {
+        match self {
+            Self::Explicit(slot) => &slot.entity,
+            Self::Derived { entity, .. } => entity,
+        }
+    }
+
     fn from_origin(origin: Origin) -> Option<Self> {
         match origin {
             Origin::Explicit(slot) => Some(Self::Explicit(slot)),
@@ -202,6 +217,30 @@ impl Value {
     }
 }
 
+enum NavigationOrigin {
+    Missing,
+    Ambiguous,
+    Unique(Scope, Origin),
+}
+
+impl NavigationOrigin {
+    fn unique(self) -> Option<(Scope, Origin)> {
+        if let Self::Unique(scope, origin) = self {
+            Some((scope, origin))
+        } else {
+            None
+        }
+    }
+}
+
+fn type_names(ty: &ast::Type) -> &[String] {
+    match ty {
+        ast::Type::Named(name) => std::slice::from_ref(name),
+        ast::Type::Select { types, .. } => types,
+        _ => &[],
+    }
+}
+
 struct Compiler<'a, 'st> {
     namespace: &'a Namespace<'st>,
     active: HashSet<String>,
@@ -312,28 +351,107 @@ impl<'a, 'st> Compiler<'a, 'st> {
         Ok(Value::Program(vec![Instruction::Read(attribute, read)]))
     }
 
-    fn entity_scope(
+    fn entity_scopes(
         &self,
-        mut scope: Scope,
-        mut ty: &'st ast::Type,
-    ) -> Result<Option<Scope>, SemanticError> {
+        scope: &Scope,
+        ty: &'st ast::Type,
+    ) -> Result<Vec<Scope>, SemanticError> {
         let mut visited = HashSet::new();
-        while let ast::Type::Named(name) = ty {
+        let mut pending: Vec<_> = type_names(ty)
+            .iter()
+            .map(|name| (scope.clone(), name.as_str()))
+            .collect();
+        let mut entities = Vec::new();
+        while let Some((scope, name)) = pending.pop() {
             let (path, index) = self.namespace.resolve(&scope, name)?;
             if !visited.insert(index) {
-                return Err(SemanticError::CyclicTypeAlias(path));
+                continue;
             }
             match self.namespace.at(index)?.1 {
                 Named::Entity(_) => {
-                    return Ok(Some(path.scope.entity(&path.name)));
+                    entities.push(path.scope.entity(&path.name));
                 }
-                Named::Type(declaration) => {
-                    scope = path.scope;
-                    ty = &declaration.underlying_type;
-                }
+                Named::Type(declaration) => pending.extend(
+                    type_names(&declaration.underlying_type)
+                        .iter()
+                        .map(|name| (path.scope.clone(), name.as_str())),
+                ),
             }
         }
-        Ok(None)
+        Ok(entities)
+    }
+
+    fn unique_origin(
+        &self,
+        scopes: &[Scope],
+        name: &str,
+    ) -> Result<NavigationOrigin, SemanticError> {
+        let mut result = NavigationOrigin::Missing;
+        for scope in scopes {
+            let Some((_, entity)) = scope.last() else {
+                continue;
+            };
+            let Some(schema) = scope.popped() else {
+                continue;
+            };
+            let Some(visible) =
+                self.namespace.attribute_layouts(&schema)?.get(entity)
+            else {
+                continue;
+            };
+            let Some(origin) = visible.origin(name) else {
+                if visible.contains(name) {
+                    return Ok(NavigationOrigin::Ambiguous);
+                }
+                continue;
+            };
+            if let NavigationOrigin::Unique(previous_scope, previous) = &result
+            {
+                // Slots are schema-local. Equal spellings in different
+                // schemas do not identify a common attribute.
+                if *previous != origin
+                    || Some(schema) != previous_scope.popped()
+                {
+                    return Ok(NavigationOrigin::Ambiguous);
+                }
+            } else {
+                result = NavigationOrigin::Unique(scope.clone(), origin);
+            }
+        }
+        Ok(result)
+    }
+
+    fn navigation_origin(
+        &self,
+        scopes: &[Scope],
+        group: Option<&str>,
+        name: &str,
+    ) -> Result<Option<(Scope, Origin)>, SemanticError> {
+        if let Some(group) = group {
+            for scope in scopes
+                .iter()
+                .filter_map(|scope| self.namespace.related_group(scope, group))
+            {
+                if let Some(origin) =
+                    self.namespace.declared_attribute_origin(&scope, name)?
+                {
+                    return Ok(Some((scope, origin)));
+                }
+            }
+            return Ok(None);
+        }
+        let direct = self.unique_origin(scopes, name)?;
+        if matches!(direct, NavigationOrigin::Missing) {
+            // An attribute declared on a possible supertype or subtype
+            // is a valid observation when present.
+            let mut candidates = Vec::new();
+            for scope in scopes {
+                candidates.extend(self.namespace.hierarchical_entities(scope)?);
+            }
+            Ok(self.unique_origin(&candidates, name)?.unique())
+        } else {
+            Ok(direct.unique())
+        }
     }
 
     fn attribute(
@@ -380,23 +498,30 @@ impl<'a, 'st> Compiler<'a, 'st> {
         steps: &[(Option<&str>, &str)],
         mut read: NumericRead,
     ) -> Result<Value, SemanticError> {
-        let mut scope = scope.clone();
+        let mut scopes = vec![scope.clone()];
         let mut path = Vec::with_capacity(steps.len());
         for (index, (group, name)) in steps.iter().enumerate() {
-            let Some(origin) =
-                self.namespace.attribute_origin(&scope, *group, name)?
-            else {
+            let origin = if index == 0 {
+                self.namespace
+                    .attribute_origin(scope, *group, name)?
+                    .map(|origin| (scope.clone(), origin))
+            } else {
+                self.navigation_origin(&scopes, *group, name)?
+            };
+            let Some((owner, origin)) = origin else {
                 return Ok(Value::Unsupported);
             };
             let Some((decl_scope, ty)) =
-                self.namespace.attribute_type(&scope, &origin)?
+                self.namespace.attribute_type(&owner, &origin)?
             else {
                 return Ok(Value::Unsupported);
             };
             let Some(attribute) = AttributeIdentity::from_origin(origin) else {
                 return Ok(Value::Unsupported);
             };
-            path.push(attribute);
+            let group = group
+                .map_or_else(|| attribute.entity().to_owned(), str::to_owned);
+            path.push(PathAttribute { attribute, group });
             if index + 1 == steps.len() {
                 if read == NumericRead::Value
                     && matches!(
@@ -407,10 +532,10 @@ impl<'a, 'st> Compiler<'a, 'st> {
                     read = NumericRead::RealValue;
                 }
             } else {
-                let Some(next) = self.entity_scope(decl_scope, ty)? else {
+                scopes = self.entity_scopes(&decl_scope, ty)?;
+                if scopes.is_empty() {
                     return Ok(Value::Unsupported);
-                };
-                scope = next;
+                }
             }
         }
         Ok(Value::Program(vec![Instruction::ReadPath(path, read)]))

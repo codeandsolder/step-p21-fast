@@ -749,9 +749,8 @@ impl GraphLookup for GraphNumericContext<'_> {
                 None => {
                     return Err(Error::PendingNumericReference(name.clone()));
                 }
-                Some(ReferenceTarget::Entity(_)) => {
-                    return Self::entity_address(*id, read)
-                        .map(ResolvedReference::Read);
+                Some(ReferenceTarget::Entity(groups)) => {
+                    return Self::entity_reference(*id, read, groups);
                 }
                 Some(ReferenceTarget::Defined(_)) => {}
             }
@@ -796,33 +795,36 @@ impl GraphLookup for GraphNumericContext<'_> {
 }
 
 impl GraphNumericContext<'_> {
-    const fn entity_address(id: u64, read: NumericRead) -> Result<ReadAddress> {
-        let NumericRead::Path {
-            attributes,
-            terminal,
-        } = read
-        else {
+    fn entity_reference(
+        id: u64,
+        read: NumericRead,
+        groups: &[&str],
+    ) -> Result<ResolvedReference> {
+        let NumericRead::Path { steps, terminal } = read else {
             return Err(Error::NumericEvaluation(
                 "numeric observation of an entity identity",
             ));
         };
-        let Some((attribute, tail)) = attributes.split_first() else {
+        let Some((step, tail)) = steps.split_first() else {
             return Err(Error::NumericEvaluation(
                 "empty entity observation path",
             ));
         };
+        if groups.binary_search(&step.group).is_err() {
+            return Ok(ResolvedReference::Value(NumericValue::Indeterminate));
+        }
         let read = if tail.is_empty() {
             *terminal
         } else {
             NumericRead::Path {
-                attributes: tail,
+                steps: tail,
                 terminal,
             }
         };
-        Ok(ReadAddress {
+        Ok(ResolvedReference::Read(ReadAddress {
             entity: Some(id),
-            attribute: *attribute,
+            attribute: step.attribute,
             read,
-        })
+        }))
     }
 }

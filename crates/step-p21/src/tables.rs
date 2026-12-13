@@ -133,7 +133,7 @@ mod numeric_evaluation;
 mod numeric_inputs;
 pub use numeric::{
     NumericAttribute, NumericDerivation, NumericInstruction, NumericOperator,
-    NumericProgram, NumericRead, NumericUnary, NumericValue,
+    NumericPathStep, NumericProgram, NumericRead, NumericUnary, NumericValue,
 };
 mod subtype_constraint;
 mod uniqueness;
