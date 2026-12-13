@@ -229,7 +229,7 @@ pub(super) fn alias_terminal<'st>(
     let Type::Named(name) = ty else {
         return Ok(Some(ty));
     };
-    let (_, mut index) = ns.resolve(scope, name)?;
+    let mut index = ns.resolve_named_symbol(scope, name)?.index;
     let mut seen = HashSet::new();
     loop {
         let (path, declaration) = ns.at(index)?;
@@ -246,7 +246,7 @@ pub(super) fn alias_terminal<'st>(
         let [edge] = ns.wire_dependencies(index)? else {
             return Err(SemanticError::InvalidPath(path.clone()));
         };
-        index = local_target(ns, *edge)?;
+        index = edge.target;
     }
 }
 
