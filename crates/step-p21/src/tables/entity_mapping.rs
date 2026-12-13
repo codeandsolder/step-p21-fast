@@ -530,6 +530,21 @@ impl NumericContext for AttributeContext<'_, '_> {
         self.parts.read(attribute, read)
     }
 
+    fn capture_read(
+        &self,
+        attribute: NumericAttribute,
+        read: NumericRead,
+    ) -> super::numeric_inputs::CapturedRead {
+        self.parts.capture_read(attribute, read)
+    }
+
+    fn defer_numeric(&self, check: super::domain::NumericCheck) -> bool {
+        self.parts.collector.is_some_and(|collector| {
+            collector.record_numeric(Some(self.slot), check, self);
+            true
+        })
+    }
+
     fn unique_values(
         &self,
         keys: Vec<(usize, super::domain::ValueKey<'static>)>,
@@ -602,32 +617,53 @@ impl EntityParts<'_> {
 }
 
 impl NumericContext for EntityParts<'_> {
+    fn capture_read(
+        &self,
+        attribute: NumericAttribute,
+        read: NumericRead,
+    ) -> super::numeric_inputs::CapturedRead {
+        use super::numeric_inputs::CapturedRead;
+        if let Some(programs) = self.mapping.programs(attribute) {
+            return if matches!(
+                read,
+                NumericRead::Value
+                    | NumericRead::RealValue
+                    | NumericRead::IntegerValue
+            ) {
+                CapturedRead::Derived(programs.to_vec())
+            } else {
+                CapturedRead::from_result(self.read(attribute, read), read)
+            };
+        }
+        let NumericAttribute::Explicit(slot) = attribute else {
+            return CapturedRead::from_result(self.read(attribute, read), read);
+        };
+        let read = self.effective_read(slot, read);
+        CapturedRead::from_result(
+            self.parameter(slot).and_then(|value| read.read(value)),
+            read,
+        )
+    }
+
     fn read(
         &self,
         attribute: NumericAttribute,
         read: NumericRead,
     ) -> Result<NumericValue> {
         if let Some(programs) = self.mapping.programs(attribute) {
-            if !matches!(read, NumericRead::Value | NumericRead::RealValue) {
+            if !matches!(
+                read,
+                NumericRead::Value
+                    | NumericRead::RealValue
+                    | NumericRead::IntegerValue
+            ) {
                 return Err(Error::NumericEvaluation(
                     "derived aggregate or string observation unsupported",
                 ));
             }
-            // The derivation program itself coerces its result to the
-            // effective declaration's numeric type.
             self.derived_value(attribute, programs)
         } else if let NumericAttribute::Explicit(slot) = attribute {
-            let read =
-                if matches!(read, NumericRead::Value | NumericRead::RealValue)
-                    && self.mapping.restrictions(slot).iter().any(
-                        |restriction| restriction.narrowed.requires_integer(),
-                    )
-                {
-                    NumericRead::IntegerValue
-                } else {
-                    read
-                };
-            read.read(self.parameter(slot)?)
+            self.effective_read(slot, read).read(self.parameter(slot)?)
         } else {
             Err(Error::NumericEvaluation("missing derived declaration"))
         }
@@ -635,6 +671,24 @@ impl NumericContext for EntityParts<'_> {
 }
 
 impl EntityParts<'_> {
+    fn effective_read(
+        &self,
+        slot: AttributeSlot,
+        read: NumericRead,
+    ) -> NumericRead {
+        if matches!(read, NumericRead::Value | NumericRead::RealValue)
+            && self
+                .mapping
+                .restrictions(slot)
+                .iter()
+                .any(|restriction| restriction.narrowed.requires_integer())
+        {
+            NumericRead::IntegerValue
+        } else {
+            read
+        }
+    }
+
     fn derived_value(
         &self,
         attribute: NumericAttribute,
@@ -649,38 +703,13 @@ impl EntityParts<'_> {
                 return Err(Error::CyclicDerivedAttribute(attribute));
             }
         }
-        let result = self.evaluate_derivations(attribute, programs);
+        let result = numeric::evaluate_derivations(attribute, programs, self);
         let mut state = self.evaluation.borrow_mut();
         state.active.remove(&attribute);
         if let Ok(value) = result {
             state.values.insert(attribute, value);
         }
         result
-    }
-
-    fn evaluate_derivations(
-        &self,
-        attribute: NumericAttribute,
-        programs: &[NumericProgram],
-    ) -> Result<NumericValue> {
-        let mut value: Option<NumericValue> = None;
-        for program in programs {
-            let next = match *program {
-                NumericProgram::Code(code) => {
-                    numeric::evaluate(code, Some(self))?
-                }
-                NumericProgram::Unsupported(expression) => {
-                    return Err(Error::UnsupportedDerivation(expression));
-                }
-            };
-            value = Some(match value {
-                Some(previous) => previous
-                    .reconcile(next)
-                    .ok_or(Error::AmbiguousDerivedAttribute(attribute))?,
-                None => next,
-            });
-        }
-        value.ok_or(Error::NumericEvaluation("missing derived declaration"))
     }
 }
 

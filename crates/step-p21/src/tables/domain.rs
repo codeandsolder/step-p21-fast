@@ -575,13 +575,118 @@ fn select_wire_domain(
         .ok_or_else(|| Error::UnknownSelectAlternative(keyword.to_owned()))
 }
 
-#[derive(Clone, Copy)]
-enum WidthKind {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum WidthKind {
     String,
     Binary,
 }
 
+/// A numeric domain predicate stores only its observation, not the source AST.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum NumericCheck {
+    Width {
+        width: Option<BoundValue>,
+        fixed: bool,
+        actual: usize,
+        kind: WidthKind,
+    },
+    Precision(BoundValue),
+    Count {
+        kind: AggregateKind,
+        lower: BoundValue,
+        upper: BoundValue,
+        actual: usize,
+    },
+}
+
+impl NumericCheck {
+    pub(super) fn reads(
+        self,
+    ) -> impl Iterator<Item = (numeric::NumericAttribute, numeric::NumericRead)>
+    {
+        let bounds = match self {
+            Self::Width { width, .. } => [width, None],
+            Self::Precision(precision) => [Some(precision), None],
+            Self::Count { lower, upper, .. } => [Some(lower), Some(upper)],
+        };
+        bounds.into_iter().flatten().flat_map(|bound| {
+            let program = match bound {
+                BoundValue::Dynamic(program) => program,
+                _ => &[],
+            };
+            super::numeric_inputs::program_reads(program)
+        })
+    }
+
+    pub(super) fn evaluate(
+        self,
+        context: Option<&dyn NumericContext>,
+    ) -> Result<()> {
+        match self {
+            Self::Width {
+                width,
+                fixed,
+                actual,
+                kind,
+            } => validate_width(width, fixed, actual, kind, context),
+            Self::Precision(precision) => {
+                validate_precision(precision, context)
+            }
+            Self::Count {
+                kind,
+                lower,
+                upper,
+                actual,
+            } => validate_count(kind, lower, upper, actual, context),
+        }
+    }
+
+    fn check(self, context: Option<&dyn NumericContext>) -> Result<()> {
+        match self.evaluate(context) {
+            Err(Error::PendingNumericReference(_))
+                if context
+                    .is_some_and(|context| context.defer_numeric(self)) =>
+            {
+                Ok(())
+            }
+            result => result,
+        }
+    }
+}
+
 fn check_width(
+    width: Option<BoundValue>,
+    fixed: bool,
+    actual: usize,
+    kind: WidthKind,
+    context: Option<&dyn NumericContext>,
+) -> Result<()> {
+    NumericCheck::Width {
+        width,
+        fixed,
+        actual,
+        kind,
+    }
+    .check(context)
+}
+
+fn check_count(
+    kind: AggregateKind,
+    lower: BoundValue,
+    upper: BoundValue,
+    actual: usize,
+    context: Option<&dyn NumericContext>,
+) -> Result<()> {
+    NumericCheck::Count {
+        kind,
+        lower,
+        upper,
+        actual,
+    }
+    .check(context)
+}
+
+fn validate_width(
     width: Option<BoundValue>,
     fixed: bool,
     actual: usize,
@@ -618,18 +723,23 @@ fn check_real_precision(
     value: &Parameter,
     context: Option<&dyn NumericContext>,
 ) -> Result<()> {
+    if !matches!(value, Parameter::Integer(_) | Parameter::Real(_)) {
+        return Err(Error::DomainShape("REAL"));
+    }
+    NumericCheck::Precision(precision).check(context)
+}
+
+fn validate_precision(
+    precision: BoundValue,
+    context: Option<&dyn NumericContext>,
+) -> Result<()> {
     let precision = positive_count(precision, "REAL precision", context)?;
-    // Part 21 does not encode the precision specification. It describes
-    // minimum representation capacity, not the number of token characters.
     let supported = f64::DIGITS as usize;
     if precision > supported {
         return Err(Error::UnsupportedRealPrecision {
             required: precision,
             supported,
         });
-    }
-    if !matches!(value, Parameter::Integer(_) | Parameter::Real(_)) {
-        return Err(Error::DomainShape("REAL"));
     }
     Ok(())
 }
@@ -650,7 +760,7 @@ fn positive_count(
     }
 }
 
-fn check_count(
+fn validate_count(
     kind: AggregateKind,
     lower: BoundValue,
     upper: BoundValue,

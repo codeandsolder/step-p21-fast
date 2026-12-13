@@ -1,5 +1,9 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Defer numeric domain predicates that read referenced defined values, including
+  alias chains and derived expressions. Capture only required input observations
+  and validate width, cardinality and precision atomically on target arrival.
+
 - Check aggregate uniqueness by resolved defined-value equality, including
   inline/reference mixtures, alias chains and unordered nested aggregates.
   Defer only unresolved comparisons, intern shared recursive values without

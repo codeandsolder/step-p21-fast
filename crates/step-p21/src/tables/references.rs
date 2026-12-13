@@ -1,8 +1,9 @@
 //! Deferred, nonrecursive validation of typed STEP graph edges.
 use super::{
     AttributeSlot, Domain, EntityLayout,
-    domain::ValueKey,
+    domain::{NumericCheck, ValueKey},
     numeric::{NumericAttribute, NumericContext, NumericRead, NumericValue},
+    numeric_inputs::{CapturedInputs, CapturedRead, DeferredNumericCheck},
     uniqueness::{KeyTarget, UniqueCheck},
 };
 use crate::{
@@ -87,10 +88,7 @@ impl ReferenceTypes {
 struct ValueRestriction {
     original: Domain,
     narrowed: Domain,
-    reads: BTreeMap<
-        (NumericAttribute, NumericRead),
-        std::result::Result<NumericValue, String>,
-    >,
+    reads: CapturedInputs,
     path: Vec<u64>,
 }
 
@@ -100,18 +98,10 @@ impl ValueRestriction {
         narrowed: Domain,
         context: &dyn NumericContext,
     ) -> Self {
-        let reads = original
-            .numeric_reads()
-            .chain(narrowed.numeric_reads())
-            .map(|(attribute, read)| {
-                (
-                    (attribute, read),
-                    context
-                        .read(attribute, read)
-                        .map_err(|error| error.to_string()),
-                )
-            })
-            .collect();
+        let reads = CapturedInputs::capture(
+            original.numeric_reads().chain(narrowed.numeric_reads()),
+            context,
+        );
         Self {
             original,
             narrowed,
@@ -159,14 +149,45 @@ impl ValueRestriction {
         }
         Ok(CollectedChecks {
             edges,
-            unique: context.collector.unique_checks.into_inner(),
+            deferred: context.collector.deferred.into_inner(),
         })
+    }
+}
+
+/// Domain predicates awaiting graph inputs share the same staged scheduler.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum DeferredCheck {
+    Unique(UniqueCheck),
+    Numeric(DeferredNumericCheck),
+}
+
+impl DeferredCheck {
+    const fn source_slot(&self) -> (u64, Option<AttributeSlot>) {
+        match self {
+            Self::Unique(check) => (check.source, check.slot),
+            Self::Numeric(check) => (check.source, check.slot),
+        }
+    }
+
+    fn validate(
+        &self,
+        index: &ReferenceIndex,
+        existing: &ReferenceIndex,
+    ) -> Result<Option<Name>> {
+        match self {
+            Self::Unique(check) => {
+                check.validate(|name| index.key_target(existing, name))
+            }
+            Self::Numeric(check) => check.validate(&|name, read| {
+                index.numeric_reference(existing, name, read)
+            }),
+        }
     }
 }
 
 struct CollectedChecks {
     edges: Vec<(Name, Obligation)>,
-    unique: Vec<UniqueCheck>,
+    deferred: Vec<DeferredCheck>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -176,10 +197,7 @@ struct DefinedValue {
 }
 
 struct DeferredContext<'a> {
-    reads: &'a BTreeMap<
-        (NumericAttribute, NumericRead),
-        std::result::Result<NumericValue, String>,
-    >,
+    reads: &'a CapturedInputs,
     collector: ReferenceCollector,
     slot: Option<AttributeSlot>,
 }
@@ -190,17 +208,24 @@ impl NumericContext for DeferredContext<'_> {
         attribute: NumericAttribute,
         read: NumericRead,
     ) -> Result<NumericValue> {
-        match self.reads.get(&(attribute, read)) {
-            Some(Ok(value)) => Ok(*value),
-            Some(Err(reason)) => Err(Error::CapturedNumericInput {
-                attribute,
-                read,
-                reason: reason.clone(),
-            }),
-            None => Err(Error::NumericEvaluation(
-                "unavailable captured numeric input",
-            )),
-        }
+        self.reads
+            .evaluate(&|name, _| {
+                Err(Error::PendingNumericReference(name.clone()))
+            })
+            .read(attribute, read)
+    }
+
+    fn capture_read(
+        &self,
+        attribute: NumericAttribute,
+        read: NumericRead,
+    ) -> CapturedRead {
+        self.reads.get(attribute, read)
+    }
+
+    fn defer_numeric(&self, check: NumericCheck) -> bool {
+        self.collector.record_numeric(self.slot, check, self);
+        true
     }
 
     fn unique_values(&self, keys: Vec<(usize, ValueKey<'static>)>) {
@@ -257,7 +282,7 @@ pub struct ReferenceCollector {
     edges: RefCell<Vec<(Name, Obligation)>>,
     source: u64,
     value: RefCell<Option<DefinedValue>>,
-    unique_checks: RefCell<Vec<UniqueCheck>>,
+    deferred: RefCell<Vec<DeferredCheck>>,
 }
 
 impl ReferenceCollector {
@@ -267,7 +292,7 @@ impl ReferenceCollector {
             source,
             edges: RefCell::new(Vec::new()),
             value: RefCell::new(None),
-            unique_checks: RefCell::new(Vec::new()),
+            deferred: RefCell::new(Vec::new()),
         }
     }
 
@@ -285,11 +310,29 @@ impl ReferenceCollector {
         slot: Option<AttributeSlot>,
         keys: Vec<(usize, ValueKey<'static>)>,
     ) {
-        self.unique_checks.borrow_mut().push(UniqueCheck {
-            source: self.source,
-            slot,
-            keys,
-        });
+        self.deferred
+            .borrow_mut()
+            .push(DeferredCheck::Unique(UniqueCheck {
+                source: self.source,
+                slot,
+                keys,
+            }));
+    }
+
+    pub(super) fn record_numeric(
+        &self,
+        slot: Option<AttributeSlot>,
+        check: NumericCheck,
+        context: &dyn NumericContext,
+    ) {
+        self.deferred.borrow_mut().push(DeferredCheck::Numeric(
+            DeferredNumericCheck {
+                source: self.source,
+                slot,
+                check,
+                inputs: CapturedInputs::capture(check.reads(), context),
+            },
+        ));
     }
 
     pub(super) fn retain_value(&self, domain: Domain, parameter: &Parameter) {
@@ -447,7 +490,7 @@ pub struct ReferenceIndex {
     value_graph: ValueGraph,
     pending: BTreeMap<u64, BTreeSet<Obligation>>,
     external: BTreeSet<(Name, Obligation)>,
-    pending_unique: BTreeMap<Name, BTreeSet<UniqueCheck>>,
+    pending_checks: BTreeMap<Name, BTreeSet<DeferredCheck>>,
 }
 
 impl ReferenceIndex {
@@ -495,32 +538,29 @@ impl ReferenceIndex {
         if let Some(value) = collector.value.into_inner() {
             self.values.insert(id, value);
         }
-        let mut unique = collector.unique_checks.into_inner();
-        unique.extend(
+        let mut deferred = collector.deferred.into_inner();
+        let name = Name::Entity(id);
+        deferred.extend(
             existing
-                .pending_unique
-                .get(&Name::Entity(id))
+                .pending_checks
+                .get(&name)
                 .into_iter()
                 .flatten()
                 .cloned(),
         );
-        unique.extend(
-            self.pending_unique
-                .remove(&Name::Entity(id))
-                .into_iter()
-                .flatten(),
-        );
-        self.resolve_edges(existing, edges, &mut unique)?;
-        self.validate_unique(existing, unique)
+        deferred
+            .extend(self.pending_checks.remove(&name).into_iter().flatten());
+        let mut checks = CollectedChecks { edges, deferred };
+        self.resolve_edges(existing, &mut checks)?;
+        self.validate_deferred(existing, checks.deferred)
     }
 
     fn resolve_edges(
         &mut self,
         existing: &Self,
-        mut edges: Vec<(Name, Obligation)>,
-        unique: &mut Vec<UniqueCheck>,
+        collected: &mut CollectedChecks,
     ) -> Result<()> {
-        while let Some((name, obligation)) = edges.pop() {
+        while let Some((name, obligation)) = collected.edges.pop() {
             let Name::Entity(id) = name else {
                 self.external.insert((name, obligation));
                 continue;
@@ -550,8 +590,8 @@ impl ReferenceIndex {
                         .ok_or(Error::MissingDefinedValue(id))?;
                     let checks =
                         restriction.validate(id, name, value, &obligation)?;
-                    edges.extend(checks.edges);
-                    unique.extend(checks.unique);
+                    collected.edges.extend(checks.edges);
+                    collected.deferred.extend(checks.deferred);
                 }
             }
         }
@@ -581,16 +621,59 @@ impl ReferenceIndex {
         }
     }
 
-    fn validate_unique(
+    fn numeric_reference<'a>(
+        &'a self,
+        existing: &'a Self,
+        mut name: &'a Name,
+        read: NumericRead,
+    ) -> Result<NumericValue> {
+        let mut visited = HashSet::new();
+        loop {
+            let Name::Entity(id) = name else {
+                return Err(Error::PendingNumericReference(name.clone()));
+            };
+            if !visited.insert(*id) {
+                return Err(Error::CyclicDefinedValue(*id));
+            }
+            match self.targets.get(id).or_else(|| existing.targets.get(id)) {
+                None => {
+                    return Err(Error::PendingNumericReference(name.clone()));
+                }
+                Some(ReferenceTarget::Entity(_)) => {
+                    return Err(Error::NumericEvaluation(
+                        "numeric observation of an entity identity",
+                    ));
+                }
+                Some(ReferenceTarget::Defined(_)) => {}
+            }
+            let value = self
+                .values
+                .get(id)
+                .or_else(|| existing.values.get(id))
+                .ok_or(Error::MissingDefinedValue(*id))?;
+            let mut parameter = &value.parameter;
+            while let Parameter::Typed {
+                parameter: inner, ..
+            } = parameter
+            {
+                parameter = inner;
+            }
+            if let Parameter::Ref(next) = parameter {
+                name = next;
+            } else {
+                return read.read(parameter);
+            }
+        }
+    }
+
+    fn validate_deferred(
         &mut self,
         existing: &Self,
-        checks: Vec<UniqueCheck>,
+        checks: Vec<DeferredCheck>,
     ) -> Result<()> {
         for check in checks {
-            if let Some(missing) =
-                check.validate(|name| self.key_target(existing, name))?
-            {
-                self.pending_unique
+            if let Some(missing) = check.validate(self, existing)? {
+                self.pending_checks
                     .entry(missing)
                     .or_default()
                     .insert(check);
@@ -605,7 +688,7 @@ impl ReferenceIndex {
     pub fn commit(&mut self, staged: Self) {
         for id in staged.targets.keys() {
             self.pending.remove(id);
-            self.pending_unique.remove(&Name::Entity(*id));
+            self.pending_checks.remove(&Name::Entity(*id));
         }
         self.targets.extend(staged.targets);
         self.values.extend(staged.values);
@@ -614,8 +697,8 @@ impl ReferenceIndex {
             self.pending.entry(id).or_default().extend(edges);
         }
         self.external.extend(staged.external);
-        for (name, checks) in staged.pending_unique {
-            self.pending_unique.entry(name).or_default().extend(checks);
+        for (name, checks) in staged.pending_checks {
+            self.pending_checks.entry(name).or_default().extend(checks);
         }
     }
 
@@ -636,14 +719,31 @@ impl ReferenceIndex {
         if let Some((name, _)) = self.external.first() {
             return Err(Error::UnsupportedReference(name.clone()));
         }
+        if let Some((name, checks)) = self.pending_checks.first_key_value()
+            && let Some(check) = checks.first()
+        {
+            if let Name::Entity(target) = name {
+                let (source_id, slot) = check.source_slot();
+                return Err(Error::DanglingReference {
+                    source_id,
+                    slot,
+                    target: *target,
+                });
+            }
+            return Err(Error::UnsupportedReference(name.clone()));
+        }
         Ok(())
     }
 
-    /// Number of distinct unresolved reference obligations, including external
-    /// names.
+    /// Number of distinct unresolved graph obligations and domain predicates.
     #[must_use = "the count indicates whether more reference resolution is needed"]
     pub fn pending_count(&self) -> usize {
         self.pending.values().map(BTreeSet::len).sum::<usize>()
             + self.external.len()
+            + self
+                .pending_checks
+                .values()
+                .map(BTreeSet::len)
+                .sum::<usize>()
     }
 }

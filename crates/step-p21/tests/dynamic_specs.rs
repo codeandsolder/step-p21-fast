@@ -155,12 +155,29 @@ fn derived_constant_bounds_are_evaluated() {
 }
 
 #[test]
-fn unresolved_graph_values_report_errors_not_unbounded_results() {
-    let error = "DATA; #1=UNAVAILABLE((1),#2); #2=COUNT_TYPE(2); ENDSEC;"
-        .parse::<Tables>()
-        .err()
+fn referenced_bound_is_checked_when_its_target_arrives() {
+    let table: Tables =
+        "DATA; #1=UNAVAILABLE((1),#2); #2=COUNT_TYPE(2); ENDSEC;"
+            .parse()
+            .unwrap();
+    table.validate_references().unwrap();
+    let mut table: Tables =
+        "DATA; #1=UNAVAILABLE((1,2),#2); ENDSEC;".parse().unwrap();
+    assert!(matches!(
+        table.validate_references(),
+        Err(Error::DanglingReference { target: 2, .. })
+    ));
+    let before = table.clone();
+    let invalid = "DATA; #2=COUNT_TYPE(1); ENDSEC;".parse().unwrap();
+    assert!(matches!(
+        table.append_data_section(&invalid),
+        Err(Error::ReferencedNumericDomain { source_id: 1, .. })
+    ));
+    assert_eq!(table, before);
+    table
+        .append_data_section(
+            &"DATA; #2=COUNT_TYPE(2); ENDSEC;".parse().unwrap(),
+        )
         .unwrap();
-    assert!(
-        matches!(error, Error::EntityAttribute { source, .. } if matches!(*source, Error::NumericEvaluation(_)))
-    );
+    table.validate_references().unwrap();
 }
