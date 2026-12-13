@@ -14,6 +14,40 @@ pub enum SequenceKind {
     Bits,
 }
 
+impl SequenceKind {
+    pub(super) fn parameter_length(value: &Parameter) -> Option<(Self, usize)> {
+        match value {
+            Parameter::String(value) => {
+                Some((Self::Text, value.chars().count()))
+            }
+            Parameter::Binary(value) => Some((Self::Bits, value.bit_len())),
+            _ => None,
+        }
+    }
+
+    pub(super) fn observe_length(
+        self,
+        length: usize,
+        read: NumericRead,
+    ) -> Result<NumericValue> {
+        if matches!(
+            (self, read),
+            (Self::Text, NumericRead::Length)
+                | (Self::Bits, NumericRead::BitLength)
+        ) {
+            i128::try_from(length)
+                .map(NumericValue::Integer)
+                .map_err(|_| {
+                    Error::NumericEvaluation("sequence length overflow")
+                })
+        } else {
+            Err(Error::NumericEvaluation(
+                "incompatible sequence observation",
+            ))
+        }
+    }
+}
+
 /// Actual sequence contents shared between compiler and runtime evaluation.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SequenceValue {
@@ -98,23 +132,13 @@ impl SequenceValue {
     }
 
     pub(super) fn observe(self, read: NumericRead) -> Result<ExpressionValue> {
-        match (self.kind(), read) {
-            (SequenceKind::Text, NumericRead::Length)
-            | (SequenceKind::Bits, NumericRead::BitLength) => {
-                i128::try_from(self.len())
-                    .map(|value| {
-                        ExpressionValue::Number(NumericValue::Integer(value))
-                    })
-                    .map_err(|_| {
-                        Error::NumericEvaluation("sequence length overflow")
-                    })
-            }
-            (kind, NumericRead::Sequence(expected)) if kind == expected => {
-                Ok(ExpressionValue::Sequence(self))
-            }
-            _ => Err(Error::NumericEvaluation(
-                "incompatible sequence observation",
-            )),
+        if matches!(read, NumericRead::Sequence(expected) if self.kind() == expected)
+        {
+            Ok(ExpressionValue::Sequence(self))
+        } else {
+            self.kind()
+                .observe_length(self.len(), read)
+                .map(ExpressionValue::Number)
         }
     }
 }

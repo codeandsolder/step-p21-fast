@@ -23,6 +23,23 @@ pub(super) struct ReadAddress {
     pub read: NumericRead,
 }
 
+/// Qualifiers and lexical index scopes do not alter the actual value
+/// produced by an attribute's effective derivation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct DerivedAddress {
+    entity: Option<u64>,
+    attribute: NumericAttribute,
+}
+
+impl From<ReadAddress> for DerivedAddress {
+    fn from(address: ReadAddress) -> Self {
+        Self {
+            entity: address.entity,
+            attribute: address.attribute,
+        }
+    }
+}
+
 pub(super) enum ResolvedReference {
     Value(ExpressionValue),
     Read(ReadAddress),
@@ -95,6 +112,7 @@ impl GraphLookup for Unresolved {
 #[derive(Default)]
 pub(super) struct Evaluation {
     values: HashMap<ReadAddress, ExpressionValue>,
+    derived: HashMap<DerivedAddress, ExpressionValue>,
 }
 
 enum Frame {
@@ -130,6 +148,7 @@ struct Execution<'a, F> {
     frames: Vec<Frame>,
     stack: Vec<ExpressionValue>,
     active: HashSet<ReadAddress>,
+    active_derived: HashSet<DerivedAddress>,
 }
 
 impl Evaluation {
@@ -162,6 +181,7 @@ impl Evaluation {
             frames: Vec::new(),
             stack: Vec::new(),
             active: HashSet::new(),
+            active_derived: HashSet::new(),
         };
         execution.enter(address, input)?;
         while let Some(frame) = execution.frames.pop() {
@@ -357,12 +377,7 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
                 }
             }
             CapturedRead::Derived(programs) => {
-                self.frames.push(Frame::Derive {
-                    address,
-                    remaining: programs.into_iter(),
-                    previous: None,
-                    awaiting: false,
-                });
+                self.enter_derivation(address, programs)?
             }
             CapturedRead::Indexed(_)
             | CapturedRead::Sequence { .. }
@@ -468,6 +483,56 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
         Ok(())
     }
 
+    fn enter_derivation(
+        &mut self,
+        address: ReadAddress,
+        programs: Vec<NumericProgram>,
+    ) -> Result<()> {
+        let derived = DerivedAddress::from(address);
+        if let Some(value) = self.cache.derived.get(&derived) {
+            return self.observe_derived(address, value.clone());
+        }
+        if !self.active_derived.insert(derived) {
+            return Err(Error::CyclicDerivedAttribute(address.attribute));
+        }
+        self.frames.push(Frame::Derive {
+            address,
+            remaining: programs.into_iter(),
+            previous: None,
+            awaiting: false,
+        });
+        Ok(())
+    }
+
+    fn observe_derived(
+        &mut self,
+        address: ReadAddress,
+        value: ExpressionValue,
+    ) -> Result<()> {
+        match value {
+            ExpressionValue::Sequence(value) => self.observe(
+                address,
+                address.read,
+                CapturedRead::Content(value),
+            ),
+            ExpressionValue::Number(value)
+                if matches!(value, NumericValue::Indeterminate)
+                    || matches!(
+                        address.read,
+                        NumericRead::Value
+                            | NumericRead::RealValue
+                            | NumericRead::IntegerValue
+                    ) =>
+            {
+                self.stack.push(ExpressionValue::Number(value));
+                Ok(())
+            }
+            ExpressionValue::Number(_) => Err(Error::NumericEvaluation(
+                "incompatible numeric observation",
+            )),
+        }
+    }
+
     fn derive(
         &mut self,
         address: ReadAddress,
@@ -503,31 +568,15 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
             Some(NumericProgram::Unsupported(expression)) => {
                 return Err(Error::UnsupportedDerivation(expression));
             }
-            None => match previous.ok_or(Error::NumericEvaluation(
-                "missing derived declaration",
-            ))? {
-                ExpressionValue::Sequence(value) => self.observe(
-                    address,
-                    address.read,
-                    CapturedRead::Content(value),
-                )?,
-                ExpressionValue::Number(value)
-                    if matches!(value, NumericValue::Indeterminate)
-                        || matches!(
-                            address.read,
-                            NumericRead::Value
-                                | NumericRead::RealValue
-                                | NumericRead::IntegerValue
-                        ) =>
-                {
-                    self.stack.push(ExpressionValue::Number(value));
-                }
-                ExpressionValue::Number(_) => {
-                    return Err(Error::NumericEvaluation(
-                        "incompatible numeric observation",
-                    ));
-                }
-            },
+            None => {
+                let value = previous.ok_or(Error::NumericEvaluation(
+                    "missing derived declaration",
+                ))?;
+                let derived = DerivedAddress::from(address);
+                self.active_derived.remove(&derived);
+                self.cache.derived.insert(derived, value.clone());
+                self.observe_derived(address, value)?;
+            }
         }
         Ok(())
     }

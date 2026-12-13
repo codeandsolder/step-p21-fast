@@ -91,6 +91,19 @@ SCHEMA sequence_derivations;
         items : LIST [0:BLENGTH(marker + %01)] OF INTEGER;
         marker : BINARY;
     END_ENTITY;
+    ENTITY self_qualified;
+        items : LIST [0:LENGTH(combined[1:LENGTH(combined)])] OF INTEGER;
+        marker : STRING;
+    DERIVE
+        combined : STRING := marker + 'x';
+    END_ENTITY;
+    ENTITY qualifier_cycle;
+        items : LIST [0:LENGTH(combined)] OF INTEGER;
+        marker : STRING;
+    DERIVE
+        combined : STRING := marker[1:count_hint];
+        count_hint : INTEGER := LENGTH(combined);
+    END_ENTITY;
     ENTITY cyclic;
         items : LIST [0:LENGTH(a)] OF INTEGER;
     DERIVE
@@ -257,6 +270,25 @@ fn sequence_constants_fold_with_the_same_value_operations_as_runtime() {
     assert!(
         source
             .replace(",(1,2,3))", ",(1,2,3,4))")
+            .parse::<Tables>()
+            .is_err()
+    );
+}
+
+#[test]
+fn actual_derived_values_can_be_observed_by_their_own_qualifiers_without_a_cycle()
+ {
+    let source = "DATA; #1=SELF_QUALIFIED((1,2,3),'ab'); ENDSEC;";
+    let table: Tables = source.parse().unwrap();
+    table.validate_references().unwrap();
+    assert!(
+        source
+            .replace("((1,2,3),", "((1,2,3,4),")
+            .parse::<Tables>()
+            .is_err()
+    );
+    assert!(
+        "DATA; #1=QUALIFIER_CYCLE((1),'ab'); ENDSEC;"
             .parse::<Tables>()
             .is_err()
     );

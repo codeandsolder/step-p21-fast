@@ -2,7 +2,7 @@
 use super::{
     AttributeSlot,
     domain::NumericCheck,
-    expression_value::{ExpressionValue, SequenceValue},
+    expression_value::{ExpressionValue, SequenceKind, SequenceValue},
     numeric::{
         IndexOffset, NumericAttribute, NumericContext, NumericInstruction,
         NumericProgram, NumericRead, NumericValue,
@@ -25,7 +25,7 @@ pub(super) enum CapturedRead {
     Derived(Vec<NumericProgram>),
     Indexed(Arc<[Self]>),
     Selected(NumericRead, Box<Self>),
-    Sequence { length: usize, kind: NumericRead },
+    Sequence { length: usize, kind: SequenceKind },
     Failed(String),
 }
 
@@ -100,23 +100,12 @@ impl CapturedRead {
             return Ok(Self::Content(sequence));
         }
         if read.range_tail().is_some() || read.indexed_tail().is_some() {
-            match value {
-                Parameter::String(value) => {
-                    return Self::sequence(
-                        value.chars().count(),
-                        NumericRead::Length,
-                        read,
-                    );
-                }
-                Parameter::Binary(value) => {
-                    return Self::sequence(
-                        value.bit_len(),
-                        NumericRead::BitLength,
-                        read,
-                    );
-                }
-                Parameter::NotProvided => return Ok(Self::indeterminate()),
-                _ => {}
+            if let Some((kind, length)) = SequenceKind::parameter_length(value)
+            {
+                return Self::sequence(length, kind, read);
+            }
+            if matches!(value, Parameter::NotProvided) {
+                return Ok(Self::indeterminate());
             }
         }
         if let Some((index, next)) = read.indexed_tail() {
@@ -165,7 +154,7 @@ impl CapturedRead {
     /// neither characters, bits nor substrings need to be materialized.
     fn sequence(
         mut length: usize,
-        kind: NumericRead,
+        kind: SequenceKind,
         mut read: NumericRead,
     ) -> Result<Self> {
         let original = read;
@@ -191,16 +180,8 @@ impl CapturedRead {
                 }
                 length = 1;
                 read = next;
-            } else if read == kind {
-                return i128::try_from(length)
-                    .map(|length| Self::Value(NumericValue::Integer(length)))
-                    .map_err(|_| {
-                        Error::NumericEvaluation("attribute size overflow")
-                    });
             } else {
-                return Err(Error::NumericEvaluation(
-                    "attribute value unavailable or incompatible",
-                ));
+                return kind.observe_length(length, read).map(Self::Value);
             }
         }
         let input = Self::Sequence { length, kind };
@@ -255,19 +236,12 @@ impl CapturedRead {
         {
             return Ok(Self::Content(sequence));
         }
-        match value {
-            Parameter::String(value) => Ok(Self::Sequence {
-                length: value.chars().count(),
-                kind: NumericRead::Length,
-            }),
-            Parameter::Binary(value) => Ok(Self::Sequence {
-                length: value.bit_len(),
-                kind: NumericRead::BitLength,
-            }),
-            Parameter::NotProvided => Ok(Self::indeterminate()),
-            _ => {
-                Err(Error::NumericEvaluation("range requires STRING or BINARY"))
-            }
+        if let Some((kind, length)) = SequenceKind::parameter_length(value) {
+            Ok(Self::Sequence { length, kind })
+        } else if matches!(value, Parameter::NotProvided) {
+            Ok(Self::indeterminate())
+        } else {
+            Err(Error::NumericEvaluation("range requires STRING or BINARY"))
         }
     }
 
@@ -288,14 +262,14 @@ impl CapturedRead {
             ),
             Parameter::String(value) => {
                 if value.chars().nth(offset).is_some() {
-                    Self::sequence(1, NumericRead::Length, read)
+                    Self::sequence(1, SequenceKind::Text, read)
                 } else {
                     Ok(Self::indeterminate())
                 }
             }
             Parameter::Binary(value) => {
                 if offset < value.bit_len() {
-                    Self::sequence(1, NumericRead::BitLength, read)
+                    Self::sequence(1, SequenceKind::Bits, read)
                 } else {
                     Ok(Self::indeterminate())
                 }
