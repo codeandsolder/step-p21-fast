@@ -31,11 +31,11 @@ struct UsePlan<'st> {
     explicit: HashMap<&'st str, Vec<(Scope, &'st str)>>,
 }
 
-fn named_type(kind: ScopeType) -> bool {
+const fn named_type(kind: ScopeType) -> bool {
     matches!(kind, ScopeType::Type | ScopeType::Entity)
 }
 
-fn resource(kind: ScopeType) -> bool {
+const fn resource(kind: ScopeType) -> bool {
     named_type(kind)
         || matches!(
             kind,
@@ -266,21 +266,21 @@ mod tests {
         let tree = SyntaxTree::parse(
             r"
             SCHEMA target;
-                USE FROM left_side (renamed AS final_name);
+                USE FROM left_side (alias_item AS final_name);
                 USE FROM right_side (original AS final_name);
-                REFERENCE FROM left_side (renamed AS final_name);
+                REFERENCE FROM left_side (alias_item AS final_name);
             END_SCHEMA;
             SCHEMA left_side;
-                USE FROM source (original AS renamed);
+                USE FROM source (original AS alias_item);
                 USE FROM right_side (original);
             END_SCHEMA;
             SCHEMA right_side;
                 USE FROM source;
-                USE FROM left_side (renamed AS original);
+                USE FROM left_side (alias_item AS original);
             END_SCHEMA;
             SCHEMA source;
-                TYPE original = INTEGER; END_TYPE;
                 CONSTANT hidden : INTEGER := 1; END_CONSTANT;
+                TYPE original = INTEGER; END_TYPE;
             END_SCHEMA;
         ",
         )
@@ -294,7 +294,7 @@ mod tests {
         assert_eq!(imported.path, original.path);
         assert_eq!(imported.index, original.index);
         assert_eq!(imported.visibility, Visibility::Used);
-        assert!(ns.resolve_symbol(&target, "renamed").is_err());
+        assert!(ns.resolve_symbol(&target, "alias_item").is_err());
         assert!(ns.resolve_symbol(&target, "original").is_err());
         assert!(
             ns.resolve_symbol(&root.schema("right_side"), "hidden")
@@ -314,12 +314,12 @@ mod tests {
         let tree = SyntaxTree::parse(
             r"
             SCHEMA source;
-                TYPE item_type = INTEGER; END_TYPE;
                 CONSTANT limit : INTEGER := 2; END_CONSTANT;
+                TYPE item_type = INTEGER; END_TYPE;
                 FUNCTION calculate : INTEGER; RETURN (1); END_FUNCTION;
             END_SCHEMA;
             SCHEMA intermediate;
-                USE FROM source (item_type AS renamed);
+                USE FROM source (item_type AS alias_item);
                 REFERENCE FROM source (limit AS secret);
             END_SCHEMA;
             SCHEMA target;
@@ -332,7 +332,7 @@ mod tests {
         let ns = Namespace::new(&tree).unwrap();
         let root = Scope::root();
         let target = root.schema("target");
-        let renamed = ns.resolve_symbol(&target, "renamed").unwrap();
+        let renamed = ns.resolve_symbol(&target, "alias_item").unwrap();
         assert_eq!(
             renamed.path,
             Path::r#type(&root.schema("source"), "item_type")
