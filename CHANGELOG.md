@@ -1,5 +1,14 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Add canonical Part 21 text serialization for unsigned exchanges and decoded
+  AST records, including BINARY, Unicode, anchors and external references.
+  Reject malformed wire values and signed exchanges rather than emitting
+  invalid text or invalidated signatures.
+- Share schema-independent DATA-section indexing, reference traversal, alias
+  rewriting, adjacency queries and detached-descendant collection.
+- Emit external crate paths by default from expressc; internal code generation
+  is available explicitly with --internal.
+
 - Index SELECT-valued ordered aggregates and sequences according to the
   actual selected wire declaration, including nested choices, aliases,
   referenced alternatives and subsequent entity navigation.

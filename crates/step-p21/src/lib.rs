@@ -109,10 +109,12 @@ extern crate self as step_p21;
 
 pub mod ast;
 pub mod error;
+pub mod graph;
 pub mod header;
 pub mod parser;
 pub mod primitive;
 pub mod tables;
+pub mod text;
 
 // To work generated code by step_p21-derive only with step_p21
 pub use derive_more;

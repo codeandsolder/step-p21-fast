@@ -73,6 +73,18 @@ reported separately without timing or silently rewriting their contents.
 Legacy CAD exports using other text encodings must be explicitly decoded
 before parsing.
 
+### Canonical text and authored graph access
+
+`step_p21::text::write_exchange` serializes decoded unsigned exchanges back
+to Part 21 text. It preserves numeric kinds, binary values, Unicode, complex
+records and DATA sections, not original whitespace or signatures. The
+`graph` module provides local entity indexing, ordered reference visitors,
+simultaneous reference rewriting and graph queries without schema hydration.
+
+The `expressc` binary generates Rust source targeting the external
+`::step_p21` crate by default. Pass `--internal` only for code that will be
+compiled inside the runtime crate.
+
 ### Changes Since the Fork
 
 See [`CHANGELOG.md`](CHANGELOG.md); Apache-2.0 requires stating modifications, so
