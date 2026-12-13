@@ -3,18 +3,16 @@ use super::{
     AttributeSlot,
     domain::NumericCheck,
     numeric::{
-        self, NumericAttribute, NumericContext, NumericInstruction,
-        NumericProgram, NumericRead, NumericValue,
+        NumericAttribute, NumericContext, NumericInstruction, NumericProgram,
+        NumericRead, NumericValue,
     },
+    numeric_evaluation::{Evaluation, GraphLookup},
 };
 use crate::{
     ast::Name,
     error::{Error, Result},
 };
-use std::{
-    cell::RefCell,
-    collections::{BTreeMap, HashMap, HashSet},
-};
+use std::{cell::RefCell, collections::BTreeMap};
 
 type ReadKey = (NumericAttribute, NumericRead);
 
@@ -94,12 +92,12 @@ impl CapturedInputs {
 
     pub(super) fn evaluate<'a>(
         &'a self,
-        lookup: &'a dyn Fn(&Name, NumericRead) -> Result<NumericValue>,
+        lookup: &'a dyn GraphLookup,
     ) -> CapturedEvaluation<'a> {
         CapturedEvaluation {
             inputs: self,
             lookup,
-            state: RefCell::new(EvaluationState::default()),
+            state: RefCell::new(Evaluation::default()),
         }
     }
 }
@@ -113,16 +111,10 @@ pub(super) fn program_reads(
     })
 }
 
-#[derive(Default)]
-struct EvaluationState {
-    active: HashSet<ReadKey>,
-    values: HashMap<ReadKey, NumericValue>,
-}
-
 pub(super) struct CapturedEvaluation<'a> {
     inputs: &'a CapturedInputs,
-    lookup: &'a dyn Fn(&Name, NumericRead) -> Result<NumericValue>,
-    state: RefCell<EvaluationState>,
+    lookup: &'a dyn GraphLookup,
+    state: RefCell<Evaluation>,
 }
 
 impl NumericContext for CapturedEvaluation<'_> {
@@ -131,34 +123,12 @@ impl NumericContext for CapturedEvaluation<'_> {
         attribute: NumericAttribute,
         read: NumericRead,
     ) -> Result<NumericValue> {
-        let key = (attribute, read);
-        {
-            let mut state = self.state.borrow_mut();
-            if let Some(value) = state.values.get(&key) {
-                return Ok(*value);
-            }
-            if !state.active.insert(key) {
-                return Err(Error::CyclicDerivedAttribute(attribute));
-            }
-        }
-        let result = match self.inputs.get(attribute, read) {
-            CapturedRead::Value(value) => Ok(value),
-            CapturedRead::Reference(name, read) => (self.lookup)(&name, read),
-            CapturedRead::Derived(programs) => {
-                numeric::evaluate_derivations(attribute, &programs, self)
-            }
-            CapturedRead::Failed(reason) => Err(Error::CapturedNumericInput {
-                attribute,
-                read,
-                reason,
-            }),
-        };
-        let mut state = self.state.borrow_mut();
-        state.active.remove(&key);
-        if let Ok(value) = result {
-            state.values.insert(key, value);
-        }
-        result
+        self.state.borrow_mut().read(
+            attribute,
+            read,
+            |address| Ok(self.inputs.get(address.attribute, address.read)),
+            self.lookup,
+        )
     }
 }
 
@@ -173,7 +143,7 @@ pub(super) struct DeferredNumericCheck {
 impl DeferredNumericCheck {
     pub(super) fn validate(
         &self,
-        lookup: &dyn Fn(&Name, NumericRead) -> Result<NumericValue>,
+        lookup: &dyn GraphLookup,
     ) -> Result<Option<Name>> {
         let context = self.inputs.evaluate(lookup);
         match self.check.evaluate(Some(&context)) {

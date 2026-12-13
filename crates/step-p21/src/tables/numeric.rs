@@ -344,57 +344,62 @@ pub(super) trait NumericContext {
     ) -> Result<NumericValue>;
 }
 
+pub(super) fn invalid_program() -> Error {
+    Error::NumericEvaluation("invalid expression program")
+}
+
+pub(super) fn finish_program(
+    stack: &mut Vec<NumericValue>,
+    base: usize,
+) -> Result<NumericValue> {
+    if stack.len() != base + 1 {
+        return Err(invalid_program());
+    }
+    stack.pop().ok_or_else(invalid_program)
+}
+
+/// Execute the value-only instructions for both top-level bound programs
+/// and suspended derivation frames. The frame floor protects outer operands.
+pub(super) fn apply_value_instruction(
+    instruction: NumericInstruction,
+    stack: &mut Vec<NumericValue>,
+    base: usize,
+) -> Result<()> {
+    let value = match instruction {
+        NumericInstruction::Constant(value) => value,
+        NumericInstruction::Unary(operator) if stack.len() > base => {
+            stack.pop().ok_or_else(invalid_program)?.unary(operator)?
+        }
+        NumericInstruction::Binary(operator) if stack.len() - base >= 2 => {
+            let rhs = stack.pop().ok_or_else(invalid_program)?;
+            stack
+                .pop()
+                .ok_or_else(invalid_program)?
+                .binary(operator, rhs)?
+        }
+        _ => return Err(invalid_program()),
+    };
+    stack.push(value);
+    Ok(())
+}
+
 pub(super) fn evaluate(
     program: &[NumericInstruction],
     context: Option<&dyn NumericContext>,
 ) -> Result<NumericValue> {
-    let mut stack = Vec::<NumericValue>::new();
-    let invalid = || Error::NumericEvaluation("invalid expression program");
-    for instruction in program {
-        let value = match *instruction {
-            NumericInstruction::Constant(value) => value,
-            NumericInstruction::Read(attribute, read) => context
-                .ok_or(Error::NumericEvaluation("no entity context"))?
-                .read(attribute, read)?,
-            NumericInstruction::Unary(operator) => {
-                stack.pop().ok_or_else(invalid)?.unary(operator)?
-            }
-            NumericInstruction::Binary(operator) => {
-                let rhs = stack.pop().ok_or_else(invalid)?;
-                stack.pop().ok_or_else(invalid)?.binary(operator, rhs)?
-            }
-        };
-        stack.push(value);
+    let mut stack = Vec::new();
+    for &instruction in program {
+        if let NumericInstruction::Read(attribute, read) = instruction {
+            stack.push(
+                context
+                    .ok_or(Error::NumericEvaluation("no entity context"))?
+                    .read(attribute, read)?,
+            );
+        } else {
+            apply_value_instruction(instruction, &mut stack, 0)?;
+        }
     }
-    if stack.len() != 1 {
-        return Err(invalid());
-    }
-    stack.pop().ok_or_else(invalid)
-}
-
-/// Evaluate all maximal derivations of one logical attribute and require
-/// agreement. Used by both live entity and deferred graph contexts.
-pub(super) fn evaluate_derivations(
-    attribute: NumericAttribute,
-    programs: &[NumericProgram],
-    context: &dyn NumericContext,
-) -> Result<NumericValue> {
-    let mut value: Option<NumericValue> = None;
-    for program in programs {
-        let next = match *program {
-            NumericProgram::Code(code) => evaluate(code, Some(context))?,
-            NumericProgram::Unsupported(expression) => {
-                return Err(Error::UnsupportedDerivation(expression));
-            }
-        };
-        value = Some(match value {
-            Some(previous) => previous
-                .reconcile(next)
-                .ok_or(Error::AmbiguousDerivedAttribute(attribute))?,
-            None => next,
-        });
-    }
-    value.ok_or(Error::NumericEvaluation("missing derived declaration"))
+    finish_program(&mut stack, 0)
 }
 
 /// Convert a finite, exactly integral binary64 value without rounding or

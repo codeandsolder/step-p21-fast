@@ -1,7 +1,11 @@
 //! Schema-aware internal and external Part 21 entity mapping.
-use super::numeric::{
-    self, NumericAttribute, NumericContext, NumericDerivation, NumericProgram,
-    NumericRead, NumericValue,
+use super::{
+    numeric::{
+        NumericAttribute, NumericContext, NumericDerivation, NumericProgram,
+        NumericRead, NumericValue,
+    },
+    numeric_evaluation::{Evaluation, Unresolved},
+    numeric_inputs::CapturedRead,
 };
 use crate::{
     ast::{Parameter, Record, SubSuperRecord},
@@ -11,7 +15,7 @@ use crate::{
 use serde::Deserialize;
 use std::{
     cell::{OnceCell, RefCell},
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap},
     sync::OnceLock,
 };
 
@@ -295,12 +299,6 @@ impl InstanceLayout {
     }
 }
 
-#[derive(Default)]
-struct DerivedState {
-    active: HashSet<NumericAttribute>,
-    values: HashMap<NumericAttribute, NumericValue>,
-}
-
 enum Source<'a> {
     Internal(&'a [Parameter]),
     External(&'a SubSuperRecord),
@@ -321,7 +319,7 @@ pub struct EntityParts<'a> {
     total: usize,
     mapping: &'a InstanceLayout,
     collector: Option<&'a ReferenceCollector>,
-    evaluation: RefCell<DerivedState>,
+    evaluation: RefCell<Evaluation>,
 }
 
 impl<'a> EntityParts<'a> {
@@ -344,7 +342,7 @@ impl<'a> EntityParts<'a> {
             total: values.len(),
             mapping,
             collector,
-            evaluation: RefCell::new(DerivedState::default()),
+            evaluation: RefCell::new(Evaluation::default()),
         })
     }
 
@@ -363,7 +361,7 @@ impl<'a> EntityParts<'a> {
             total: record.0.len(),
             mapping,
             collector,
-            evaluation: RefCell::new(DerivedState::default()),
+            evaluation: RefCell::new(Evaluation::default()),
         }
     }
 
@@ -627,28 +625,9 @@ impl NumericContext for EntityParts<'_> {
         &self,
         attribute: NumericAttribute,
         read: NumericRead,
-    ) -> super::numeric_inputs::CapturedRead {
-        use super::numeric_inputs::CapturedRead;
-        if let Some(programs) = self.mapping.programs(attribute) {
-            return if matches!(
-                read,
-                NumericRead::Value
-                    | NumericRead::RealValue
-                    | NumericRead::IntegerValue
-            ) {
-                CapturedRead::Derived(programs.to_vec())
-            } else {
-                CapturedRead::from_result(self.read(attribute, read), read)
-            };
-        }
-        let NumericAttribute::Explicit(slot) = attribute else {
-            return CapturedRead::from_result(self.read(attribute, read), read);
-        };
-        let read = self.effective_read(slot, read);
-        CapturedRead::from_result(
-            self.parameter(slot).and_then(|value| read.read(value)),
-            read,
-        )
+    ) -> CapturedRead {
+        self.input(attribute, read)
+            .unwrap_or_else(|error| CapturedRead::Failed(error.to_string()))
     }
 
     fn read(
@@ -656,23 +635,12 @@ impl NumericContext for EntityParts<'_> {
         attribute: NumericAttribute,
         read: NumericRead,
     ) -> Result<NumericValue> {
-        if let Some(programs) = self.mapping.programs(attribute) {
-            if !matches!(
-                read,
-                NumericRead::Value
-                    | NumericRead::RealValue
-                    | NumericRead::IntegerValue
-            ) {
-                return Err(Error::NumericEvaluation(
-                    "derived aggregate or string observation unsupported",
-                ));
-            }
-            self.derived_value(attribute, programs)
-        } else if let NumericAttribute::Explicit(slot) = attribute {
-            self.effective_read(slot, read).read(self.parameter(slot)?)
-        } else {
-            Err(Error::NumericEvaluation("missing derived declaration"))
-        }
+        self.evaluation.borrow_mut().read(
+            attribute,
+            read,
+            |address| self.input(address.attribute, address.read),
+            &Unresolved,
+        )
     }
 }
 
@@ -695,27 +663,38 @@ impl EntityParts<'_> {
         }
     }
 
-    fn derived_value(
+    fn input(
         &self,
         attribute: NumericAttribute,
-        programs: &[NumericProgram],
-    ) -> Result<NumericValue> {
-        {
-            let mut state = self.evaluation.borrow_mut();
-            if let Some(value) = state.values.get(&attribute) {
-                return Ok(*value);
-            }
-            if !state.active.insert(attribute) {
-                return Err(Error::CyclicDerivedAttribute(attribute));
-            }
+        read: NumericRead,
+    ) -> Result<CapturedRead> {
+        if let Some(programs) = self.mapping.programs(attribute) {
+            return if matches!(
+                read,
+                NumericRead::Value
+                    | NumericRead::RealValue
+                    | NumericRead::IntegerValue
+            ) {
+                Ok(CapturedRead::Derived(programs.to_vec()))
+            } else {
+                Err(Error::NumericEvaluation(
+                    "derived aggregate or string observation unsupported",
+                ))
+            };
         }
-        let result = numeric::evaluate_derivations(attribute, programs, self);
-        let mut state = self.evaluation.borrow_mut();
-        state.active.remove(&attribute);
-        if let Ok(value) = result {
-            state.values.insert(attribute, value);
+        let NumericAttribute::Explicit(slot) = attribute else {
+            return Err(Error::NumericEvaluation(
+                "missing derived declaration",
+            ));
+        };
+        let read = self.effective_read(slot, read);
+        match read.read(self.parameter(slot)?) {
+            Ok(value) => Ok(CapturedRead::Value(value)),
+            Err(Error::PendingNumericReference(name)) => {
+                Ok(CapturedRead::Reference(name, read))
+            }
+            Err(error) => Err(error),
         }
-        result
     }
 }
 
