@@ -4,6 +4,10 @@
   values, including concatenation, qualifiers and referenced attributes.
   Reconcile sibling derivations by content before taking numeric observations.
 
+- Generate lightweight borrowed Part 21 wire layouts and original declared
+  attribute slots with expressc --wire, supporting inherited and externally
+  mapped entity components without allocating or hydrating typed tables.
+
 - Evaluate inclusive STRING and BINARY range qualifiers in numeric length
   observations, including nested qualifiers, SELECT alternatives and referenced
   values, without allocating substrings or copying bits.

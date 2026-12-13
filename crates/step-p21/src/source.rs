@@ -132,6 +132,16 @@ pub struct StepEntity<'a> {
 }
 
 impl<'a> StepEntity<'a> {
+    /// Borrow an explicit EXPRESS attribute using generated wire metadata.
+    #[must_use = "Inspect the borrowed authored attribute."]
+    pub fn attribute(
+        self,
+        schema: &crate::schema::WireSchema,
+        slot: crate::tables::AttributeSlot,
+    ) -> Option<StepValue<'a>> {
+        schema.attribute(self.entity, slot).map(StepValue)
+    }
+
     /// Return the original document-global source location.
     #[must_use = "The returned source value carries the requested information."]
     pub const fn source(self) -> SourceEntity {
@@ -170,6 +180,16 @@ pub struct StepEntityView<'a> {
 }
 
 impl<'a> StepEntityView<'a> {
+    /// Borrow an explicit EXPRESS attribute using generated wire metadata.
+    #[must_use = "Inspect the borrowed authored attribute."]
+    pub fn attribute(
+        self,
+        schema: &crate::schema::WireSchema,
+        slot: crate::tables::AttributeSlot,
+    ) -> Option<StepValue<'a>> {
+        schema.attribute(self.entity, slot).map(StepValue)
+    }
+
     /// Find a named simple record or component of a complex entity.
     #[must_use = "The returned source value carries the requested information."]
     pub fn record_named(self, name: &str) -> Option<StepRecord<'a>> {
