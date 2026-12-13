@@ -211,3 +211,51 @@ fn matching_edition_without_attribute_vetoes_consensus() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+step_p11_derive::inline_express_wire!(
+    "SCHEMA inherited_one;
+        ENTITY root; x : INTEGER; y : INTEGER; END_ENTITY;
+        ENTITY leaf SUBTYPE OF (root); z : INTEGER; END_ENTITY;
+    END_SCHEMA;
+    SCHEMA inherited_two;
+        ENTITY root; y : INTEGER; x : INTEGER; END_ENTITY;
+        ENTITY leaf SUBTYPE OF (root); z : INTEGER; END_ENTITY;
+    END_SCHEMA;
+    SCHEMA inherited_three;
+        ENTITY root; x : INTEGER; y : INTEGER; END_ENTITY;
+        ENTITY leaf SUBTYPE OF (root); z : INTEGER; END_ENTITY;
+    END_SCHEMA;
+    SCHEMA inherited_four;
+        ENTITY leaf; x : INTEGER; y : INTEGER; z : INTEGER; END_ENTITY;
+    END_SCHEMA;"
+);
+
+#[test]
+fn cross_edition_index_preserves_inherited_attribute_identity()
+-> anyhow::Result<()> {
+    use step_p21::schema::WireSchemaSet;
+    static AGREE: WireSchemaSet =
+        WireSchemaSet::new(&[&inherited_one::SCHEMA, &inherited_three::SCHEMA]);
+    static REORDER: WireSchemaSet = WireSchemaSet::new(&[
+        &inherited_one::SCHEMA,
+        &inherited_two::SCHEMA,
+        &inherited_three::SCHEMA,
+    ]);
+    static NO_ANCESTOR: WireSchemaSet =
+        WireSchemaSet::new(&[&inherited_one::SCHEMA, &inherited_four::SCHEMA]);
+    let slot = inherited_one::attributes::root::X;
+    let leaf: EntityInstance = "#1=LEAF(7,7,9);".parse()?;
+    assert_eq!(AGREE.attribute(&leaf, slot), Some(&Parameter::Integer(7)));
+    assert!(REORDER.attribute(&leaf, slot).is_none());
+    assert!(NO_ANCESTOR.attribute(&leaf, slot).is_none());
+    assert_eq!(
+        REORDER.attribute(&leaf, inherited_one::attributes::leaf::Z),
+        Some(&Parameter::Integer(9))
+    );
+    assert!(
+        REORDER
+            .attribute(&"#1=(ROOT(7,7) LEAF(9));".parse()?, slot)
+            .is_none()
+    );
+    Ok(())
+}

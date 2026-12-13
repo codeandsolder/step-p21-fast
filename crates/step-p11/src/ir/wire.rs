@@ -31,7 +31,6 @@ pub struct WireEntityIR {
 pub struct WireComponentIR {
     pub entity: String,
     pub offset: usize,
-    pub count: usize,
 }
 
 impl WireIR {
@@ -134,7 +133,6 @@ impl WireSchemaIR {
                 WireComponentIR {
                     entity: component.name.to_ascii_uppercase(),
                     offset: start,
-                    count,
                 }
             })
             .collect();

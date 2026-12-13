@@ -21,17 +21,25 @@ impl WireSchemaIR {
         let name = format_ident!("{}", self.name.as_str().into_safe());
         let schema_doc =
             format!("Borrowed wire layouts for the {} schema.", self.name);
+        let local_attributes = self.entities.iter().map(|entity| {
+            let name = format_ident!("{}", entity.name.to_ascii_uppercase());
+            let attributes = entity
+                .attributes
+                .iter()
+                .map(|name| name.to_ascii_uppercase());
+            quote!(pub(super) const #name: &[&str] = &[#(#attributes),*];)
+        });
         let layouts = self.entities.iter().map(|entity| {
             let components = entity.components.iter().map(|component| {
                 let entity = &component.entity;
+                let slots = format_ident!("{}", entity);
                 let offset = component.offset;
-                let count = component.count;
-                quote!(#path::schema::WireComponent { entity: #entity, offset: #offset, count: #count })
+                quote!(#path::schema::WireComponent { entity: #entity, offset: #offset, attributes: local_attributes::#slots })
             });
             let keyword = entity.name.to_ascii_uppercase();
+            let slots = format_ident!("{}", keyword);
             let count = entity.attribute_count;
-            let attributes = entity.attributes.iter().map(|name| name.to_ascii_uppercase());
-            quote!(#path::schema::WireEntity { keyword: #keyword, attribute_count: #count, attributes: &[#(#attributes),*], components: &[#(#components),*] })
+            quote!(#path::schema::WireEntity { keyword: #keyword, attribute_count: #count, attributes: local_attributes::#slots, components: &[#(#components),*] })
         });
         let slots = self
             .entities
@@ -41,6 +49,9 @@ impl WireSchemaIR {
         quote! {
             #[doc = #schema_doc]
             pub mod #name {
+                mod local_attributes {
+                    #(#local_attributes)*
+                }
                 /// Structural wire layouts for the complete schema.
                 pub static SCHEMA: #path::schema::WireSchema = #path::schema::WireSchema::new(&[#(#layouts),*]);
                 /// Original explicit attributes, qualified by declaring entity.
