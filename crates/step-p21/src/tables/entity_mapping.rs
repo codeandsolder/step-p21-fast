@@ -1,8 +1,9 @@
 //! Schema-aware internal and external Part 21 entity mapping.
 use super::{
+    expression_value::ExpressionValue,
     numeric::{
         NumericAttribute, NumericContext, NumericDerivation, NumericProgram,
-        NumericRead, NumericValue,
+        NumericRead,
     },
     numeric_evaluation::{Evaluation, Unresolved},
     numeric_inputs::CapturedRead,
@@ -530,7 +531,7 @@ impl NumericContext for AttributeContext<'_, '_> {
         &self,
         attribute: NumericAttribute,
         read: NumericRead,
-    ) -> Result<NumericValue> {
+    ) -> Result<ExpressionValue> {
         self.parts.read(attribute, read)
     }
 
@@ -634,7 +635,7 @@ impl NumericContext for EntityParts<'_> {
         &self,
         attribute: NumericAttribute,
         read: NumericRead,
-    ) -> Result<NumericValue> {
+    ) -> Result<ExpressionValue> {
         self.evaluation.borrow_mut().read(
             attribute,
             read,
@@ -669,18 +670,7 @@ impl EntityParts<'_> {
         read: NumericRead,
     ) -> Result<CapturedRead> {
         if let Some(programs) = self.mapping.programs(attribute) {
-            return if matches!(
-                read,
-                NumericRead::Value
-                    | NumericRead::RealValue
-                    | NumericRead::IntegerValue
-            ) {
-                Ok(CapturedRead::Derived(programs.to_vec()))
-            } else {
-                Err(Error::NumericEvaluation(
-                    "derived aggregate or string observation unsupported",
-                ))
-            };
+            return Ok(CapturedRead::Derived(programs.to_vec()));
         }
         let NumericAttribute::Explicit(slot) = attribute else {
             return Err(Error::NumericEvaluation(

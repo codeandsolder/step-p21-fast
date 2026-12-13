@@ -1,5 +1,9 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Evaluate derived STRING and BINARY expressions with actual sequence
+  values, including concatenation, qualifiers and referenced attributes.
+  Reconcile sibling derivations by content before taking numeric observations.
+
 - Evaluate inclusive STRING and BINARY range qualifiers in numeric length
   observations, including nested qualifiers, SELECT alternatives and referenced
   values, without allocating substrings or copying bits.

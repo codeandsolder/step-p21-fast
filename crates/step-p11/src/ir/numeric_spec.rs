@@ -9,7 +9,8 @@ use crate::ast::{
 };
 use std::collections::{HashMap, HashSet};
 use step_p21::tables::{
-    NumericOperator, NumericRead, NumericUnary, NumericValue,
+    ExpressionValue, NumericOperator, NumericRead, NumericUnary, NumericValue,
+    SequenceKind, SequenceValue,
 };
 
 /// Numeric expression instructions resolve attribute names to original wire
@@ -17,6 +18,10 @@ use step_p21::tables::{
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Instruction {
     Constant(NumericValue),
+    Text(String),
+    Bits { bit_len: usize, bytes: Vec<u8> },
+    RequireSequence(SequenceKind),
+    ObserveSequence(NumericRead),
     Read(AttributeIdentity, NumericRead),
     ReadPath(Vec<Vec<PathAttribute>>),
     Unary(NumericUnary),
@@ -183,6 +188,10 @@ pub(super) fn derivations(
             Some(ast::SimpleType::Number) => {
                 compiler.compile(scope, &attr.expr)?
             }
+            Some(ast::SimpleType::String_ { .. }) => compiler
+                .sequence_derivation(scope, &attr.expr, SequenceKind::Text)?,
+            Some(ast::SimpleType::Binary { .. }) => compiler
+                .sequence_derivation(scope, &attr.expr, SequenceKind::Bits)?,
             _ => Value::Unsupported,
         };
         let program = match expression_value {
@@ -215,11 +224,15 @@ impl BoundValue {
         expr: &Expression,
     ) -> Result<Self, SemanticError> {
         match Compiler::new(ns).compile(scope, expr)? {
-            Value::Known(NumericValue::Integer(value)) => i64::try_from(value)
+            Value::Known(ExpressionValue::Number(NumericValue::Integer(
+                value,
+            ))) => i64::try_from(value)
                 .map(Self::Integer)
                 .map_err(|_| invalid(expr)),
-            Value::Known(NumericValue::Indeterminate) => Ok(Self::Unbounded),
-            Value::Known(NumericValue::Real(_)) => Err(invalid(expr)),
+            Value::Known(ExpressionValue::Number(
+                NumericValue::Indeterminate,
+            )) => Ok(Self::Unbounded),
+            Value::Known(_) => Err(invalid(expr)),
             Value::Program(program) => Ok(Self::Dynamic(program)),
             Value::Unsupported => Ok(Self::Unsupported(format!("{expr:?}"))),
         }
@@ -235,15 +248,66 @@ fn invalid(expr: &Expression) -> SemanticError {
 
 #[derive(Clone)]
 enum Value {
-    Known(NumericValue),
+    Known(ExpressionValue),
     Program(Vec<Instruction>),
     Unsupported,
 }
 
 impl Value {
+    const fn numeric(value: NumericValue) -> Self {
+        Self::Known(ExpressionValue::Number(value))
+    }
+
+    fn require_sequence(
+        self,
+        kind: SequenceKind,
+        expr: &Expression,
+    ) -> Result<Self, SemanticError> {
+        match self {
+            Self::Known(value) => value
+                .require_sequence(kind)
+                .map(Self::Known)
+                .map_err(|_| invalid(expr)),
+            Self::Program(mut code) => {
+                code.push(Instruction::RequireSequence(kind));
+                Ok(Self::Program(code))
+            }
+            Self::Unsupported => Ok(Self::Unsupported),
+        }
+    }
+
+    fn observe_sequence(
+        self,
+        read: NumericRead,
+        expr: &Expression,
+    ) -> Result<Self, SemanticError> {
+        match self {
+            Self::Known(value) => value
+                .observe_sequence(read)
+                .map(Self::Known)
+                .map_err(|_| invalid(expr)),
+            Self::Program(mut code) => {
+                code.push(Instruction::ObserveSequence(read));
+                Ok(Self::Program(code))
+            }
+            Self::Unsupported => Ok(Self::Unsupported),
+        }
+    }
+
     fn append(self, program: &mut Vec<Instruction>) {
         match self {
-            Self::Known(value) => program.push(Instruction::Constant(value)),
+            Self::Known(ExpressionValue::Number(value)) => {
+                program.push(Instruction::Constant(value));
+            }
+            Self::Known(ExpressionValue::Sequence(SequenceValue::Text(
+                value,
+            ))) => program.push(Instruction::Text(value.to_string())),
+            Self::Known(ExpressionValue::Sequence(SequenceValue::Bits(
+                value,
+            ))) => program.push(Instruction::Bits {
+                bit_len: value.bit_len(),
+                bytes: value.bytes().to_vec(),
+            }),
             Self::Program(instructions) => program.extend(instructions),
             Self::Unsupported => {}
         }
@@ -320,43 +384,61 @@ impl<'a, 'st> Compiler<'a, 'st> {
         scope: &Scope,
         name: &str,
     ) -> Result<Value, SemanticError> {
+        self.constant_value(scope, name)?.map_or_else(
+            || self.read(scope, None, name, NumericRead::Value),
+            Ok,
+        )
+    }
+
+    fn constant_value(
+        &mut self,
+        scope: &Scope,
+        name: &str,
+    ) -> Result<Option<Value>, SemanticError> {
         let Some((constant_scope, constant)) =
             self.namespace.constant(scope, name)?
         else {
-            return self.read(scope, None, name, NumericRead::Value);
+            return Ok(None);
         };
         if let Some(value) = self.memo.get(name) {
-            return Ok(value.clone());
+            return Ok(Some(value.clone()));
         }
         if !self.active.insert(name.to_owned()) {
             return Err(SemanticError::CyclicConstant(name.to_owned()));
         }
-        let value = self.compile(&constant_scope, &constant.expr)?;
         let ty = self.simple_type(&constant_scope, &constant.ty)?;
-        let value = match (ty, value) {
-            (Some(ast::SimpleType::Number), value)
-            | (
-                _,
-                value @ (Value::Known(NumericValue::Indeterminate)
-                | Value::Unsupported),
-            )
-            | (
-                Some(ast::SimpleType::Integer),
-                value @ Value::Known(NumericValue::Integer(_)),
-            ) => value,
-            (Some(ast::SimpleType::Real { .. }), Value::Known(value)) => {
-                Value::Known(
-                    NumericValue::real(
-                        value.as_real().map_err(|_| invalid(&constant.expr))?,
-                    )
-                    .map_err(|_| invalid(&constant.expr))?,
-                )
+        let value = match ty {
+            Some(ast::SimpleType::String_ { .. }) => self.sequence_derivation(
+                &constant_scope,
+                &constant.expr,
+                SequenceKind::Text,
+            )?,
+            Some(ast::SimpleType::Binary { .. }) => self.sequence_derivation(
+                &constant_scope,
+                &constant.expr,
+                SequenceKind::Bits,
+            )?,
+            Some(ast::SimpleType::Integer) => self
+                .compile(&constant_scope, &constant.expr)?
+                .unary(NumericUnary::RequireInteger, &constant.expr)?,
+            Some(ast::SimpleType::Real { .. }) => self
+                .compile(&constant_scope, &constant.expr)?
+                .unary(NumericUnary::ToReal, &constant.expr)?,
+            Some(ast::SimpleType::Number) => {
+                match self.compile(&constant_scope, &constant.expr)? {
+                    value @ (Value::Known(ExpressionValue::Number(_))
+                    | Value::Unsupported) => value,
+                    _ => return Err(invalid(&constant.expr)),
+                }
             }
-            _ => return Err(invalid(&constant.expr)),
+            _ => Value::Unsupported,
         };
+        if matches!(value, Value::Program(_)) {
+            return Err(invalid(&constant.expr));
+        }
         self.active.remove(name);
         self.memo.insert(name.to_owned(), value.clone());
-        Ok(value)
+        Ok(Some(value))
     }
 
     fn simple_type(
@@ -853,11 +935,11 @@ impl<'a, 'st> Compiler<'a, 'st> {
     ) -> Result<Value, SemanticError> {
         match expr {
             Expression::Literal(Literal::Integer(value)) => {
-                Ok(Value::Known(NumericValue::Integer(i128::from(*value))))
+                Ok(Value::numeric(NumericValue::Integer(i128::from(*value))))
             }
             Expression::Literal(Literal::Real(value)) => {
                 NumericValue::real(*value)
-                    .map(Value::Known)
+                    .map(Value::numeric)
                     .map_err(|_| invalid(expr))
             }
             Expression::Literal(_) => Err(invalid(expr)),
@@ -872,7 +954,7 @@ impl<'a, 'st> Compiler<'a, 'st> {
                     ),
                 qualifiers,
             } if qualifiers.is_empty() => {
-                Ok(Value::Known(NumericValue::Indeterminate))
+                Ok(Value::numeric(NumericValue::Indeterminate))
             }
             Expression::QualifiableFactor {
                 factor:
@@ -908,6 +990,76 @@ impl<'a, 'st> Compiler<'a, 'st> {
         }
     }
 
+    fn sequence_derivation(
+        &mut self,
+        scope: &Scope,
+        expr: &Expression,
+        kind: SequenceKind,
+    ) -> Result<Value, SemanticError> {
+        self.sequence_expression(scope, expr, kind)?
+            .require_sequence(kind, expr)
+    }
+
+    fn sequence_expression(
+        &mut self,
+        scope: &Scope,
+        expr: &Expression,
+        kind: SequenceKind,
+    ) -> Result<Value, SemanticError> {
+        match expr {
+            Expression::Literal(Literal::String(value))
+                if kind == SequenceKind::Text =>
+            {
+                Ok(Value::Known(ExpressionValue::Sequence(
+                    SequenceValue::Text(value.as_str().into()),
+                )))
+            }
+            Expression::Literal(Literal::Binary(value))
+                if kind == SequenceKind::Bits =>
+            {
+                let value = step_p21::primitive::Binary::from_bits(
+                    value.len(),
+                    value.iter().copied(),
+                )
+                .map_err(|_| invalid(expr))?;
+                Ok(Value::Known(ExpressionValue::Sequence(
+                    SequenceValue::Bits(value.into()),
+                )))
+            }
+            Expression::QualifiableFactor {
+                factor:
+                    QualifiableFactor::BuiltInConstant(
+                        BuiltInConstant::Indeterminate,
+                    ),
+                qualifiers,
+            } if qualifiers.is_empty() => {
+                Ok(Value::numeric(NumericValue::Indeterminate))
+            }
+            Expression::Binary {
+                op: BinaryOperator::Add,
+                arg1,
+                arg2,
+            } => self.sequence_expression(scope, arg1, kind)?.binary(
+                NumericOperator::Add,
+                self.sequence_expression(scope, arg2, kind)?,
+                expr,
+            ),
+            Expression::QualifiableFactor {
+                factor: QualifiableFactor::Reference(name),
+                qualifiers,
+            } if qualifiers.is_empty() => {
+                if let Some(value) = self.constant_value(scope, name)? {
+                    return value.require_sequence(kind, expr);
+                }
+                self.attribute(scope, expr, NumericRead::Sequence(kind))
+            }
+            Expression::QualifiableFactor { .. } => {
+                self.attribute(scope, expr, NumericRead::Sequence(kind))
+            }
+            _ => Ok(Value::Unsupported),
+        }
+    }
+
     fn function(
         &mut self,
         scope: &Scope,
@@ -929,7 +1081,17 @@ impl<'a, 'st> Compiler<'a, 'st> {
             BuiltInFunction::Blength => NumericRead::BitLength,
             _ => return Ok(Value::Unsupported),
         };
-        self.attribute(scope, arg, read)
+        let observed = self.attribute(scope, arg, read)?;
+        if !matches!(observed, Value::Unsupported) {
+            return Ok(observed);
+        }
+        let kind = match read {
+            NumericRead::Length => SequenceKind::Text,
+            NumericRead::BitLength => SequenceKind::Bits,
+            _ => return Ok(Value::Unsupported),
+        };
+        self.sequence_expression(scope, arg, kind)?
+            .observe_sequence(read, expr)
     }
 }
 
