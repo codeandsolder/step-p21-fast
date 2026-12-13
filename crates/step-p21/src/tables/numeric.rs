@@ -1,5 +1,8 @@
 //! Numeric expression execution shared by schema folding and wire validation.
-use super::AttributeSlot;
+use super::{
+    AttributeSlot,
+    expression_value::{ExpressionValue, SequenceKind, SequenceValue},
+};
 use crate::{
     ast::Parameter,
     error::{Error, Result},
@@ -213,6 +216,7 @@ pub enum NumericRead {
     SizeOf,
     Length,
     BitLength,
+    Sequence(SequenceKind),
     Path {
         steps: &'static [NumericPathStep],
     },
@@ -482,6 +486,18 @@ impl NumericRead {
         }
     }
 
+    pub(super) fn needs_sequence_contents(self) -> bool {
+        match self {
+            Self::Sequence(_) => true,
+            Self::Access { access, steps } if steps.is_empty() => {
+                access.nodes.iter().any(|node| {
+                    matches!(node, NumericAccessNode::Read(Self::Sequence(_)))
+                })
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn read(
         self,
         mut parameter: &Parameter,
@@ -562,6 +578,9 @@ pub struct NumericDerivation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum NumericInstruction {
     Constant(NumericValue),
+    Text(&'static str),
+    Bits(&'static [bool]),
+    RequireSequence(SequenceKind),
     Read(NumericAttribute, NumericRead),
     Unary(NumericUnary),
     Binary(NumericOperator),
@@ -611,26 +630,53 @@ pub(super) const fn invalid_program() -> Error {
 }
 
 pub(super) fn finish_program(
-    stack: &mut Vec<NumericValue>,
+    stack: &mut Vec<ExpressionValue>,
     base: usize,
-) -> Result<NumericValue> {
+) -> Result<ExpressionValue> {
     if stack.len() != base + 1 {
         return Err(invalid_program());
     }
     stack.pop().ok_or_else(invalid_program)
 }
 
-/// Execute the value-only instructions for both top-level bound programs
-/// and suspended derivation frames. The frame floor protects outer operands.
+/// Execute value instructions for both top-level bound programs and
+/// suspended derivations. The frame floor protects outer operands.
 pub(super) fn apply_value_instruction(
     instruction: NumericInstruction,
-    stack: &mut Vec<NumericValue>,
+    stack: &mut Vec<ExpressionValue>,
     base: usize,
 ) -> Result<()> {
     let value = match instruction {
-        NumericInstruction::Constant(value) => value,
+        NumericInstruction::Constant(value) => ExpressionValue::Number(value),
+        NumericInstruction::Text(value) => {
+            ExpressionValue::Sequence(SequenceValue::Text(value.into()))
+        }
+        NumericInstruction::Bits(bits) => {
+            ExpressionValue::Sequence(SequenceValue::Bits(
+                crate::primitive::Binary::from_bits(
+                    bits.len(),
+                    bits.iter().copied(),
+                )
+                .map_err(|_| {
+                    Error::NumericEvaluation("invalid binary literal")
+                })?
+                .into(),
+            ))
+        }
+        NumericInstruction::RequireSequence(kind) if stack.len() > base => {
+            stack
+                .pop()
+                .ok_or_else(invalid_program)?
+                .require_sequence(kind)?
+        }
         NumericInstruction::Unary(operator) if stack.len() > base => {
-            stack.pop().ok_or_else(invalid_program)?.unary(operator)?
+            ExpressionValue::Number(
+                stack
+                    .pop()
+                    .ok_or_else(invalid_program)?
+                    .number()?
+                    .unary(operator)?,
+            )
         }
         NumericInstruction::Binary(operator)
             if stack.len().saturating_sub(base) >= 2 =>
@@ -654,16 +700,16 @@ pub(super) fn evaluate(
     let mut stack = Vec::new();
     for &instruction in program {
         if let NumericInstruction::Read(attribute, read) = instruction {
-            stack.push(
+            stack.push(ExpressionValue::Number(
                 context
                     .ok_or(Error::NumericEvaluation("no entity context"))?
                     .read(attribute, read)?,
-            );
+            ));
         } else {
             apply_value_instruction(instruction, &mut stack, 0)?;
         }
     }
-    finish_program(&mut stack, 0)
+    finish_program(&mut stack, 0)?.number()
 }
 
 /// Convert a finite, exactly integral binary64 value without rounding or

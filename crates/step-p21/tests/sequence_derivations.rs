@@ -1,0 +1,149 @@
+//! Derived sequence observations preserve actual value equality.
+use step_p21::{error::Error, tables::TableInit};
+
+step_p11_derive::inline_express!(
+    r"
+SCHEMA sequence_derivations;
+    CONSTANT
+        prefix : STRING := 'a';
+    END_CONSTANT;
+    ENTITY text_calc;
+        items : LIST [0:LENGTH(combined)] OF INTEGER;
+        marker : STRING;
+        pick : INTEGER;
+    DERIVE
+        combined : STRING := prefix + selected;
+        selected : STRING := marker[pick:pick+1];
+    END_ENTITY;
+    ENTITY bit_calc;
+        items : LIST [0:BLENGTH(combined)] OF INTEGER;
+        marker : BINARY;
+    DERIVE
+        combined : BINARY := %01 + marker[2:3];
+    END_ENTITY;
+    ENTITY root;
+        marker : STRING;
+        items : LIST [0:LENGTH(marker)] OF INTEGER;
+    END_ENTITY;
+    ENTITY left_facet SUBTYPE OF (root);
+        left_value : STRING;
+    DERIVE
+        SELF\root.marker : STRING := left_value;
+    END_ENTITY;
+    ENTITY right_facet SUBTYPE OF (root);
+        right_value : STRING;
+    DERIVE
+        SELF\root.marker : STRING := right_value;
+    END_ENTITY;
+    ENTITY bit_root;
+        marker : BINARY;
+        items : LIST [0:BLENGTH(marker)] OF INTEGER;
+    END_ENTITY;
+    ENTITY bit_left SUBTYPE OF (bit_root);
+    DERIVE
+        SELF\bit_root.marker : BINARY := %01 + %1;
+    END_ENTITY;
+    ENTITY bit_right SUBTYPE OF (bit_root);
+        right_value : BINARY;
+    DERIVE
+        SELF\bit_root.marker : BINARY := right_value;
+    END_ENTITY;
+    TYPE text_type = STRING;
+    END_TYPE;
+    ENTITY target;
+        marker : text_type;
+    DERIVE
+        combined : STRING := marker + '!';
+    END_ENTITY;
+    ENTITY remote_check;
+        items : LIST [0:LENGTH(combined[2:3])] OF INTEGER;
+        destination : target;
+    DERIVE
+        combined : STRING := destination.combined;
+    END_ENTITY;
+    ENTITY cyclic;
+        items : LIST [0:LENGTH(a)] OF INTEGER;
+    DERIVE
+        a : STRING := b + 'x';
+        b : STRING := a;
+    END_ENTITY;
+END_SCHEMA;
+"
+);
+use sequence_derivations::*;
+
+#[test]
+fn actual_sequence_derivations_support_literals_concatenation_and_qualifiers() {
+    for (source, invalid) in [
+        (
+            "DATA; #1=TEXT_CALC((1,2,3),'aé中z',2); ENDSEC;",
+            "DATA; #1=TEXT_CALC((1,2,3,4),'aé中z',2); ENDSEC;",
+        ),
+        (
+            r#"DATA; #1=BIT_CALC((1,2,3,4),"15"); ENDSEC;"#,
+            r#"DATA; #1=BIT_CALC((1,2,3,4,5),"15"); ENDSEC;"#,
+        ),
+    ] {
+        let table: Tables = source.parse().unwrap();
+        table.validate_references().unwrap();
+        assert!(invalid.parse::<Tables>().is_err(), "{invalid}");
+    }
+}
+
+#[test]
+fn same_length_text_derivations_must_reconcile_actual_values() {
+    let source =
+        "DATA; #1=(ROOT(*,(1,2)) LEFT_FACET('ab') RIGHT_FACET('ab')); ENDSEC;";
+    let table: Tables = source.parse().unwrap();
+    table.validate_references().unwrap();
+    assert!(
+        source
+            .replace("RIGHT_FACET('ab')", "RIGHT_FACET('cd')")
+            .parse::<Tables>()
+            .is_err()
+    );
+}
+
+#[test]
+fn binary_reconciliation_preserves_leading_zero_bits_and_bit_contents() {
+    let source =
+        r#"DATA; #1=(BIT_ROOT(*,(1,2,3)) BIT_LEFT() BIT_RIGHT("13")); ENDSEC;"#;
+    let table: Tables = source.parse().unwrap();
+    table.validate_references().unwrap();
+    assert!(
+        source
+            .replace("\"13\"", "\"15\"")
+            .parse::<Tables>()
+            .is_err()
+    );
+}
+
+#[test]
+fn derived_sequence_graph_dependencies_resolve_atomically() {
+    let mut table: Tables =
+        "DATA; #1=REMOTE_CHECK((1,2),#2); ENDSEC;".parse().unwrap();
+    table
+        .append_data_section(&"DATA; #2=TARGET(#3); ENDSEC;".parse().unwrap())
+        .unwrap();
+    let before = table.clone();
+    assert!(matches!(
+        table.append_data_section(
+            &"DATA; #3=TEXT_TYPE('ab'); #4=REMOTE_CHECK((1,2,3),#2); ENDSEC;"
+                .parse()
+                .unwrap()
+        ),
+        Err(Error::ReferencedNumericDomain { .. })
+    ));
+    assert_eq!(table, before);
+    table
+        .append_data_section(
+            &"DATA; #3=TEXT_TYPE('ab'); ENDSEC;".parse().unwrap(),
+        )
+        .unwrap();
+    table.validate_references().unwrap();
+}
+
+#[test]
+fn sequence_derivation_cycles_are_rejected() {
+    assert!("DATA; #1=CYCLIC((1)); ENDSEC;".parse::<Tables>().is_err());
+}

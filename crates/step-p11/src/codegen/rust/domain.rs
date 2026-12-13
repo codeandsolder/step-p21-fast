@@ -77,10 +77,19 @@ fn instruction_tokens(
             };
             quote!(#token::Constant(#constant))
         }
+        Instruction::Text(text) => quote!(#token::Text(#text)),
+        Instruction::Bits(bits) => {
+            let bits = bits.iter();
+            quote!(#token::Bits(&[#(#bits),*]))
+        }
+        Instruction::RequireSequence(kind) => {
+            let kind = format_ident!("{kind:?}");
+            quote!(#token::RequireSequence(#path::tables::SequenceKind::#kind))
+        }
         Instruction::Read(attribute, read) => {
             let attribute = attribute_tokens(attribute, path);
-            let read = format_ident!("{read:?}");
-            quote!(#token::Read(#attribute, #path::tables::NumericRead::#read))
+            let read = read_tokens(*read, path);
+            quote!(#token::Read(#attribute, #read))
         }
         Instruction::ReadPath(steps) => {
             let (attribute, read) = path_tokens(
@@ -102,6 +111,19 @@ fn instruction_tokens(
     }
 }
 
+fn read_tokens(
+    read: step_p21::tables::NumericRead,
+    path: &syn::Path,
+) -> TokenStream {
+    if let step_p21::tables::NumericRead::Sequence(kind) = read {
+        let kind = format_ident!("{kind:?}");
+        quote!(#path::tables::NumericRead::Sequence(#path::tables::SequenceKind::#kind))
+    } else {
+        let read = format_ident!("{read:?}");
+        quote!(#path::tables::NumericRead::#read)
+    }
+}
+
 fn access_tokens(
     access: &crate::ir::ValueAccess,
     path: &syn::Path,
@@ -110,8 +132,8 @@ fn access_tokens(
     let kind = quote!(#path::tables::NumericAccessNode);
     let nodes = access.nodes.iter().map(|node| match node {
         AccessNode::Read(read) => {
-            let read = format_ident!("{read:?}");
-            quote!(#kind::Read(#path::tables::NumericRead::#read))
+            let read = read_tokens(*read, path);
+            quote!(#kind::Read(#read))
         }
         AccessNode::Index { spec, next } => {
             let index = spec.index.iter().map(|instruction| instruction_tokens(instruction, path));
@@ -162,8 +184,7 @@ pub(super) fn path_tokens(
         access.nodes.get(access.root)
     {
         if remaining.is_empty() {
-            let terminal = format_ident!("{read:?}");
-            quote!(#kind::#terminal)
+            read_tokens(*read, path)
         } else {
             quote!(#kind::Path { steps: &[#(#steps),*] })
         }

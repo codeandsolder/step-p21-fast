@@ -2,6 +2,7 @@
 use super::{
     AttributeSlot, Domain, EntityLayout,
     domain::{NumericCheck, ValueKey},
+    expression_value::{ExpressionValue, SequenceValue},
     numeric::{NumericAttribute, NumericContext, NumericRead, NumericValue},
     numeric_evaluation::{
         GraphLookup, ReadAddress, ResolvedReference, Unresolved,
@@ -791,7 +792,15 @@ impl GraphLookup for GraphNumericContext<'_> {
                 Self::entity_reference(id, read, groups)
             }
             GraphValue::Parameter(parameter) => {
-                read.read(parameter).map(ResolvedReference::Value)
+                if read.needs_sequence_contents()
+                    && let Some(sequence) = SequenceValue::parameter(parameter)
+                {
+                    sequence.observe(read).map(ResolvedReference::Value)
+                } else {
+                    read.read(parameter)
+                        .map(ExpressionValue::Number)
+                        .map(ResolvedReference::Value)
+                }
             }
         }
     }
@@ -837,10 +846,10 @@ impl GraphLookup for GraphNumericContext<'_> {
         ))
     }
 
-    fn sequence(&self, name: &Name) -> Result<CapturedRead> {
+    fn sequence(&self, name: &Name, read: NumericRead) -> Result<CapturedRead> {
         match self.value(name)? {
             GraphValue::Parameter(parameter) => {
-                CapturedRead::sequence_input(parameter)
+                CapturedRead::sequence_input(parameter, read)
             }
             GraphValue::Entity(..) => {
                 Err(Error::NumericEvaluation("range requires STRING or BINARY"))
@@ -908,14 +917,16 @@ impl GraphNumericContext<'_> {
                 },
             ) {
                 // Two distinct actual attributes bear the requested name.
-                return Ok(ResolvedReference::Value(
+                return Ok(ResolvedReference::Value(ExpressionValue::Number(
                     NumericValue::Indeterminate,
-                ));
+                )));
             }
             selected = Some(candidate);
         }
         let Some(candidate) = selected else {
-            return Ok(ResolvedReference::Value(NumericValue::Indeterminate));
+            return Ok(ResolvedReference::Value(ExpressionValue::Number(
+                NumericValue::Indeterminate,
+            )));
         };
         let read = candidate.access.read(tail);
         Ok(ResolvedReference::Read(ReadAddress {

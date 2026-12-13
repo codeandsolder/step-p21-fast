@@ -2,6 +2,7 @@
 use super::{
     AttributeSlot,
     domain::NumericCheck,
+    expression_value::SequenceValue,
     numeric::{
         IndexOffset, NumericAttribute, NumericContext, NumericInstruction,
         NumericProgram, NumericRead, NumericValue,
@@ -19,6 +20,7 @@ type ReadKey = (NumericAttribute, NumericRead);
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum CapturedRead {
     Value(NumericValue),
+    Content(SequenceValue),
     Reference(Name, NumericRead),
     Derived(Vec<NumericProgram>),
     Indexed(Arc<[Self]>),
@@ -91,6 +93,11 @@ impl CapturedRead {
         }
         if let Parameter::Ref(name) = value {
             return Ok(Self::Reference(name.clone(), read));
+        }
+        if read.needs_sequence_contents()
+            && let Some(sequence) = SequenceValue::parameter(value)
+        {
+            return Ok(Self::Content(sequence));
         }
         if read.range_tail().is_some() || read.indexed_tail().is_some() {
             match value {
@@ -217,6 +224,19 @@ impl CapturedRead {
                     |length| Self::sequence(length, kind, read),
                 )
             }
+            Self::Content(value) => {
+                let Some(count) =
+                    super::numeric::range_length(begin, end, value.len())?
+                else {
+                    return Ok(Self::indeterminate());
+                };
+                let NumericValue::Integer(begin) = begin else {
+                    return Err(super::numeric::invalid_program());
+                };
+                let start = usize::try_from(begin - 1)
+                    .map_err(|_| super::numeric::invalid_program())?;
+                Ok(Self::Content(value.slice(start, count)?))
+            }
             Self::Value(NumericValue::Indeterminate) => {
                 Ok(Self::indeterminate())
             }
@@ -226,7 +246,15 @@ impl CapturedRead {
         }
     }
 
-    pub(super) fn sequence_input(value: &Parameter) -> Result<Self> {
+    pub(super) fn sequence_input(
+        value: &Parameter,
+        read: NumericRead,
+    ) -> Result<Self> {
+        if read.needs_sequence_contents()
+            && let Some(sequence) = SequenceValue::parameter(value)
+        {
+            return Ok(Self::Content(sequence));
+        }
         match value {
             Parameter::String(value) => Ok(Self::Sequence {
                 length: value.chars().count(),
@@ -248,6 +276,11 @@ impl CapturedRead {
         offset: usize,
         read: NumericRead,
     ) -> Result<Self> {
+        if read.needs_sequence_contents()
+            && let Some(sequence) = SequenceValue::parameter(value)
+        {
+            return Self::Content(sequence).select(offset, read);
+        }
         match value {
             Parameter::List(values) => values.get(offset).map_or_else(
                 || Ok(Self::indeterminate()),
@@ -287,6 +320,13 @@ impl CapturedRead {
             Self::Sequence { length, kind } => {
                 if offset < length {
                     Self::sequence(1, kind, read)
+                } else {
+                    Ok(Self::indeterminate())
+                }
+            }
+            Self::Content(value) => {
+                if offset < value.len() {
+                    Ok(Self::Content(value.slice(offset, 1)?))
                 } else {
                     Ok(Self::indeterminate())
                 }

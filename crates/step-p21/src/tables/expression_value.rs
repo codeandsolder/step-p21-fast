@@ -1,0 +1,186 @@
+//! Actual expression values, distinct from numeric observations of them.
+use super::numeric::{NumericOperator, NumericRead, NumericValue};
+use crate::{
+    ast::Parameter,
+    error::{Error, Result},
+    primitive::Binary,
+};
+use std::sync::Arc;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SequenceKind {
+    Text,
+    Bits,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum SequenceValue {
+    Text(Arc<str>),
+    Bits(Arc<Binary>),
+}
+
+impl SequenceValue {
+    pub(super) fn parameter(value: &Parameter) -> Option<Self> {
+        match value {
+            Parameter::String(value) => {
+                Some(Self::Text(Arc::from(value.as_str())))
+            }
+            Parameter::Binary(value) => {
+                Some(Self::Bits(Arc::new(value.clone())))
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) const fn kind(&self) -> SequenceKind {
+        match self {
+            Self::Text(_) => SequenceKind::Text,
+            Self::Bits(_) => SequenceKind::Bits,
+        }
+    }
+
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::Text(value) => value.chars().count(),
+            Self::Bits(value) => value.bit_len(),
+        }
+    }
+
+    pub(super) fn slice(&self, start: usize, count: usize) -> Result<Self> {
+        match self {
+            Self::Text(value) => {
+                let mut boundaries = value
+                    .char_indices()
+                    .map(|(index, _)| index)
+                    .chain(std::iter::once(value.len()));
+                let begin = boundaries
+                    .nth(start)
+                    .ok_or(Error::NumericEvaluation("invalid string range"))?;
+                let end = if count == 0 {
+                    begin
+                } else {
+                    boundaries.nth(count - 1).ok_or(
+                        Error::NumericEvaluation("invalid string range"),
+                    )?
+                };
+                Ok(Self::Text(Arc::from(&value[begin..end])))
+            }
+            Self::Bits(value) => value
+                .slice_bits(start, count)
+                .map(|value| Self::Bits(Arc::new(value)))
+                .map_err(|_| Error::NumericEvaluation("invalid binary range")),
+        }
+    }
+
+    fn concat(&self, other: &Self) -> Result<Self> {
+        match (self, other) {
+            (Self::Text(lhs), Self::Text(rhs)) => {
+                let capacity = lhs.len().checked_add(rhs.len()).ok_or(
+                    Error::NumericEvaluation("string length overflow"),
+                )?;
+                let mut value = String::with_capacity(capacity);
+                value.push_str(lhs);
+                value.push_str(rhs);
+                Ok(Self::Text(Arc::from(value)))
+            }
+            (Self::Bits(lhs), Self::Bits(rhs)) => lhs
+                .concat_bits(rhs)
+                .map(|value| Self::Bits(Arc::new(value)))
+                .map_err(|_| {
+                    Error::NumericEvaluation("binary length overflow")
+                }),
+            _ => Err(Error::NumericEvaluation(
+                "incompatible sequence concatenation",
+            )),
+        }
+    }
+
+    pub(super) fn observe(self, read: NumericRead) -> Result<ExpressionValue> {
+        match (self.kind(), read) {
+            (SequenceKind::Text, NumericRead::Length)
+            | (SequenceKind::Bits, NumericRead::BitLength) => {
+                i128::try_from(self.len())
+                    .map(|value| {
+                        ExpressionValue::Number(NumericValue::Integer(value))
+                    })
+                    .map_err(|_| {
+                        Error::NumericEvaluation("sequence length overflow")
+                    })
+            }
+            (kind, NumericRead::Sequence(expected)) if kind == expected => {
+                Ok(ExpressionValue::Sequence(self))
+            }
+            _ => Err(Error::NumericEvaluation(
+                "incompatible sequence observation",
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum ExpressionValue {
+    Number(NumericValue),
+    Sequence(SequenceValue),
+}
+
+impl ExpressionValue {
+    pub(super) fn number(self) -> Result<NumericValue> {
+        match self {
+            Self::Number(value) => Ok(value),
+            Self::Sequence(_) => Err(Error::NumericEvaluation(
+                "numeric expression requires a number",
+            )),
+        }
+    }
+
+    pub(super) fn require_sequence(
+        self,
+        expected: SequenceKind,
+    ) -> Result<Self> {
+        if matches!(&self, Self::Sequence(value) if value.kind() == expected)
+            || matches!(self, Self::Number(NumericValue::Indeterminate))
+        {
+            Ok(self)
+        } else {
+            Err(Error::NumericEvaluation(
+                "derived attribute requires a compatible sequence",
+            ))
+        }
+    }
+
+    pub(super) fn reconcile(self, other: Self) -> Option<Self> {
+        match (self, other) {
+            (Self::Number(lhs), Self::Number(rhs)) => {
+                lhs.reconcile(rhs).map(Self::Number)
+            }
+            (Self::Sequence(lhs), Self::Sequence(rhs)) if lhs == rhs => {
+                Some(Self::Sequence(lhs))
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn binary(
+        self,
+        operator: NumericOperator,
+        rhs: Self,
+    ) -> Result<Self> {
+        match (self, rhs) {
+            (Self::Number(lhs), Self::Number(rhs)) => {
+                lhs.binary(operator, rhs).map(Self::Number)
+            }
+            (Self::Number(NumericValue::Indeterminate), _)
+            | (_, Self::Number(NumericValue::Indeterminate)) => {
+                Ok(Self::Number(NumericValue::Indeterminate))
+            }
+            (Self::Sequence(lhs), Self::Sequence(rhs))
+                if operator == NumericOperator::Add =>
+            {
+                lhs.concat(&rhs).map(Self::Sequence)
+            }
+            _ => Err(Error::NumericEvaluation(
+                "incompatible expression operands",
+            )),
+        }
+    }
+}

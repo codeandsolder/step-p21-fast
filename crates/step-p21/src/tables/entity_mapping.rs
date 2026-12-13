@@ -669,18 +669,7 @@ impl EntityParts<'_> {
         read: NumericRead,
     ) -> Result<CapturedRead> {
         if let Some(programs) = self.mapping.programs(attribute) {
-            return if matches!(
-                read,
-                NumericRead::Value
-                    | NumericRead::RealValue
-                    | NumericRead::IntegerValue
-            ) {
-                Ok(CapturedRead::Derived(programs.to_vec()))
-            } else {
-                Err(Error::NumericEvaluation(
-                    "derived aggregate or string observation unsupported",
-                ))
-            };
+            return Ok(CapturedRead::Derived(programs.to_vec()));
         }
         let NumericAttribute::Explicit(slot) = attribute else {
             return Err(Error::NumericEvaluation(

@@ -9,7 +9,7 @@ use crate::ast::{
 };
 use std::collections::{HashMap, HashSet};
 use step_p21::tables::{
-    NumericOperator, NumericRead, NumericUnary, NumericValue,
+    NumericOperator, NumericRead, NumericUnary, NumericValue, SequenceKind,
 };
 
 /// Numeric expression instructions resolve attribute names to original wire
@@ -17,6 +17,9 @@ use step_p21::tables::{
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Instruction {
     Constant(NumericValue),
+    Text(String),
+    Bits(Box<[bool]>),
+    RequireSequence(SequenceKind),
     Read(AttributeIdentity, NumericRead),
     ReadPath(Vec<Vec<PathAttribute>>),
     Unary(NumericUnary),
@@ -183,6 +186,10 @@ pub(super) fn derivations(
             Some(ast::SimpleType::Number) => {
                 compiler.compile(scope, &attr.expr)?
             }
+            Some(ast::SimpleType::String_ { .. }) => compiler
+                .sequence_derivation(scope, &attr.expr, SequenceKind::Text)?,
+            Some(ast::SimpleType::Binary { .. }) => compiler
+                .sequence_derivation(scope, &attr.expr, SequenceKind::Bits)?,
             _ => Value::Unsupported,
         };
         let program = match expression_value {
@@ -905,6 +912,86 @@ impl<'a, 'st> Compiler<'a, 'st> {
                 )
             }
             _ => self.attribute(scope, expr, NumericRead::Value),
+        }
+    }
+
+    fn sequence_derivation(
+        &mut self,
+        scope: &Scope,
+        expr: &Expression,
+        kind: SequenceKind,
+    ) -> Result<Value, SemanticError> {
+        let value = self.sequence_expression(scope, expr, kind)?;
+        if matches!(value, Value::Unsupported) {
+            return Ok(value);
+        }
+        let mut code = Vec::new();
+        value.append(&mut code);
+        code.push(Instruction::RequireSequence(kind));
+        Ok(Value::Program(code))
+    }
+
+    fn sequence_expression(
+        &mut self,
+        scope: &Scope,
+        expr: &Expression,
+        kind: SequenceKind,
+    ) -> Result<Value, SemanticError> {
+        match expr {
+            Expression::Literal(Literal::String(value))
+                if kind == SequenceKind::Text =>
+            {
+                Ok(Value::Program(vec![Instruction::Text(value.clone())]))
+            }
+            Expression::Literal(Literal::Binary(value))
+                if kind == SequenceKind::Bits =>
+            {
+                Ok(Value::Program(vec![Instruction::Bits(value.clone())]))
+            }
+            Expression::QualifiableFactor {
+                factor:
+                    QualifiableFactor::BuiltInConstant(
+                        BuiltInConstant::Indeterminate,
+                    ),
+                qualifiers,
+            } if qualifiers.is_empty() => {
+                Ok(Value::Known(NumericValue::Indeterminate))
+            }
+            Expression::Binary {
+                op: BinaryOperator::Add,
+                arg1,
+                arg2,
+            } => self.sequence_expression(scope, arg1, kind)?.binary(
+                NumericOperator::Add,
+                self.sequence_expression(scope, arg2, kind)?,
+                expr,
+            ),
+            Expression::QualifiableFactor {
+                factor: QualifiableFactor::Reference(name),
+                qualifiers,
+            } if qualifiers.is_empty() => {
+                if let Some((constant_scope, constant)) =
+                    self.namespace.constant(scope, name)?
+                {
+                    if !self.active.insert(name.clone()) {
+                        return Err(SemanticError::CyclicConstant(
+                            name.clone(),
+                        ));
+                    }
+                    let value = self.sequence_expression(
+                        &constant_scope,
+                        &constant.expr,
+                        kind,
+                    );
+                    self.active.remove(name);
+                    return value;
+                }
+                self.attribute(scope, expr, NumericRead::Sequence(kind))
+            }
+            Expression::QualifiableFactor { .. } => {
+                self.attribute(scope, expr, NumericRead::Sequence(kind))
+            }
+            _ => Ok(Value::Unsupported),
         }
     }
 

@@ -45,6 +45,61 @@ impl Binary {
         &self.bytes
     }
 
+    pub(crate) fn from_bits(
+        bit_len: usize,
+        bits: impl IntoIterator<Item = bool>,
+    ) -> Result<Self, InvalidBinary> {
+        let mut bytes = vec![0; bit_len.div_ceil(8)];
+        let padding = (8 - bit_len % 8) % 8;
+        let mut count = 0;
+        for bit in bits {
+            if count >= bit_len {
+                return Err(InvalidBinary);
+            }
+            let position = count + padding;
+            if bit {
+                bytes[position / 8] |= 1 << (7 - position % 8);
+            }
+            count += 1;
+        }
+        if count != bit_len {
+            return Err(InvalidBinary);
+        }
+        Self::new(bit_len, bytes)
+    }
+
+    fn bits(&self) -> impl Iterator<Item = bool> + '_ {
+        let padding = (8 - self.bit_len % 8) % 8;
+        self.bytes
+            .iter()
+            .flat_map(|byte| {
+                (0..8).rev().map(move |bit| byte & (1 << bit) != 0)
+            })
+            .skip(padding)
+    }
+
+    pub(crate) fn slice_bits(
+        &self,
+        start: usize,
+        count: usize,
+    ) -> Result<Self, InvalidBinary> {
+        if start > self.bit_len || count > self.bit_len - start {
+            return Err(InvalidBinary);
+        }
+        Self::from_bits(count, self.bits().skip(start).take(count))
+    }
+
+    pub(crate) fn concat_bits(
+        &self,
+        other: &Self,
+    ) -> Result<Self, InvalidBinary> {
+        let bit_len = self
+            .bit_len
+            .checked_add(other.bit_len)
+            .ok_or(InvalidBinary)?;
+        Self::from_bits(bit_len, self.bits().chain(other.bits()))
+    }
+
     /// Parse the contents of a Part 21 binary literal, without quotes.
     ///
     /// # Errors

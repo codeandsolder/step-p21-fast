@@ -128,6 +128,8 @@ mod references;
 pub use references::{
     ReferenceCollector, ReferenceIndex, ReferenceTarget, ReferenceType,
 };
+mod expression_value;
+pub use expression_value::SequenceKind;
 mod numeric;
 mod numeric_evaluation;
 mod numeric_inputs;
