@@ -8,7 +8,7 @@ use step_p21::{
 
 step_p11_derive::inline_express!(
     r"
-    SCHEMA Mixed_Case;
+    SCHEMA Mixed_Case 'edition ''2''';
       TYPE wrapped__value = INTEGER;
       END_TYPE;
       ENTITY Axis2_Placement_3D;
@@ -33,6 +33,7 @@ use mixed_case::*;
 
 #[test]
 fn generated_types_keep_the_original_express_keyword() {
+    assert_eq!(SCHEMA_VERSION, "edition '2'");
     assert_eq!(Axis2Placement3DHolder::name(), "AXIS2_PLACEMENT_3D");
     assert_eq!(WrappedValueHolder::name(), "WRAPPED__VALUE");
     let table: Tables =

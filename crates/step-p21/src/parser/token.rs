@@ -516,17 +516,42 @@ pub fn tag_name(input: &str) -> ParseResult<'_, String> {
     Ok((rest, input[..input.len() - rest.len()].to_owned()))
 }
 
-/// `signature_content` = BASE64 .
-///
+/// `signature_content` = BASE64. Line controls are not part of the payload.
+/// This checks the lexical encoding, not the CMS structure or its signature.
 /// # Errors
-/// Returns a parse error when the input does not satisfy the corresponding STEP
-/// grammar production.
+/// Rejects empty or malformed Base64 payloads.
 pub fn signature_content(input: &str) -> ParseResult<'_, String> {
-    nom::bytes::complete::take_while1(|c: char| {
-        c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=')
-    })
-    .map(str::to_owned)
-    .parse(input)
+    let mut end = 0;
+    let mut payload = String::new();
+    let bytes = input.as_bytes();
+    while let Some(&byte) = bytes.get(end) {
+        // ENDSEC is itself a valid sequence of Base64 characters; the
+        // semicolon distinguishes the closing token from signature data.
+        if (byte == b'E' && input[end..].starts_with("ENDSEC;"))
+            || (byte == b'/' && input[end..].starts_with("/*"))
+        {
+            break;
+        }
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'=') {
+            payload.push(char::from(byte));
+        } else if !matches!(byte, b'\r' | b'\n' | b'\t') {
+            break;
+        }
+        end += 1;
+    }
+    let data = payload.trim_end_matches('=');
+    let padding = payload.len() - data.len();
+    if data.is_empty()
+        || !payload.len().is_multiple_of(4)
+        || padding > 2
+        || data.contains('=')
+    {
+        return Err(nom::Err::Error(ParseError::from_error_kind(
+            input,
+            ErrorKind::Verify,
+        )));
+    }
+    Ok((&input[end..], payload))
 }
 
 #[cfg(test)]
@@ -597,8 +622,8 @@ mod tests {
         );
         assert!(super::tag_name("9abc").is_err());
         assert_eq!(
-            super::signature_content("aAZ9+/=;"),
-            Ok((";", "aAZ9+/=".to_owned()))
+            super::signature_content("aAZ9+/8=;"),
+            Ok((";", "aAZ9+/8=".to_owned()))
         );
         assert!(super::signature_content(";").is_err());
     }

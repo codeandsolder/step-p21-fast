@@ -1,5 +1,8 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Preserve optional EXPRESS schema version identifiers through parsing, IR and generated modules.
+- Parse wrapped Base64 signature sections, accepting both standard spellings of the opening token and validating the lexical payload.
+
 - Recognize Part 21 print controls in separators, strings and binary payloads;
   prohibit them within ANCHOR and REFERENCE sections and resource tokens.
 - Reject non-consuming parser elements in repetition combinators.

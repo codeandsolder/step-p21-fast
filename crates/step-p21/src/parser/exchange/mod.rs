@@ -15,7 +15,7 @@ pub use reference::*;
 use crate::{
     ast::Exchange,
     parser::{
-        combinator::{ParseResult, many0_, opt_, tag_, tuple_},
+        combinator::{ParseResult, char_, many0_, opt_, tag_, tuple_},
         token::signature_content,
     },
 };
@@ -54,15 +54,21 @@ pub fn exchange_file(input: &str) -> ParseResult<'_, Exchange> {
     .parse(input)
 }
 
-/// `signature_section`  = `SIGNATURE` `signature_content` `ENDSEC;`.
+/// `signature_section` = `SIGNATURE` `signature_content` `ENDSEC;`.
+/// Clause 14 also shows a semicolon after SIGNATURE; accept both spellings.
 ///
 /// # Errors
 /// Returns a parse error when the input does not satisfy the corresponding STEP
 /// grammar production.
 pub fn signature_section(input: &str) -> ParseResult<'_, String> {
-    tuple_((tag_("SIGNATURE"), signature_content, tag_("ENDSEC;")))
-        .map(|(_start, sig, _end)| sig)
-        .parse(input)
+    tuple_((
+        tag_("SIGNATURE"),
+        opt_(char_(';')),
+        signature_content,
+        tag_("ENDSEC;"),
+    ))
+    .map(|(_start, _semicolon, sig, _end)| sig)
+    .parse(input)
 }
 
 /// Maximum nesting of aggregate and typed values accepted by the parser.

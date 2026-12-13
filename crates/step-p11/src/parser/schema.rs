@@ -10,6 +10,7 @@ use super::{
         procedure_id, rename_id, resource_ref, rule_id, schema_id, schema_ref,
         type_id, variable_id,
     },
+    literal::string_literal,
     stmt::stmt,
     subsuper::subtype_constraint_decl,
     types::{instantiable_type, named_types, parameter_type, type_decl},
@@ -26,43 +27,51 @@ use crate::ast::{
 /// Returns a parse error if the input does not satisfy the corresponding
 /// EXPRESS grammar production.
 pub fn schema_decl(input: &str) -> ParseResult<'_, Schema> {
-    // FIXME schema_version_id
-    let schema_head = tuple((tag("SCHEMA"), schema_id, char(';')))
-        .map(|(_start, id, _semicolon)| id);
+    let schema_head =
+        tuple((tag("SCHEMA"), schema_id, opt(string_literal), char(';')))
+            .map(|(_start, id, version, _semicolon)| (id, version));
     tuple((schema_head, schema_body, tag("END_SCHEMA"), char(';')))
-        .map(|(name, (interfaces, constants, decls), _end, _semicolon)| {
-            let mut entities = Vec::new();
-            let mut types = Vec::new();
-            let mut functions = Vec::new();
-            let mut procedures = Vec::new();
-            let mut rules = Vec::new();
-            let mut subtype_constraints = Vec::new();
+        .map(
+            |(
+                (name, version),
+                (interfaces, constants, decls),
+                _end,
+                _semicolon,
+            )| {
+                let mut entities = Vec::new();
+                let mut types = Vec::new();
+                let mut functions = Vec::new();
+                let mut procedures = Vec::new();
+                let mut rules = Vec::new();
+                let mut subtype_constraints = Vec::new();
 
-            for decl in decls {
-                match decl {
-                    Declaration::Entity(e) => entities.push(e),
-                    Declaration::Type(ty) => types.push(ty),
-                    Declaration::Function(f) => functions.push(f),
-                    Declaration::Procedure(p) => procedures.push(p),
-                    Declaration::Rule(r) => rules.push(r),
-                    Declaration::SubTypeConstraint(sub) => {
-                        subtype_constraints.push(sub);
+                for decl in decls {
+                    match decl {
+                        Declaration::Entity(e) => entities.push(e),
+                        Declaration::Type(ty) => types.push(ty),
+                        Declaration::Function(f) => functions.push(f),
+                        Declaration::Procedure(p) => procedures.push(p),
+                        Declaration::Rule(r) => rules.push(r),
+                        Declaration::SubTypeConstraint(sub) => {
+                            subtype_constraints.push(sub);
+                        }
                     }
                 }
-            }
 
-            Schema {
-                name,
-                entities,
-                types,
-                functions,
-                procedures,
-                rules,
-                constants,
-                interfaces,
-                subtype_constraints,
-            }
-        })
+                Schema {
+                    name,
+                    version,
+                    entities,
+                    types,
+                    functions,
+                    procedures,
+                    rules,
+                    constants,
+                    interfaces,
+                    subtype_constraints,
+                }
+            },
+        )
         .parse(input)
 }
 
