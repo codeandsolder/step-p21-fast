@@ -42,26 +42,74 @@ fn keyword(value: &str, extension: bool) -> Result<()> {
 ///
 /// # Errors
 /// Returns an error for a non-finite value or formatting failure.
-pub fn write_real(value: f64, out: &mut String) -> Result<()> {
+pub fn write_real(value: f64, out: &mut impl std::fmt::Write) -> Result<()> {
     if !value.is_finite() {
         return Err(TextError::NonFiniteReal);
     }
-    let start = out.len();
-    let magnitude = value.abs();
-    if magnitude == 0.0 || (1e-6..1e16).contains(&magnitude) {
-        write!(out, "{value}")?;
-        if !out[start..].contains('.') {
-            out.push('.');
-        }
+    // Rust's shortest-roundtrip formatter streams the mantissa and exponent.
+    // Normalize the wire syntax without allocating a temporary String.
+    let mut literal = RealWriter {
+        out,
+        decimal: false,
+        exponent: false,
+    };
+    if value != 0.0 && value.abs() < 0.01 {
+        write!(literal, "{value:E}")?;
     } else {
-        write!(out, "{value:E}")?;
-        if let Some(exponent) = out[start..].find('E')
-            && !out[start..start + exponent].contains('.')
-        {
-            out.insert(start + exponent, '.');
-        }
+        write!(literal, "{value:?}")?;
+    }
+    if !literal.decimal && !literal.exponent {
+        literal.out.write_str(".0")?;
     }
     Ok(())
+}
+
+struct RealWriter<'a, W> {
+    out: &'a mut W,
+    decimal: bool,
+    exponent: bool,
+}
+
+impl<W: std::fmt::Write> std::fmt::Write for RealWriter<'_, W> {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        if self.exponent {
+            return self.out.write_str(text);
+        }
+        if let Some((mantissa, exponent)) = text.split_once(['E', 'e']) {
+            self.decimal |= mantissa.contains('.');
+            self.out.write_str(mantissa)?;
+            if !self.decimal {
+                self.out.write_str(".0")?;
+            }
+            self.out.write_char('E')?;
+            self.out.write_str(exponent)?;
+            self.exponent = true;
+        } else {
+            self.decimal |= text.contains('.');
+            self.out.write_str(text)?;
+        }
+        Ok(())
+    }
+}
+
+/// Stream a finite STEP REAL literal directly into a formatter.
+#[derive(Clone, Copy, Debug)]
+pub struct RealDisplay(pub f64);
+
+impl std::fmt::Display for RealDisplay {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write_real(self.0, out).map_err(|_| std::fmt::Error)
+    }
+}
+
+/// Stream a decoded STEP string, including its quotation marks and escapes.
+#[derive(Clone, Copy, Debug)]
+pub struct StringDisplay<'a>(pub &'a str);
+
+impl std::fmt::Display for StringDisplay<'_> {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write_string(self.0, out).map_err(|_| std::fmt::Error)
+    }
 }
 
 /// Append a decoded string using Part 21 control directives, escaping
@@ -69,8 +117,8 @@ pub fn write_real(value: f64, out: &mut String) -> Result<()> {
 ///
 /// # Errors
 /// Returns an error if formatting fails.
-pub fn write_string(value: &str, out: &mut String) -> Result<()> {
-    out.push('\'');
+pub fn write_string(value: &str, out: &mut impl std::fmt::Write) -> Result<()> {
+    out.write_char('\'')?;
     let mut width = 0;
     for ch in value.chars() {
         let next_width = if ch.is_ascii_graphic() || ch == ' ' {
@@ -82,28 +130,28 @@ pub fn write_string(value: &str, out: &mut String) -> Result<()> {
         };
         if width != next_width {
             if width != 0 {
-                out.push_str(r"\X0\");
+                out.write_str(r"\X0\")?;
             }
             match next_width {
-                4 => out.push_str(r"\X2\"),
-                8 => out.push_str(r"\X4\"),
+                4 => out.write_str(r"\X2\")?,
+                8 => out.write_str(r"\X4\")?,
                 _ => {}
             }
             width = next_width;
         }
         if width == 0 {
-            out.push(ch);
+            out.write_char(ch)?;
             if matches!(ch, '\'' | '\\') {
-                out.push(ch);
+                out.write_char(ch)?;
             }
         } else {
             write!(out, "{:0width$X}", u32::from(ch))?;
         }
     }
     if width != 0 {
-        out.push_str(r"\X0\");
+        out.write_str(r"\X0\")?;
     }
-    out.push('\'');
+    out.write_char('\'')?;
     Ok(())
 }
 
