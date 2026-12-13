@@ -101,6 +101,7 @@ impl Select {
                 Named::Type(_) => {
                     alternatives.push(TypeRef::from_path(ns, ss, &path)?);
                 }
+                _ => return Err(SemanticError::ExpectedNamedType(path)),
             }
         }
         if alternatives.is_empty() {

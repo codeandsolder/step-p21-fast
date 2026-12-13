@@ -173,6 +173,7 @@ mod attribute_mapping;
 mod complex_entity;
 mod constraints;
 mod entity;
+mod interfaces;
 mod namespace;
 mod numeric_spec;
 mod schema;
@@ -184,6 +185,7 @@ mod type_ref;
 pub use complex_entity::*;
 pub use constraints::*;
 pub use entity::*;
+pub use interfaces::Visibility;
 pub use namespace::*;
 pub use numeric_spec::{
     AccessNode, AttributeIdentity, BoundValue, Derivation, DerivationProgram,
@@ -217,6 +219,37 @@ pub enum SemanticError {
 
     #[error("Same item ({0}) is declared multiple times")]
     DuplicatedDeclaration(Path),
+
+    #[error("Unknown schema in interface: {0}")]
+    UnknownInterfaceSchema(Scope),
+
+    #[error("Schema {0} cannot interface itself")]
+    SelfInterface(Scope),
+
+    #[error(
+        "Invalid resource {schema}.{name} in interface (USE only: {use_only})"
+    )]
+    InvalidInterfaceResource {
+        schema: Scope,
+        name: String,
+        use_only: bool,
+    },
+
+    #[error("Ambiguous interface name {schema}.{name}: {first} and {second}")]
+    AmbiguousInterface {
+        schema: Scope,
+        name: String,
+        first: Box<Path>,
+        second: Box<Path>,
+    },
+
+    #[error("Expected a named data type, found {0}")]
+    ExpectedNamedType(Path),
+
+    #[error(
+        "Contextual wire layout for imported declaration {0} is not implemented"
+    )]
+    UnsupportedInterfacedLayout(Path),
 
     #[error("SELECT {0} has no concrete wire alternatives")]
     EmptySelect(String),
