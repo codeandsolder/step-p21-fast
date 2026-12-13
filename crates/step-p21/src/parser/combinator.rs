@@ -196,7 +196,7 @@ fn ensure_progress<'a>(
     if rest.len() < input.len() {
         Ok(())
     } else {
-        Err(nom::Err::Failure(ParseError::from_error_kind(
+        Err(nom::Err::Error(ParseError::from_error_kind(
             input,
             ErrorKind::Many0,
         )))
