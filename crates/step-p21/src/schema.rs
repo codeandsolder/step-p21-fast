@@ -69,6 +69,36 @@ pub struct WireSchema {
     entities: &'static [WireEntity],
 }
 
+// Distinguish an edition that cannot describe this wire record from one
+// that does describe it but lacks the requested declaration or attribute.
+// The latter must veto a cross-edition consensus.
+enum LayoutMatch<T> {
+    Inapplicable,
+    Missing,
+    Found(T),
+}
+
+impl<T> LayoutMatch<T> {
+    fn applicable(value: Option<T>) -> Self {
+        value.map_or(Self::Missing, Self::Found)
+    }
+
+    fn value(self) -> Option<T> {
+        match self {
+            Self::Found(value) => Some(value),
+            Self::Inapplicable | Self::Missing => None,
+        }
+    }
+
+    fn and_then<U>(self, read: impl FnOnce(T) -> Option<U>) -> LayoutMatch<U> {
+        match self {
+            Self::Found(value) => LayoutMatch::applicable(read(value)),
+            Self::Inapplicable => LayoutMatch::Inapplicable,
+            Self::Missing => LayoutMatch::Missing,
+        }
+    }
+}
+
 impl WireSchema {
     /// Construct from generated metadata sorted by ascending wire keyword.
     #[must_use = "Use the schema to interpret authored entity attributes."]
@@ -97,25 +127,25 @@ impl WireSchema {
         instance: &'a EntityInstance,
         declaring_entity: &str,
     ) -> Option<&'a [Parameter]> {
-        self.matching_component(instance, declaring_entity)
-            .flatten()
+        self.matching_component(instance, declaring_entity).value()
     }
 
     fn matching_component<'a>(
         &self,
         instance: &'a EntityInstance,
         declaring_entity: &str,
-    ) -> Option<Option<&'a [Parameter]>> {
+    ) -> LayoutMatch<&'a [Parameter]> {
         match instance {
             EntityInstance::Simple { record, .. } => {
-                let layout = self.entity(&record.name)?;
-                let Parameter::List(values) = &record.parameter else {
-                    return None;
+                let (Some(layout), Parameter::List(values)) =
+                    (self.entity(&record.name), &record.parameter)
+                else {
+                    return LayoutMatch::Inapplicable;
                 };
                 if values.len() != layout.attribute_count {
-                    return None;
+                    return LayoutMatch::Inapplicable;
                 }
-                Some(
+                LayoutMatch::applicable(
                     layout
                         .components
                         .iter()
@@ -129,20 +159,26 @@ impl WireSchema {
                 )
             }
             EntityInstance::Complex { subsuper, .. } => {
-                let layout = self.entity(declaring_entity)?;
+                let Some(layout) = self.entity(declaring_entity) else {
+                    return LayoutMatch::Inapplicable;
+                };
                 let mut matching = subsuper
                     .0
                     .iter()
                     .filter(|record| record.name == declaring_entity);
-                let record = matching.next()?;
+                let Some(record) = matching.next() else {
+                    return LayoutMatch::Inapplicable;
+                };
                 if matching.next().is_some() {
-                    return None;
+                    return LayoutMatch::Inapplicable;
                 }
                 let Parameter::List(values) = &record.parameter else {
-                    return None;
+                    return LayoutMatch::Inapplicable;
                 };
-                (values.len() == layout.attributes.len())
-                    .then_some(Some(values.as_slice()))
+                if values.len() != layout.attributes.len() {
+                    return LayoutMatch::Inapplicable;
+                }
+                LayoutMatch::Found(values.as_slice())
             }
         }
     }
@@ -154,23 +190,23 @@ impl WireSchema {
         instance: &'a EntityInstance,
         attribute: WireAttribute,
     ) -> Option<&'a Parameter> {
-        self.matching_attribute(instance, attribute).flatten()
+        self.matching_attribute(instance, attribute).value()
     }
 
     fn matching_attribute<'a>(
         &self,
         instance: &'a EntityInstance,
         attribute: WireAttribute,
-    ) -> Option<Option<&'a Parameter>> {
-        let component = self.matching_component(instance, attribute.entity)?;
-        Some(component.and_then(|values| {
-            let layout = self.entity(attribute.entity)?;
-            let index = layout
-                .attributes
-                .iter()
-                .position(|name| *name == attribute.name)?;
-            values.get(index)
-        }))
+    ) -> LayoutMatch<&'a Parameter> {
+        self.matching_component(instance, attribute.entity)
+            .and_then(|values| {
+                let layout = self.entity(attribute.entity)?;
+                let index = layout
+                    .attributes
+                    .iter()
+                    .position(|name| *name == attribute.name)?;
+                values.get(index)
+            })
     }
 }
 
@@ -229,14 +265,15 @@ impl WireSchemaSet {
 
     fn consensus<'a, T: ?Sized>(
         &self,
-        locate: impl Fn(&WireSchema) -> Option<Option<&'a T>>,
+        locate: impl Fn(&WireSchema) -> LayoutMatch<&'a T>,
     ) -> Option<&'a T> {
         let mut chosen: Option<&'a T> = None;
         for schema in self.schemas {
-            let Some(candidate) = locate(schema) else {
-                continue;
+            let candidate = match locate(schema) {
+                LayoutMatch::Inapplicable => continue,
+                LayoutMatch::Missing => return None,
+                LayoutMatch::Found(candidate) => candidate,
             };
-            let candidate = candidate?;
             if chosen.is_some_and(|previous| !std::ptr::eq(previous, candidate))
             {
                 return None;

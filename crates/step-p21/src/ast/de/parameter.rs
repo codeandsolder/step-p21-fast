@@ -1,7 +1,6 @@
 use super::{RecordDeserializer, record::deserialize_named_struct};
 use crate::ast::Parameter;
 use serde::{
-    Deserializer as _,
     de::{self, IntoDeserializer},
     forward_to_deserialize_any,
 };
