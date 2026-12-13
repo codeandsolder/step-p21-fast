@@ -161,7 +161,7 @@ pub(super) fn program_reads(
                         path_index_programs(steps, &mut programs);
                     }
                     NumericRead::Path { steps } => {
-                        path_index_programs(steps, &mut programs)
+                        path_index_programs(steps, &mut programs);
                     }
                     _ => {}
                 }
