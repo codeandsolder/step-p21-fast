@@ -348,7 +348,7 @@ impl<'a, 'st> Compiler<'a, 'st> {
         let mut steps = Vec::new();
         match factor {
             QualifiableFactor::Reference(name) => {
-                steps.push((None, name.as_str()))
+                steps.push((None, name.as_str()));
             }
             QualifiableFactor::BuiltInConstant(BuiltInConstant::Self_) => {}
             _ => return Ok(Value::Unsupported),
@@ -357,10 +357,10 @@ impl<'a, 'st> Compiler<'a, 'st> {
         for qualifier in qualifiers {
             match qualifier {
                 Qualifier::Group(name) if group.is_none() => {
-                    group = Some(name.as_str())
+                    group = Some(name.as_str());
                 }
                 Qualifier::Attribute(name) => {
-                    steps.push((group.take(), name.as_str()))
+                    steps.push((group.take(), name.as_str()));
                 }
                 _ => return Ok(Value::Unsupported),
             }
