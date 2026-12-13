@@ -45,7 +45,12 @@ impl Binary {
         &self.bytes
     }
 
-    pub(crate) fn from_bits(
+    /// Construct a packed sequence from its significant bits, most significant
+    /// first.
+    ///
+    /// # Errors
+    /// Rejects iterators containing a different number of bits.
+    pub fn from_bits(
         bit_len: usize,
         bits: impl IntoIterator<Item = bool>,
     ) -> Result<Self, InvalidBinary> {

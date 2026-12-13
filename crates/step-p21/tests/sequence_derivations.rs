@@ -7,6 +7,10 @@ step_p11_derive::inline_express!(
 SCHEMA sequence_derivations;
     CONSTANT
         prefix : STRING := 'a';
+        joined : STRING := prefix + 'é中';
+        bit_value : BINARY := %01 + %1;
+        text_count : INTEGER := LENGTH(joined);
+        bit_count : INTEGER := BLENGTH(bit_value);
     END_CONSTANT;
     ENTITY text_calc;
         items : LIST [0:LENGTH(combined)] OF INTEGER;
@@ -74,6 +78,10 @@ SCHEMA sequence_derivations;
         destination : target;
     DERIVE
         combined : STRING := destination.combined;
+    END_ENTITY;
+    ENTITY constant_observation;
+        text_items : LIST [text_count:text_count] OF INTEGER;
+        bit_items : LIST [bit_count:bit_count] OF INTEGER;
     END_ENTITY;
     ENTITY direct_observation;
         items : LIST [0:LENGTH(marker + prefix)] OF INTEGER;
@@ -205,8 +213,8 @@ fn packed_binary_concatenation_and_slicing_preserve_all_bit_alignments() {
     let mut id = 1;
     for left_len in 0..=17 {
         for right_len in 0..=17 {
-            let left = 0x125a5 & ((1_u64 << left_len) - 1);
-            let right = 0x0d35b & ((1_u64 << right_len) - 1);
+            let left = 0x1_25a5 & ((1_u64 << left_len) - 1);
+            let right = 0xd35b & ((1_u64 << right_len) - 1);
             let first = binary_literal(left_len, left);
             let last = binary_literal(right_len, right);
             let result = binary_literal(
@@ -217,7 +225,7 @@ fn packed_binary_concatenation_and_slicing_preserve_all_bit_alignments() {
             id += 1;
         }
     }
-    let bits = 0x0125a5;
+    let bits = 0x1_25a5;
     let input = binary_literal(20, bits);
     for start in 0..20 {
         for count in 1..=20 - start {
@@ -233,4 +241,23 @@ fn packed_binary_concatenation_and_slicing_preserve_all_bit_alignments() {
     table.validate_references().unwrap();
     let invalid = r#"DATA; #1=(BIT_ROOT(*,()) BIT_CONCAT("21","15") BIT_RIGHT("31")); ENDSEC;"#;
     assert!(invalid.parse::<Tables>().is_err());
+}
+
+#[test]
+fn sequence_constants_fold_with_the_same_value_operations_as_runtime() {
+    let source = "DATA; #1=CONSTANT_OBSERVATION((1,2,3),(1,2,3)); ENDSEC;";
+    let table: Tables = source.parse().unwrap();
+    table.validate_references().unwrap();
+    assert!(
+        source
+            .replace("((1,2,3),", "((1,2),")
+            .parse::<Tables>()
+            .is_err()
+    );
+    assert!(
+        source
+            .replace(",(1,2,3))", ",(1,2,3,4))")
+            .parse::<Tables>()
+            .is_err()
+    );
 }

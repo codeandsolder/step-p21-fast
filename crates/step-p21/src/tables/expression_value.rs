@@ -7,14 +7,16 @@ use crate::{
 };
 use std::sync::Arc;
 
+/// Simple sequence types in EXPRESS.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SequenceKind {
     Text,
     Bits,
 }
 
+/// Actual sequence contents shared between compiler and runtime evaluation.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum SequenceValue {
+pub enum SequenceValue {
     Text(Arc<str>),
     Bits(Arc<Binary>),
 }
@@ -117,14 +119,19 @@ impl SequenceValue {
     }
 }
 
+/// A value of an expression, prior to any numeric observation.
 #[derive(Debug, Clone)]
-pub(super) enum ExpressionValue {
+pub enum ExpressionValue {
     Number(NumericValue),
     Sequence(SequenceValue),
 }
 
 impl ExpressionValue {
-    pub(super) fn number(self) -> Result<NumericValue> {
+    /// Extract a numeric or indeterminate value.
+    ///
+    /// # Errors
+    /// Rejects sequence values.
+    pub fn number(self) -> Result<NumericValue> {
         match self {
             Self::Number(value) => Ok(value),
             Self::Sequence(_) => Err(Error::NumericEvaluation(
@@ -133,7 +140,11 @@ impl ExpressionValue {
         }
     }
 
-    pub(super) fn observe_sequence(self, read: NumericRead) -> Result<Self> {
+    /// Evaluate a length or bit-length observation.
+    ///
+    /// # Errors
+    /// Rejects incompatible operand types.
+    pub fn observe_sequence(self, read: NumericRead) -> Result<Self> {
         match self {
             Self::Number(NumericValue::Indeterminate) => Ok(self),
             Self::Sequence(value) => value.observe(read),
@@ -143,10 +154,11 @@ impl ExpressionValue {
         }
     }
 
-    pub(super) fn require_sequence(
-        self,
-        expected: SequenceKind,
-    ) -> Result<Self> {
+    /// Check the declared sequence result type.
+    ///
+    /// # Errors
+    /// Rejects a result of a different type.
+    pub fn require_sequence(self, expected: SequenceKind) -> Result<Self> {
         if matches!(&self, Self::Sequence(value) if value.kind() == expected)
             || matches!(self, Self::Number(NumericValue::Indeterminate))
         {
@@ -156,6 +168,14 @@ impl ExpressionValue {
                 "derived attribute requires a compatible sequence",
             ))
         }
+    }
+
+    /// Evaluate a numeric unary operator.
+    ///
+    /// # Errors
+    /// Rejects incompatible operands or overflowing arithmetic.
+    pub fn unary(self, operator: super::numeric::NumericUnary) -> Result<Self> {
+        self.number()?.unary(operator).map(Self::Number)
     }
 
     pub(super) fn reconcile(self, other: Self) -> Option<Self> {
@@ -170,11 +190,11 @@ impl ExpressionValue {
         }
     }
 
-    pub(super) fn binary(
-        self,
-        operator: NumericOperator,
-        rhs: Self,
-    ) -> Result<Self> {
+    /// Evaluate arithmetic or sequence concatenation.
+    ///
+    /// # Errors
+    /// Rejects incompatible operands or overflowing arithmetic.
+    pub fn binary(self, operator: NumericOperator, rhs: Self) -> Result<Self> {
         match (self, rhs) {
             (Self::Number(lhs), Self::Number(rhs)) => {
                 lhs.binary(operator, rhs).map(Self::Number)

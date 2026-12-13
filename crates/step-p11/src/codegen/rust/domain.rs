@@ -78,9 +78,9 @@ fn instruction_tokens(
             quote!(#token::Constant(#constant))
         }
         Instruction::Text(text) => quote!(#token::Text(#text)),
-        Instruction::Bits(bits) => {
-            let bits = bits.iter();
-            quote!(#token::Bits(&[#(#bits),*]))
+        Instruction::Bits { bit_len, bytes } => {
+            let bytes = bytes.iter();
+            quote!(#token::Bits { bit_len: #bit_len, bytes: &[#(#bytes),*] })
         }
         Instruction::ObserveSequence(read) => {
             let read = read_tokens(*read, path);

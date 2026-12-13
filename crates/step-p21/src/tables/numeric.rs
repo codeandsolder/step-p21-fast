@@ -579,7 +579,10 @@ pub struct NumericDerivation {
 pub enum NumericInstruction {
     Constant(NumericValue),
     Text(&'static str),
-    Bits(&'static [bool]),
+    Bits {
+        bit_len: usize,
+        bytes: &'static [u8],
+    },
     RequireSequence(SequenceKind),
     ObserveSequence(NumericRead),
     Read(NumericAttribute, NumericRead),
@@ -652,16 +655,13 @@ pub(super) fn apply_value_instruction(
         NumericInstruction::Text(value) => {
             ExpressionValue::Sequence(SequenceValue::Text(value.into()))
         }
-        NumericInstruction::Bits(bits) => {
+        NumericInstruction::Bits { bit_len, bytes } => {
             ExpressionValue::Sequence(SequenceValue::Bits(
-                crate::primitive::Binary::from_bits(
-                    bits.len(),
-                    bits.iter().copied(),
-                )
-                .map_err(|_| {
-                    Error::NumericEvaluation("invalid binary literal")
-                })?
-                .into(),
+                crate::primitive::Binary::new(bit_len, bytes.to_vec())
+                    .map_err(|_| {
+                        Error::NumericEvaluation("invalid binary literal")
+                    })?
+                    .into(),
             ))
         }
         NumericInstruction::ObserveSequence(read) if stack.len() > base => {
@@ -677,13 +677,7 @@ pub(super) fn apply_value_instruction(
                 .require_sequence(kind)?
         }
         NumericInstruction::Unary(operator) if stack.len() > base => {
-            ExpressionValue::Number(
-                stack
-                    .pop()
-                    .ok_or_else(invalid_program)?
-                    .number()?
-                    .unary(operator)?,
-            )
+            stack.pop().ok_or_else(invalid_program)?.unary(operator)?
         }
         NumericInstruction::Binary(operator)
             if stack.len().saturating_sub(base) >= 2 =>
