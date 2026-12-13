@@ -353,7 +353,7 @@ impl<'a, 'st> Compiler<'a, 'st> {
 
     fn entity_scopes(
         &self,
-        scope: Scope,
+        scope: &Scope,
         ty: &'st ast::Type,
     ) -> Result<Vec<Scope>, SemanticError> {
         let mut visited = HashSet::new();
@@ -532,7 +532,7 @@ impl<'a, 'st> Compiler<'a, 'st> {
                     read = NumericRead::RealValue;
                 }
             } else {
-                scopes = self.entity_scopes(decl_scope, ty)?;
+                scopes = self.entity_scopes(&decl_scope, ty)?;
                 if scopes.is_empty() {
                     return Ok(Value::Unsupported);
                 }
