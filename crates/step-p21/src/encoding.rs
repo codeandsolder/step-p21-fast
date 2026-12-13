@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 
 /// Prefer UTF-8, then try GBK, then preserve individual bytes as Latin-1.
+///
 /// This is a recovery heuristic, not encoding detection or strict Part 21
 /// validation. ASCII geometry is preserved even if an exporter wrote legacy
 /// metadata.
