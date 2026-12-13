@@ -100,7 +100,7 @@ pub fn visit_parameter_refs<'a>(
             }
         }
         Parameter::Typed { parameter, .. } => {
-            visit_parameter_refs(parameter, visit)
+            visit_parameter_refs(parameter, visit);
         }
         _ => {}
     }
@@ -119,7 +119,7 @@ pub fn visit_parameter_refs_mut(
             }
         }
         Parameter::Typed { parameter, .. } => {
-            visit_parameter_refs_mut(parameter, visit)
+            visit_parameter_refs_mut(parameter, visit);
         }
         _ => {}
     }
@@ -168,7 +168,7 @@ pub fn visit_refs_mut(
 /// Value references and constant names are deliberately unaffected.
 pub fn rewrite_entity_refs(
     entity: &mut EntityInstance,
-    aliases: &HashMap<u64, u64>,
+    aliases: &HashMap<u64, u64, impl std::hash::BuildHasher>,
 ) {
     visit_refs_mut(entity, &mut |name| {
         if let Name::Entity(id) = name
@@ -226,7 +226,7 @@ impl ReferenceGraph {
                     slot.insert(children);
                 }
                 std::collections::hash_map::Entry::Occupied(mut slot) => {
-                    slot.get_mut().extend(children)
+                    slot.get_mut().extend(children);
                 }
             }
         }

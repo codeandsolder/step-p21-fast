@@ -55,10 +55,10 @@ pub fn write_real(value: f64, out: &mut String) -> Result<()> {
         }
     } else {
         write!(out, "{value:E}")?;
-        if let Some(exponent) = out[start..].find('E') {
-            if !out[start..start + exponent].contains('.') {
-                out.insert(start + exponent, '.');
-            }
+        if let Some(exponent) = out[start..].find('E')
+            && !out[start..start + exponent].contains('.')
+        {
+            out.insert(start + exponent, '.');
         }
     }
     Ok(())
