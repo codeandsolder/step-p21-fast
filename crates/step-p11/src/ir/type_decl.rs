@@ -1,6 +1,7 @@
 use super::{
     Constraints, Legalize, Namespace, Scope, SemanticError, SimpleType,
-    TypeRef, namespace::Named,
+    TypeRef,
+    wire_graph::{self, AliasMode},
 };
 use crate::ast;
 
@@ -69,41 +70,16 @@ impl Select {
         names: &[String],
         id: &str,
     ) -> Result<Vec<TypeRef>, SemanticError> {
-        let mut pending = names
-            .iter()
-            .rev()
-            .map(|name| ns.resolve(scope, name).map(|(path, _)| path))
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut visited = std::collections::HashSet::new();
-        let mut alternatives = Vec::new();
-        while let Some(path) = pending.pop() {
-            if !visited.insert(path.clone()) {
-                continue;
-            }
-            match ns.get(&path)?.0 {
-                Named::Type(ast::TypeDecl {
-                    underlying_type: ast::Type::Select { types, .. },
-                    ..
-                }) => {
-                    for name in types.iter().rev() {
-                        pending.push(ns.resolve(&path.scope, name)?.0);
-                    }
-                }
-                Named::Entity(_) => {
-                    // A reference to a subtype is also a member of its
-                    // supertype's SELECT domain. Emit the concrete
-                    // alternatives once, not one wrapper per inheritance path.
-                    pending.extend(
-                        ss.direct_subtypes(&path).iter().rev().cloned(),
-                    );
-                    alternatives.push(TypeRef::from_path(ns, ss, &path)?);
-                }
-                Named::Type(_) => {
-                    alternatives.push(TypeRef::from_path(ns, ss, &path)?);
-                }
-                _ => return Err(SemanticError::ExpectedNamedType(path)),
-            }
-        }
+        let alternatives = wire_graph::choices(
+            ns,
+            scope,
+            names,
+            AliasMode::Preserve,
+            Some(ss),
+        )?
+        .into_iter()
+        .map(|index| TypeRef::from_path(ns, ss, &ns.at(index)?.0))
+        .collect::<Result<Vec<_>, _>>()?;
         if alternatives.is_empty() {
             return Err(SemanticError::EmptySelect(id.to_owned()));
         }

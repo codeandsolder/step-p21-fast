@@ -18,6 +18,12 @@ pub enum ScopeType {
     Type,
 }
 
+impl ScopeType {
+    pub(super) const fn is_named_type(self) -> bool {
+        matches!(self, Self::Type | Self::Entity)
+    }
+}
+
 /// Scope declaration
 ///
 /// Partial Order
