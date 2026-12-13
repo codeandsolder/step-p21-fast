@@ -114,7 +114,7 @@ fn locate<'a, T: ?Sized, I: Iterator<Item = &'static WireEntity>>(
     let Parameter::List(values) = &record.parameter else {
         return None;
     };
-    let mut chosen = None;
+    let mut chosen: Option<&'a T> = None;
     for layout in layouts(&record.name) {
         let component = if external {
             if values.len() != layout.attributes.len() {
