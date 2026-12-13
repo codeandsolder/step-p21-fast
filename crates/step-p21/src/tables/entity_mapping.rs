@@ -543,10 +543,12 @@ impl NumericContext for AttributeContext<'_, '_> {
         name: &crate::ast::Name,
     ) {
         if let Some(collector) = self.parts.collector {
-            collector.record_types(
+            collector.record_restriction(
                 Some(self.slot),
-                narrowed.restricted_reference_types(original),
+                original,
+                narrowed,
                 name,
+                self,
             );
         }
     }

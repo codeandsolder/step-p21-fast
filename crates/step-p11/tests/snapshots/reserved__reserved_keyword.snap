@@ -89,7 +89,7 @@ pub mod test_schema {
     #[holder(generate_deserialize)]
     pub struct C {
         #[holder(use_place_holder)]
-        # [holder (domain = :: step_p21 :: tables :: Domain :: Named { keyword : "B" , domain : __step_domain_b })]
+        # [holder (domain = :: step_p21 :: tables :: Domain :: Named (:: step_p21 :: tables :: NamedDomain { keyword : "B" , resolve : __step_domain_b }))]
         pub r#loop: B,
     }
 }

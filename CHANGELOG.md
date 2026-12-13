@@ -1,5 +1,9 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Validate referenced defined-type payloads against narrowed attribute
+  domains, including dynamic source bounds, alias chains and nested values.
+  Preserve atomic section ingestion and report invalid referred values.
+
 - Collect typed graph-reference obligations during hydration, validate known
   target identities and ancestry before atomic section commits, and resolve
   forward references incrementally across DATA sections. Expose explicit graph

@@ -7,14 +7,14 @@ use crate::{
 
 /// Exact integer intermediates and binary64 real values. The bit representation
 /// allows compiled expression operands to have structural equality and hashing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum NumericValue {
     Integer(i128),
     Real(u64),
     Indeterminate,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum NumericOperator {
     Add,
     Sub,
@@ -25,7 +25,7 @@ pub enum NumericOperator {
     Mod,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum NumericUnary {
     Negate,
     Abs,
@@ -205,7 +205,7 @@ impl NumericValue {
 }
 
 /// A primitive wire-value observation, before numeric arithmetic.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum NumericRead {
     Value,
     RealValue,
@@ -290,7 +290,7 @@ pub struct NumericDerivation {
 
 /// A compiled, postfix numeric expression. The compiler resolves each read
 /// to the original explicit attribute slot, independent of source spelling.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum NumericInstruction {
     Constant(NumericValue),
     Read(NumericAttribute, NumericRead),
