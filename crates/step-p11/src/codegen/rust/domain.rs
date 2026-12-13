@@ -118,6 +118,11 @@ fn access_tokens(
             let lower = spec.lower.iter().map(|instruction| instruction_tokens(instruction, path));
             quote!(#kind::Index { spec: #path::tables::NumericIndex { index: &[#(#index),*], lower: &[#(#lower),*] }, next: #next })
         }
+        AccessNode::Range { begin, end, next } => {
+            let begin = begin.iter().map(|instruction| instruction_tokens(instruction, path));
+            let end = end.iter().map(|instruction| instruction_tokens(instruction, path));
+            quote!(#kind::Range { begin: &[#(#begin),*], end: &[#(#end),*], next: #next })
+        }
         AccessNode::Alias { keyword, next } => {
             let keyword = keyword.to_ascii_uppercase();
             quote!(#kind::Alias { keyword: #keyword, next: #next })

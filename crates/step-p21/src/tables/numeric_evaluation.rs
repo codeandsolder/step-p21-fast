@@ -39,6 +39,7 @@ pub(super) trait GraphLookup {
         name: &Name,
         read: NumericRead,
     ) -> Result<CapturedRead>;
+    fn sequence(&self, name: &Name) -> Result<CapturedRead>;
     fn index(
         &self,
         name: &Name,
@@ -72,6 +73,10 @@ impl GraphLookup for Unresolved {
         Err(Error::PendingNumericReference(name.clone()))
     }
 
+    fn sequence(&self, name: &Name) -> Result<CapturedRead> {
+        Err(Error::PendingNumericReference(name.clone()))
+    }
+
     fn index(
         &self,
         name: &Name,
@@ -96,6 +101,11 @@ enum Frame {
         base: usize,
     },
     Index {
+        address: ReadAddress,
+        input: CapturedRead,
+        next: NumericRead,
+    },
+    Range {
         address: ReadAddress,
         input: CapturedRead,
         next: NumericRead,
@@ -177,6 +187,18 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
                 input,
                 next,
             } => self.index(address, input, next)?,
+            Frame::Range {
+                address,
+                input,
+                next,
+            } => {
+                let end =
+                    self.stack.pop().ok_or_else(numeric::invalid_program)?;
+                let begin =
+                    self.stack.pop().ok_or_else(numeric::invalid_program)?;
+                let selected = self.range(input, begin, end, next)?;
+                self.observe(address, next, selected)?;
+            }
             Frame::Derive {
                 address,
                 remaining,
@@ -232,13 +254,43 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
                 input = self.graph.select_type(name, *selected)?;
                 continue;
             }
+            if let Some((range, next)) = read.range_tail()
+                && matches!(
+                    input,
+                    CapturedRead::Sequence { .. }
+                        | CapturedRead::Reference(_, _)
+                )
+            {
+                if let Some((begin, end)) = range.constants() {
+                    input = self.range(input, begin, end, next)?;
+                    read = next;
+                    continue;
+                }
+                let base = self.stack.len();
+                self.frames.push(Frame::Range {
+                    address,
+                    input,
+                    next,
+                });
+                self.frames.push(Frame::Program {
+                    entity: address.scope,
+                    code: range.end,
+                    base: base + 1,
+                });
+                self.frames.push(Frame::Program {
+                    entity: address.scope,
+                    code: range.begin,
+                    base,
+                });
+                return Ok(());
+            }
             let Some((index, next)) = read.indexed_tail() else {
                 break;
             };
             if !matches!(
                 input,
                 CapturedRead::Indexed(_)
-                    | CapturedRead::Uniform { .. }
+                    | CapturedRead::Sequence { .. }
                     | CapturedRead::Reference(_, _)
             ) {
                 break;
@@ -266,6 +318,14 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
             });
             return Ok(());
         }
+        self.finish_observation(address, input)
+    }
+
+    fn finish_observation(
+        &mut self,
+        address: ReadAddress,
+        input: CapturedRead,
+    ) -> Result<()> {
         match input {
             CapturedRead::Value(value) => self.stack.push(value),
             CapturedRead::Reference(name, read) => {
@@ -286,7 +346,7 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
                 });
             }
             CapturedRead::Indexed(_)
-            | CapturedRead::Uniform { .. }
+            | CapturedRead::Sequence { .. }
             | CapturedRead::Selected(..) => {
                 return Err(numeric::invalid_program());
             }
@@ -327,8 +387,22 @@ impl<F: Fn(ReadAddress) -> Result<CapturedRead>> Execution<'_, F> {
             CapturedRead::Reference(name, _) => {
                 self.graph.index(&name, offset, read)
             }
-            input => input.select(offset).ok_or_else(numeric::invalid_program),
+            input => input.select(offset, read),
         }
+    }
+
+    fn range(
+        &self,
+        input: CapturedRead,
+        begin: NumericValue,
+        end: NumericValue,
+        read: NumericRead,
+    ) -> Result<CapturedRead> {
+        let input = match input {
+            CapturedRead::Reference(name, _) => self.graph.sequence(&name)?,
+            input => input,
+        };
+        input.range(begin, end, read)
     }
 
     fn program(

@@ -63,9 +63,16 @@ fn program_reads(program: &[Instruction], reads: &mut PathReads) {
 
 fn access_reads(access: &ValueAccess, reads: &mut PathReads) {
     for node in &access.nodes {
-        if let crate::ir::AccessNode::Index { spec, .. } = node {
-            program_reads(&spec.index, reads);
-            program_reads(&spec.lower, reads);
+        match node {
+            crate::ir::AccessNode::Index { spec, .. } => {
+                program_reads(&spec.index, reads);
+                program_reads(&spec.lower, reads);
+            }
+            crate::ir::AccessNode::Range { begin, end, .. } => {
+                program_reads(begin, reads);
+                program_reads(end, reads);
+            }
+            _ => {}
         }
     }
 }

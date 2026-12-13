@@ -55,9 +55,20 @@ pub struct ValueAccess {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum AccessNode {
     Read(NumericRead),
-    Index { spec: IndexSpec, next: usize },
+    Index {
+        spec: IndexSpec,
+        next: usize,
+    },
+    Range {
+        begin: Vec<Instruction>,
+        end: Vec<Instruction>,
+        next: usize,
+    },
     Select(Vec<(String, usize)>),
-    Alias { keyword: String, next: usize },
+    Alias {
+        keyword: String,
+        next: usize,
+    },
     Forward(usize),
     Unsupported,
 }
@@ -90,10 +101,15 @@ impl AccessRequest {
     }
 }
 
+struct Subscript {
+    begin: Vec<Instruction>,
+    end: Option<Vec<Instruction>>,
+}
+
 struct AttributeStep<'a> {
     group: Option<&'a str>,
     name: &'a str,
-    indices: Vec<&'a Expression>,
+    indices: Vec<(&'a Expression, Option<&'a Expression>)>,
 }
 
 impl AttributeIdentity {
@@ -482,10 +498,10 @@ impl<'a, 'st> Compiler<'a, 'st> {
         &mut self,
         scope: &Scope,
         ty: &'st ast::Type,
-        programs: &[Vec<Instruction>],
+        programs: &[Subscript],
         request: &mut AccessRequest,
     ) -> Result<usize, SemanticError> {
-        let Some((index, remaining)) = programs.split_first() else {
+        let Some((subscript, remaining)) = programs.split_first() else {
             let read = if request.terminal
                 && request.read == NumericRead::Value
                 && matches!(
@@ -529,6 +545,24 @@ impl<'a, 'st> Compiler<'a, 'st> {
                 self.select_access(scope, types, programs, request)?
             }
             _ => {
+                if let Some(end) = &subscript.end {
+                    if !matches!(
+                        ty,
+                        ast::Type::Simple(
+                            ast::SimpleType::String_ { .. }
+                                | ast::SimpleType::Binary { .. }
+                        )
+                    ) {
+                        return Ok(request.push(AccessNode::Unsupported));
+                    }
+                    let next =
+                        self.value_access(scope, ty, remaining, request)?;
+                    return Ok(request.push(AccessNode::Range {
+                        begin: subscript.begin.clone(),
+                        end: end.clone(),
+                        next,
+                    }));
+                }
                 let (base, lower) = match ty {
                     ast::Type::Simple(
                         ast::SimpleType::String_ { .. }
@@ -559,7 +593,7 @@ impl<'a, 'st> Compiler<'a, 'st> {
                     self.value_access(scope, base, remaining, request)?;
                 AccessNode::Index {
                     spec: IndexSpec {
-                        index: index.clone(),
+                        index: subscript.begin.clone(),
                         lower,
                     },
                     next,
@@ -574,7 +608,7 @@ impl<'a, 'st> Compiler<'a, 'st> {
         id: usize,
         scope: &Scope,
         ty: &'st ast::Type,
-        programs: &[Vec<Instruction>],
+        programs: &[Subscript],
         request: &mut AccessRequest,
     ) -> Result<usize, SemanticError> {
         let key = (id, programs.len());
@@ -619,7 +653,7 @@ impl<'a, 'st> Compiler<'a, 'st> {
         &mut self,
         scope: &Scope,
         types: &[String],
-        programs: &[Vec<Instruction>],
+        programs: &[Subscript],
         request: &mut AccessRequest,
     ) -> Result<AccessNode, SemanticError> {
         let mut pending = types
@@ -662,7 +696,7 @@ impl<'a, 'st> Compiler<'a, 'st> {
         origin: Origin,
         read: NumericRead,
         terminal: bool,
-        programs: &[Vec<Instruction>],
+        programs: &[Subscript],
         next: &mut HashSet<Scope>,
     ) -> Result<Option<PathAttribute>, SemanticError> {
         let Some((decl_scope, ty)) =
@@ -731,7 +765,13 @@ impl<'a, 'st> Compiler<'a, 'st> {
                     let Some(step) = steps.last_mut() else {
                         return Ok(Value::Unsupported);
                     };
-                    step.indices.push(expr);
+                    step.indices.push((expr, None));
+                }
+                Qualifier::Range { begin, end } if group.is_none() => {
+                    let Some(step) = steps.last_mut() else {
+                        return Ok(Value::Unsupported);
+                    };
+                    step.indices.push((begin, Some(end)));
                 }
                 _ => return Ok(Value::Unsupported),
             }
@@ -766,11 +806,22 @@ impl<'a, 'st> Compiler<'a, 'st> {
                 self.navigation_origins(&scopes, step.group, step.name)?
             };
             let mut programs = Vec::new();
-            for expr in &step.indices {
-                let Some(program) = self.index_program(scope, expr)? else {
+            for (begin, end) in &step.indices {
+                let Some(program) = self.index_program(scope, begin)? else {
                     return Ok(Value::Unsupported);
                 };
-                programs.push(program);
+                let end = if let Some(end) = end {
+                    let Some(program) = self.index_program(scope, end)? else {
+                        return Ok(Value::Unsupported);
+                    };
+                    Some(program)
+                } else {
+                    None
+                };
+                programs.push(Subscript {
+                    begin: program,
+                    end,
+                });
             }
             let terminal = index + 1 == steps.len();
             let mut next = HashSet::new();

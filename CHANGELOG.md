@@ -1,5 +1,9 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Evaluate inclusive STRING and BINARY range qualifiers in numeric length
+  observations, including nested qualifiers, SELECT alternatives and referenced
+  values, without allocating substrings or copying bits.
+
 - Compile indexed SELECT qualifier descriptors as finite graphs, preserving
   recursive named aliases without imposing a fixed wrapper depth or expanding
   repeated declaration paths.
