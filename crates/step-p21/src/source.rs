@@ -3,8 +3,9 @@
 use crate::{
     ast::{DataSection, EntityInstance, Exchange, Parameter, Record},
     graph::{
-        ReferenceGraph, build_index, entity_id, entity_ref_value, record_named,
-        records, visit_parameter_entity_refs,
+        EntityRecords, ReferenceGraph, build_index, entity_id,
+        entity_ref_value, indexed_entity, indexed_entry, record_named, records,
+        visit_parameter_entity_refs,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -40,11 +41,8 @@ impl<'a> StepSection<'a> {
     /// Resolve an entity in this section by its authored ID.
     #[must_use = "The returned source value carries the requested information."]
     pub fn entity(&self, id: u64) -> Option<StepEntity<'a>> {
-        let ordinal = *self.view.index.get(&id)?;
-        let entity = self.view.entities.get(ordinal)?;
-        if entity_id(entity) != id {
-            return None;
-        }
+        let (ordinal, entity) =
+            indexed_entry(id, self.view.entities, self.view.index)?;
         Some(StepEntity {
             source: SourceEntity {
                 data_section: self.data_section,
@@ -76,28 +74,31 @@ impl<'a> StepSection<'a> {
 /// Parser-neutral entity lookup for callers that have one DATA section's
 /// contents but no document-level section index. This view deliberately cannot
 /// manufacture [`SourceEntity`] provenance.
-#[derive(Clone, Copy)]
-pub struct StepSectionView<'a> {
-    entities: &'a [EntityInstance],
+pub struct StepSectionView<'a, E: EntityRecords + ?Sized = [EntityInstance]> {
+    entities: &'a E,
     index: &'a HashMap<u64, usize>,
 }
 
-impl<'a> StepSectionView<'a> {
+impl<E: EntityRecords + ?Sized> Copy for StepSectionView<'_, E> {}
+impl<E: EntityRecords + ?Sized> Clone for StepSectionView<'_, E> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<'a, E: EntityRecords + ?Sized> StepSectionView<'a, E> {
     /// Create a read-only source view using the supplied section-local index.
     #[must_use = "The returned source value carries the requested information."]
-    pub const fn new(
-        entities: &'a [EntityInstance],
-        index: &'a HashMap<u64, usize>,
-    ) -> Self {
+    pub const fn new(entities: &'a E, index: &'a HashMap<u64, usize>) -> Self {
         Self { entities, index }
     }
 
     /// Resolve an entity in this section by its authored ID.
     #[must_use = "The returned source value carries the requested information."]
     pub fn entity(&self, id: u64) -> Option<StepEntityView<'a>> {
-        let ordinal = *self.index.get(&id)?;
-        let entity = self.entities.get(ordinal)?;
-        (entity_id(entity) == id).then_some(StepEntityView { entity })
+        Some(StepEntityView {
+            entity: indexed_entity(id, self.entities, self.index)?,
+        })
     }
 }
 
@@ -253,11 +254,7 @@ impl<'a> StepValue<'a> {
     /// Read a real or exactly representable integer value.
     #[must_use = "The returned source value carries the requested information."]
     pub fn number(self) -> Option<f64> {
-        match self.0 {
-            Parameter::Real(value) => Some(*value),
-            Parameter::Integer(value) => exact_integer(*value),
-            _ => None,
-        }
+        number(self.0)
     }
 
     /// Check whether the parameter is explicitly omitted.
@@ -294,6 +291,16 @@ impl<'a> StepList<'a> {
     #[must_use = "The returned source value carries the requested information."]
     pub fn iter(self) -> impl Iterator<Item = StepValue<'a>> {
         self.0.iter().map(StepValue)
+    }
+}
+
+/// Read a real or exactly representable integer without implicit coercion.
+#[must_use = "Inspect the numeric parameter result."]
+pub fn number(parameter: &Parameter) -> Option<f64> {
+    match parameter {
+        Parameter::Real(value) => Some(*value),
+        Parameter::Integer(value) => exact_integer(*value),
+        _ => None,
     }
 }
 
