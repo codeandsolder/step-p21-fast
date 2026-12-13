@@ -800,7 +800,7 @@ impl GraphNumericContext<'_> {
         read: NumericRead,
         groups: &[&str],
     ) -> Result<ResolvedReference> {
-        let NumericRead::Path { steps, terminal } = read else {
+        let NumericRead::Path { steps } = read else {
             return Err(Error::NumericEvaluation(
                 "numeric observation of an entity identity",
             ));
@@ -810,20 +810,31 @@ impl GraphNumericContext<'_> {
                 "empty entity observation path",
             ));
         };
-        if groups.binary_search(&step.group).is_err() {
-            return Ok(ResolvedReference::Value(NumericValue::Indeterminate));
-        }
-        let read = if tail.is_empty() {
-            *terminal
-        } else {
-            NumericRead::Path {
-                steps: tail,
-                terminal,
+        let mut selected = None;
+        for candidate in step.candidates {
+            if groups.binary_search(&candidate.group).is_err() {
+                continue;
             }
+            let identity = (candidate.attribute, candidate.read);
+            if selected.is_some_and(|previous| previous != identity) {
+                // Two distinct actual attributes bear the requested name.
+                return Ok(ResolvedReference::Value(
+                    NumericValue::Indeterminate,
+                ));
+            }
+            selected = Some(identity);
+        }
+        let Some((attribute, terminal)) = selected else {
+            return Ok(ResolvedReference::Value(NumericValue::Indeterminate));
+        };
+        let read = if tail.is_empty() {
+            terminal
+        } else {
+            NumericRead::Path { steps: tail }
         };
         Ok(ResolvedReference::Read(ReadAddress {
             entity: Some(id),
-            attribute: step.attribute,
+            attribute,
             read,
         }))
     }

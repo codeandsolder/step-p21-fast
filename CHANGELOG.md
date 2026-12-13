@@ -1,5 +1,10 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Dispatch graph attribute reads by actual entity facets, including distinct
+  same-named declarations and renamed inherited attributes. Ambiguous or
+  missing actual attributes yield indeterminate observations, while multiple
+  names of one logical slot do not create false ambiguity.
+
 - Navigate entity-valued SELECT alternatives and connected subtype groups
   in numeric expressions. Preserve explicit group membership independently
   of inherited attribute identity and defer forward observations atomically.

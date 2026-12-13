@@ -19,6 +19,7 @@ pub(super) struct Visible {
     names: HashMap<String, HashSet<Origin>>,
     ancestors: HashSet<String>,
     declared: HashSet<Origin>,
+    declared_names: HashMap<String, HashSet<Origin>>,
     derived: BTreeSet<AttributeSlot>,
     inherited_derived: BTreeSet<AttributeSlot>,
 }
@@ -38,12 +39,15 @@ impl Visible {
         origins.iter().next().cloned()
     }
 
+    pub(super) fn declared_origins(
+        &self,
+        name: &str,
+    ) -> impl Iterator<Item = &Origin> {
+        self.declared_names.get(name).into_iter().flatten()
+    }
+
     pub(super) fn declared_origin(&self, name: &str) -> Option<Origin> {
-        let mut origins = self
-            .names
-            .get(name)?
-            .iter()
-            .filter(|origin| self.declared.contains(*origin));
+        let mut origins = self.declared_origins(name);
         let origin = origins.next()?;
         origins.next().is_none().then(|| origin.clone())
     }
@@ -72,6 +76,10 @@ impl Visible {
 
     fn declare(&mut self, name: &str, origin: Origin) {
         self.declared.insert(origin.clone());
+        self.declared_names
+            .entry(name.to_owned())
+            .or_default()
+            .insert(origin.clone());
         self.names
             .entry(name.to_owned())
             .or_default()
@@ -102,16 +110,17 @@ impl Visible {
             return Err(invalid());
         }
         let group_layout = resolved.get(group).ok_or_else(invalid)?;
-        let origins = group_layout.names.get(attribute).ok_or_else(invalid)?;
-        if origins.len() != 1 {
+        let origin = group_layout
+            .declared_origin(attribute)
+            .ok_or_else(invalid)?;
+        if !self.declared.insert(origin.clone()) {
             return Err(invalid());
         }
-        let origin = origins.iter().next().ok_or_else(invalid)?;
-        if !group_layout.declared.contains(origin)
-            || !self.declared.insert(origin.clone())
-        {
-            return Err(invalid());
-        }
+        let origin = &origin;
+        self.declared_names
+            .entry(attribute.clone())
+            .or_default()
+            .insert(origin.clone());
         match (kind, origin) {
             (Kind::Explicit, Origin::Explicit(slot))
                 if !self.inherited_derived.contains(slot) => {}

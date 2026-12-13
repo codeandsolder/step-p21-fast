@@ -82,8 +82,13 @@ fn instruction_tokens(
             let read = format_ident!("{read:?}");
             quote!(#token::Read(#attribute, #path::tables::NumericRead::#read))
         }
-        Instruction::ReadPath(attributes, read) => {
-            let (attribute, read) = path_tokens(attributes, *read, path);
+        Instruction::ReadPath(steps) => {
+            let (attribute, read) = path_tokens(
+                &steps[0][0].attribute,
+                steps[0][0].read,
+                &steps[1..],
+                path,
+            );
             quote!(#token::Read(#attribute, #read))
         }
         Instruction::Unary(operator) => {
@@ -98,22 +103,27 @@ fn instruction_tokens(
 }
 
 pub(super) fn path_tokens(
-    attributes: &[crate::ir::PathAttribute],
+    first: &crate::ir::AttributeIdentity,
     read: step_p21::tables::NumericRead,
+    remaining: &[Vec<crate::ir::PathAttribute>],
     path: &syn::Path,
 ) -> (TokenStream, TokenStream) {
-    let attribute = attribute_tokens(&attributes[0].attribute, path);
+    let attribute = attribute_tokens(first, path);
     let kind = quote!(#path::tables::NumericRead);
     let terminal = format_ident!("{read:?}");
-    let read = if attributes.len() == 1 {
+    let read = if remaining.is_empty() {
         quote!(#kind::#terminal)
     } else {
-        let tail = attributes[1..].iter().map(|step| {
-            let attribute = attribute_tokens(&step.attribute, path);
-            let group = step.group.to_ascii_uppercase();
-            quote!(#path::tables::NumericPathStep { attribute: #attribute, group: #group })
+        let steps = remaining.iter().map(|alternatives| {
+            let candidates = alternatives.iter().map(|candidate| {
+                let attribute = attribute_tokens(&candidate.attribute, path);
+                let group = candidate.group.to_ascii_uppercase();
+                let read = format_ident!("{:?}", candidate.read);
+                quote!(#path::tables::NumericPathCandidate { attribute: #attribute, group: #group, read: #kind::#read })
+            });
+            quote!(#path::tables::NumericPathStep { candidates: &[#(#candidates),*] })
         });
-        quote!(#kind::Path { steps: &[#(#tail),*], terminal: &#kind::#terminal })
+        quote!(#kind::Path { steps: &[#(#steps),*] })
     };
     (attribute, read)
 }

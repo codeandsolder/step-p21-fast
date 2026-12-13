@@ -245,23 +245,6 @@ impl<'st> Namespace<'st> {
         Ok(names.into_iter().map(|name| schema.entity(name)).collect())
     }
 
-    pub(super) fn declared_attribute_origin(
-        &self,
-        scope: &Scope,
-        name: &str,
-    ) -> Result<Option<Origin>, SemanticError> {
-        let Some((ScopeType::Entity, entity)) = scope.last() else {
-            return Ok(None);
-        };
-        let Some(schema) = scope.popped() else {
-            return Ok(None);
-        };
-        Ok(self
-            .attribute_layouts(&schema)?
-            .get(entity)
-            .and_then(|visible| visible.declared_origin(name)))
-    }
-
     pub(super) fn attribute_origin(
         &self,
         scope: &Scope,
