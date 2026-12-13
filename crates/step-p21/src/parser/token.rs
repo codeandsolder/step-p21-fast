@@ -192,6 +192,12 @@ fn finite_real(rest: &str, number: f64) -> ParseResult<'_, f64> {
 /// Returns a parse error when the input does not satisfy the corresponding STEP
 /// grammar production.
 pub fn string(input: &str) -> ParseResult<'_, String> {
+    string_with::<true>(input)
+}
+
+pub(super) fn string_with<const PRINT: bool>(
+    input: &str,
+) -> ParseResult<'_, String> {
     let (mut rest, _) = match_char(input, '\'')?;
     let mut decoded = String::new();
     let mut page = 0;
@@ -202,7 +208,7 @@ pub fn string(input: &str) -> ParseResult<'_, String> {
         let (text, special) = rest.split_at(end);
         decoded.push_str(text);
         if special.starts_with('\\') {
-            let (after, ()) = super::string_encoding::directive(
+            let (after, ()) = super::string_encoding::directive::<PRINT>(
                 special,
                 &mut decoded,
                 &mut page,
@@ -225,11 +231,17 @@ pub fn string(input: &str) -> ParseResult<'_, String> {
 /// # Errors
 /// Rejects invalid padding, digits or missing quotes.
 pub fn binary(input: &str) -> ParseResult<'_, crate::primitive::Binary> {
+    binary_with::<true>(input)
+}
+
+pub(super) fn binary_with<const PRINT: bool>(
+    input: &str,
+) -> ParseResult<'_, crate::primitive::Binary> {
     let (rest, _) = match_char(input, '"')?;
     let (encoded, rest) = rest
         .split_once('"')
         .ok_or_else(|| numeric_error(input, "unterminated binary"))?;
-    let binary = crate::primitive::Binary::from_hex(encoded)
+    let binary = crate::primitive::Binary::from_hex_with::<PRINT>(encoded)
         .map_err(|_| numeric_error(input, "invalid binary"))?;
     Ok((rest, binary))
 }
@@ -403,6 +415,12 @@ pub fn anchor_name(input: &str) -> ParseResult<'_, String> {
     let (remaining, _) = match_char(input, '<')?;
     let end = remaining.find('>').unwrap_or(remaining.len());
     let (name, closing) = remaining.split_at(end);
+    if name.contains(r"\N\") || name.contains(r"\F\") {
+        return Err(numeric_error(
+            input,
+            "print control directive in resource",
+        ));
+    }
     let (rest, _) = match_char(closing, '>')?;
     Ok((rest, name.to_owned()))
 }

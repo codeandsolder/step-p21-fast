@@ -50,6 +50,18 @@ impl Binary {
     /// # Errors
     /// Rejects invalid hexadecimal digits, pad counts and nonzero padding.
     pub fn from_hex(encoded: &str) -> Result<Self, InvalidBinary> {
+        Self::from_hex_with::<true>(encoded)
+    }
+
+    pub(crate) fn from_hex_with<const PRINT: bool>(
+        encoded: &str,
+    ) -> Result<Self, InvalidBinary> {
+        let normalized = if PRINT {
+            crate::parser::combinator::strip_print_directives(encoded)
+        } else {
+            std::borrow::Cow::Borrowed(encoded)
+        };
+        let encoded = normalized.as_ref();
         let (prefix, digits) =
             encoded.as_bytes().split_first().ok_or(InvalidBinary)?;
         let padding = match prefix {

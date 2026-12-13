@@ -1,5 +1,13 @@
 # Unreleased (codeandsolder/step-p21-fast)
 
+- Recognize Part 21 print controls in separators, strings and binary payloads;
+  prohibit them within ANCHOR and REFERENCE sections and resource tokens.
+- Reject non-consuming parser elements in repetition combinators.
+
+- Bound nested aggregate and typed value parsing to a shared 128-level stack
+  budget, including ANCHOR values, returning a diagnostic rather than
+  overflowing on pathological input.
+
 - Evaluate inclusive STRING and BINARY range qualifiers in numeric length
   observations, including nested qualifiers, SELECT alternatives and referenced
   values, without allocating substrings or copying bits.

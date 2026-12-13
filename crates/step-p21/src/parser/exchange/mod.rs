@@ -64,3 +64,26 @@ pub fn signature_section(input: &str) -> ParseResult<'_, String> {
         .map(|(_start, sig, _end)| sig)
         .parse(input)
 }
+
+/// Maximum nesting of aggregate and typed values accepted by the parser.
+/// The owned AST and its consumers recursively drop and inspect nested values;
+/// keep both parsing and downstream processing within a bounded stack depth.
+pub const MAX_VALUE_NESTING: usize = 128;
+
+fn nested_depth(
+    input: &str,
+    depth: usize,
+) -> Result<usize, nom::Err<nom_language::error::VerboseError<&str>>> {
+    if depth < MAX_VALUE_NESTING {
+        Ok(depth + 1)
+    } else {
+        Err(nom::Err::Failure(nom_language::error::VerboseError {
+            errors: vec![(
+                input,
+                nom_language::error::VerboseErrorKind::Context(
+                    "STEP value nesting limit exceeded",
+                ),
+            )],
+        }))
+    }
+}

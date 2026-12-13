@@ -1,5 +1,6 @@
 //! Decode Part 21 string control directives (ISO 10303-21:2016 6.4.3).
-use super::combinator::ParseResult;
+use super::combinator::{ParseResult, print_directive, strip_print_directives};
+use std::borrow::Cow;
 
 fn invalid(input: &str) -> nom::Err<nom_language::error::VerboseError<&str>> {
     nom::Err::Failure(nom_language::error::VerboseError {
@@ -12,11 +13,14 @@ fn invalid(input: &str) -> nom::Err<nom_language::error::VerboseError<&str>> {
     })
 }
 
-pub fn directive<'a>(
+pub fn directive<'a, const PRINT: bool>(
     input: &'a str,
     output: &mut String,
     page: &mut usize,
 ) -> ParseResult<'a, ()> {
+    if PRINT && let Some(rest) = print_directive(input) {
+        return Ok((rest, ()));
+    }
     if let Some(rest) = input.strip_prefix(r"\\") {
         output.push('\\');
         return Ok((rest, ()));
@@ -47,9 +51,28 @@ pub fn directive<'a>(
         return Err(invalid(input));
     }
     if let Some(rest) = input.strip_prefix(r"\X\") {
-        let (digits, rest) =
-            rest.split_at_checked(2).ok_or_else(|| invalid(input))?;
-        push_codepoint(digits, input, output)?;
+        let mut rest = rest;
+        let mut digits = [0; 2];
+        for digit in &mut digits {
+            if PRINT {
+                while let Some(after) = print_directive(rest) {
+                    rest = after;
+                }
+            }
+            let Some((&byte, _)) = rest.as_bytes().split_first() else {
+                return Err(invalid(input));
+            };
+            if !byte.is_ascii() {
+                return Err(invalid(input));
+            }
+            *digit = byte;
+            rest = &rest[1..];
+        }
+        push_codepoint(
+            std::str::from_utf8(&digits).map_err(|_| invalid(input))?,
+            input,
+            output,
+        )?;
         return Ok((rest, ()));
     }
     let (rest, width) = if let Some(rest) = input.strip_prefix(r"\X2\") {
@@ -60,6 +83,11 @@ pub fn directive<'a>(
         return Err(invalid(input));
     };
     let (hex, rest) = rest.split_once(r"\X0\").ok_or_else(|| invalid(input))?;
+    let hex = if PRINT {
+        strip_print_directives(hex)
+    } else {
+        Cow::Borrowed(hex)
+    };
     if hex.is_empty() || !hex.len().is_multiple_of(width) || !hex.is_ascii() {
         return Err(invalid(input));
     }
