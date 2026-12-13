@@ -246,6 +246,10 @@ pub enum NumericAccess {
         next: &'static Self,
     },
     Select(&'static [NumericAlternative]),
+    Alias {
+        keyword: &'static str,
+        next: &'static Self,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -284,7 +288,8 @@ impl NumericAccess {
                 Self::Select(alternatives) => pending.extend(
                     alternatives.iter().map(|alternative| *alternative.access),
                 ),
-                _ => {}
+                Self::Alias { next, .. } => pending.push(*next),
+                Self::Read(_) => {}
             }
         }
         programs
@@ -352,27 +357,41 @@ impl NumericRead {
     }
 
     pub(super) fn select_type(self, keyword: &str) -> Result<Self> {
-        let Self::Access {
-            access: NumericAccess::Select(alternatives),
-            steps,
-        } = self
-        else {
+        let Self::Access { access, steps } = self else {
             return Err(Error::NumericEvaluation("missing SELECT observation"));
         };
-        let alternative = alternatives
-            .iter()
-            .find(|alternative| alternative.keyword == keyword)
-            .ok_or(Error::NumericEvaluation(
-                "selected type cannot be indexed",
-            ))?;
-        Ok(alternative.access.read(steps))
+        let next = match access {
+            NumericAccess::Select(alternatives) => alternatives
+                .iter()
+                .find(|alternative| alternative.keyword == keyword)
+                .map(|alternative| alternative.access),
+            NumericAccess::Alias {
+                keyword: expected,
+                next,
+            } if *expected == keyword => Some(*next),
+            _ => None,
+        }
+        .ok_or(Error::NumericEvaluation("selected type cannot be indexed"))?;
+        Ok(next.read(steps))
+    }
+
+    pub(super) const fn alias(self) -> Option<(&'static str, Self)> {
+        if let Self::Access {
+            access: NumericAccess::Alias { keyword, next },
+            steps,
+        } = self
+        {
+            Some((*keyword, next.read(steps)))
+        } else {
+            None
+        }
     }
 
     pub(super) const fn selects_type(self) -> bool {
         matches!(
             self,
             Self::Access {
-                access: NumericAccess::Select(_),
+                access: NumericAccess::Select(_) | NumericAccess::Alias { .. },
                 ..
             }
         )

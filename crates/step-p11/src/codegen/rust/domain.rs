@@ -125,6 +125,11 @@ fn access_tokens(
             let next = access_tokens(next, path);
             quote!(#kind::Index { spec: #path::tables::NumericIndex { index: &[#(#index),*], lower: &[#(#lower),*] }, next: &#next })
         }
+        ValueAccess::Alias { keyword, next } => {
+            let keyword = keyword.to_ascii_uppercase();
+            let next = access_tokens(next, path);
+            quote!(#kind::Alias { keyword: #keyword, next: &#next })
+        }
         ValueAccess::Select(alternatives) => {
             let alternatives = alternatives.iter().map(|(keyword, access)| {
                 let keyword = keyword.to_ascii_uppercase();

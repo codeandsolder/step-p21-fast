@@ -32,6 +32,20 @@ impl CapturedRead {
         mut value: &Parameter,
         read: NumericRead,
     ) -> Result<Self> {
+        if let Some((keyword, next)) = read.alias() {
+            if let Parameter::Ref(name) = value {
+                return Ok(Self::Reference(name.clone(), read));
+            }
+            if let Parameter::Typed {
+                keyword: actual,
+                parameter,
+            } = value
+                && actual.as_ref() == keyword
+            {
+                value = parameter;
+            }
+            return Ok(Self::selected(next, Self::parameter(value, next)?));
+        }
         if read.selects_type() {
             return match value {
                 Parameter::Typed { keyword, parameter } => {

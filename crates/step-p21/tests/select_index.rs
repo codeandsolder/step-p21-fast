@@ -21,6 +21,11 @@ SCHEMA select_index;
         limits : nested_choice;
         pick : INTEGER;
     END_ENTITY;
+    ENTITY alias_sample;
+        items : LIST [0:limits[pick]] OF INTEGER;
+        limits : choice_alias;
+        pick : INTEGER;
+    END_ENTITY;
     ENTITY matrix_sample;
         items : LIST [0:limits[1][pick]] OF INTEGER;
         limits : rows;
@@ -133,4 +138,19 @@ fn select_index_can_continue_with_entity_navigation() {
             Err(Error::ReferencedNumericDomain { source_id: 1, .. })
         ));
     }
+}
+
+#[test]
+fn defined_alias_references_resolve_before_select_dispatch() {
+    let source = "DATA; #1=ALIAS_SAMPLE((1,2),#2,1); #2=CHOICE_ALIAS(VALUES_ARRAY((1,1,2))); ENDSEC;";
+    let table: Tables = source.parse().unwrap();
+    table.validate_references().unwrap();
+    assert!(matches!(
+        source.replace("((1,2),", "((1,2,3),").parse::<Tables>(),
+        Err(Error::ReferencedNumericDomain { source_id: 1, .. })
+    ));
+    let source =
+        "DATA; #1=ALIAS_SAMPLE((1,2),VALUES_ARRAY((1,1,2)),1); ENDSEC;";
+    let table: Tables = source.parse().unwrap();
+    table.validate_references().unwrap();
 }

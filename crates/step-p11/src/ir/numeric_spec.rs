@@ -51,6 +51,7 @@ pub enum ValueAccess {
     Read(NumericRead),
     Index { spec: IndexSpec, next: Box<Self> },
     Select(Vec<(String, Self)>),
+    Alias { keyword: String, next: Box<Self> },
 }
 
 struct AccessRequest {
@@ -488,7 +489,25 @@ impl<'a, 'st> Compiler<'a, 'st> {
                     request,
                 );
                 request.active.remove(&key);
-                access
+                // A direct SELECT names its concrete alternatives on the
+                // wire. A defined alias of a SELECT is itself a record
+                // identity and may be the target of a reference.
+                Ok(access?.map(|access| {
+                    if matches!(
+                        declaration.underlying_type,
+                        ast::Type::Named(_)
+                    ) && matches!(
+                        access,
+                        ValueAccess::Select(_) | ValueAccess::Alias { .. }
+                    ) {
+                        ValueAccess::Alias {
+                            keyword: path.name,
+                            next: Box::new(access),
+                        }
+                    } else {
+                        access
+                    }
+                }))
             }
             ast::Type::Select { types, .. } => {
                 self.select_access(scope, types, programs, request)

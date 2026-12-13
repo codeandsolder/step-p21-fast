@@ -73,6 +73,7 @@ fn access_reads(access: &ValueAccess, reads: &mut PathReads) {
                 access_reads(access, reads);
             }
         }
+        ValueAccess::Alias { next, .. } => access_reads(next, reads),
         ValueAccess::Read(_) => {}
     }
 }
