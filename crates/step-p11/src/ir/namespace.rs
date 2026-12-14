@@ -3,6 +3,7 @@ use super::{
     attribute_mapping::{self, Origin, Visible},
     interfaces::{self, Binding, Names, Visibility},
     scope::{Path, Scope, ScopeType},
+    wire_graph::{self, WireEdge, WirePlan, WireRoot},
 };
 use crate::ast::{self, SyntaxTree};
 
@@ -39,8 +40,11 @@ pub struct ResolvedSymbol {
 pub struct Namespace<'st> {
     names: Names<'st>,
     ast: Vec<(Path, Named<'st>)>,
+    wire_edges: Vec<CachedWireEdges>,
     schemas: HashMap<Scope, SchemaContext<'st>>,
 }
+
+type CachedWireEdges = OnceLock<Result<Box<[WireEdge]>, Box<SemanticError>>>;
 
 #[derive(Debug, Clone)]
 struct SchemaContext<'st> {
@@ -173,9 +177,11 @@ impl<'st> Namespace<'st> {
         }
 
         interfaces::link(st, &mut names, &ast)?;
+        let wire_edges = (0..ast.len()).map(|_| OnceLock::new()).collect();
         Ok(Self {
             names,
             ast,
+            wire_edges,
             schemas,
         })
     }
@@ -357,6 +363,65 @@ impl<'st> Namespace<'st> {
         Ok(ty.map(|ty| (schema, ty)))
     }
 
+    /// Structural layout closure of the explicit data declarations in a schema.
+    ///
+    /// The plan preserves authored aliases and canonical indices separately,
+    /// and exposes conditional SELECT edges without following them.
+    ///
+    /// # Errors
+    /// Returns an error for an unknown schema or unresolved required
+    /// dependency.
+    pub fn wire_plan(
+        &self,
+        scope: &Scope,
+    ) -> Result<WirePlan<'st>, SemanticError> {
+        let names = self.names.get(scope).ok_or_else(|| {
+            SemanticError::UnsupportedConstruct {
+                context: "wire layout scope",
+                detail: scope.to_string(),
+            }
+        })?;
+        let mut roots = names
+            .iter()
+            .filter_map(|(&name, binding)| {
+                self.ast[binding.index].0.ty.is_named_type().then_some(
+                    WireRoot {
+                        name,
+                        target: binding.index,
+                        visibility: binding.visibility,
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        roots.sort_unstable_by_key(|root| root.name);
+        wire_graph::plan(self, roots)
+    }
+
+    /// Direct named dependencies of an authored wire layout.
+    ///
+    /// These are canonical declaration indices in lexical scope; SELECT
+    /// alternatives do not imply population membership. Derived/inverse
+    /// expressions and subtype constraints are not wire-layout edges.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid index, non-data declaration, or
+    /// unresolved dependency.
+    pub fn wire_dependencies(
+        &self,
+        index: usize,
+    ) -> Result<&[WireEdge], SemanticError> {
+        self.wire_edges
+            .get(index)
+            .ok_or(SemanticError::InvalidNamespaceIndex { index })?
+            .get_or_init(|| {
+                wire_graph::declaration_edges(self, index)
+                    .map(Vec::into_boxed_slice)
+                    .map_err(Box::new)
+            })
+            .as_deref()
+            .map_err(|error| error.as_ref().clone())
+    }
+
     /// Access an indexed declaration.
     ///
     /// # Errors
@@ -398,16 +463,25 @@ impl<'st> Namespace<'st> {
         scope: &Scope,
         name: &str,
     ) -> Result<(Path, usize), SemanticError> {
-        let symbol = self.resolve_symbol(scope, name)?;
-        if !matches!(symbol.path.ty, ScopeType::Type | ScopeType::Entity) {
-            return Err(SemanticError::ExpectedNamedType(symbol.path));
-        }
+        let symbol = self.resolve_named_symbol(scope, name)?;
         if symbol.visibility != Visibility::Local {
             return Err(SemanticError::UnsupportedInterfacedLayout(
                 symbol.path,
             ));
         }
         Ok((symbol.path, symbol.index))
+    }
+
+    pub(super) fn resolve_named_symbol(
+        &self,
+        scope: &Scope,
+        name: &str,
+    ) -> Result<ResolvedSymbol, SemanticError> {
+        let symbol = self.resolve_symbol(scope, name)?;
+        if !symbol.path.ty.is_named_type() {
+            return Err(SemanticError::ExpectedNamedType(symbol.path));
+        }
+        Ok(symbol)
     }
 
     fn visible_binding(&self, scope: &Scope, name: &str) -> Option<Binding> {
@@ -480,7 +554,7 @@ impl<'st> Namespace<'st> {
     pub fn get(
         &self,
         path: &Path,
-    ) -> Result<(Named<'_>, usize), SemanticError> {
+    ) -> Result<(Named<'st>, usize), SemanticError> {
         if let Some(binding) = self
             .names
             .get(&path.scope)

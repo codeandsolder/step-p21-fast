@@ -447,26 +447,15 @@ impl<'a, 'st> Compiler<'a, 'st> {
     fn simple_type(
         &self,
         scope: &Scope,
-        mut ty: &'st ast::Type,
+        ty: &'st ast::Type,
     ) -> Result<Option<&'st ast::SimpleType>, SemanticError> {
-        let mut seen = HashSet::new();
-        let mut scope = scope.clone();
-        while let ast::Type::Named(name) = ty {
-            let (path, index) = self.namespace.resolve(&scope, name)?;
-            if !seen.insert(index) {
-                return Err(SemanticError::CyclicTypeAlias(path));
-            }
-            let Named::Type(declaration) = self.namespace.at(index)?.1 else {
-                return Ok(None);
-            };
-            scope = path.scope;
-            ty = &declaration.underlying_type;
-        }
-        if let ast::Type::Simple(ty) = ty {
-            Ok(Some(ty))
-        } else {
-            Ok(None)
-        }
+        Ok(
+            match super::wire_graph::alias_terminal(self.namespace, scope, ty)?
+            {
+                Some(ast::Type::Simple(ty)) => Some(ty),
+                _ => None,
+            },
+        )
     }
 
     fn read(
@@ -502,27 +491,17 @@ impl<'a, 'st> Compiler<'a, 'st> {
         scope: &Scope,
         ty: &'st ast::Type,
     ) -> Result<Vec<Scope>, SemanticError> {
-        let mut visited = HashSet::new();
-        let mut pending: Vec<_> = type_names(ty)
-            .iter()
-            .map(|name| (scope.clone(), name.as_str()))
-            .collect();
         let mut entities = Vec::new();
-        while let Some((scope, name)) = pending.pop() {
-            let (path, index) = self.namespace.resolve(&scope, name)?;
-            if !visited.insert(index) {
-                continue;
-            }
-            match self.namespace.at(index)?.1 {
-                Named::Entity(_) => {
-                    entities.push(path.scope.entity(&path.name));
-                }
-                Named::Type(declaration) => pending.extend(
-                    type_names(&declaration.underlying_type)
-                        .iter()
-                        .map(|name| (path.scope.clone(), name.as_str())),
-                ),
-                _ => return Err(SemanticError::ExpectedNamedType(path)),
+        for index in super::wire_graph::choices(
+            self.namespace,
+            scope,
+            type_names(ty),
+            super::wire_graph::AliasMode::Expand,
+            None,
+        )? {
+            let (path, declaration) = self.namespace.at(index)?;
+            if matches!(declaration, Named::Entity(_)) {
+                entities.push(path.scope.entity(&path.name));
             }
         }
         Ok(entities)
@@ -720,21 +699,10 @@ impl<'a, 'st> Compiler<'a, 'st> {
         let ast::Type::Named(_) = ty else {
             return Ok(false);
         };
-        let mut scope = scope.clone();
-        let mut ty = ty;
-        let mut seen = HashSet::new();
-        while let ast::Type::Named(name) = ty {
-            let (path, id) = self.namespace.resolve(&scope, name)?;
-            if !seen.insert(id) {
-                return Err(SemanticError::CyclicTypeAlias(path));
-            }
-            let Named::Type(declaration) = self.namespace.at(id)?.1 else {
-                return Ok(false);
-            };
-            scope = path.scope;
-            ty = &declaration.underlying_type;
-        }
-        Ok(matches!(ty, ast::Type::Select { .. }))
+        Ok(matches!(
+            super::wire_graph::alias_terminal(self.namespace, scope, ty)?,
+            Some(ast::Type::Select { .. })
+        ))
     }
 
     fn select_access(
@@ -744,35 +712,26 @@ impl<'a, 'st> Compiler<'a, 'st> {
         programs: &[Subscript],
         request: &mut AccessRequest,
     ) -> Result<AccessNode, SemanticError> {
-        let mut pending = types
-            .iter()
-            .map(|name| self.namespace.resolve(scope, name))
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut seen = HashSet::new();
         let mut alternatives = Vec::new();
-        while let Some((path, id)) = pending.pop() {
-            if !seen.insert(id) {
-                continue;
-            }
-            let Named::Type(declaration) = self.namespace.at(id)?.1 else {
+        for id in super::wire_graph::choices(
+            self.namespace,
+            scope,
+            types,
+            super::wire_graph::AliasMode::Preserve,
+            None,
+        )? {
+            let (path, Named::Type(declaration)) = self.namespace.at(id)?
+            else {
                 continue;
             };
-            if let ast::Type::Select { types, .. } =
-                &declaration.underlying_type
-            {
-                for name in types {
-                    pending.push(self.namespace.resolve(&path.scope, name)?);
-                }
-            } else {
-                let node = self.named_access(
-                    id,
-                    &path.scope,
-                    &declaration.underlying_type,
-                    programs,
-                    request,
-                )?;
-                alternatives.push((path.name, node));
-            }
+            let node = self.named_access(
+                id,
+                &path.scope,
+                &declaration.underlying_type,
+                programs,
+                request,
+            )?;
+            alternatives.push((path.name.clone(), node));
         }
         alternatives.sort_unstable();
         Ok(AccessNode::Select(alternatives))

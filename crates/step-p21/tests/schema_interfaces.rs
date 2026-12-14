@@ -17,15 +17,16 @@ step_p11_derive::inline_express!(
         END_ENTITY;
     END_SCHEMA;
     SCHEMA origin;
-        REFERENCE FROM third (base AS foreign_base);
+        REFERENCE FROM third (base AS foreign_base, scalar AS foreign_scalar);
         CONSTANT
             base : INTEGER := 5;
             total : INTEGER := base + 1;
-            other : INTEGER := foreign_base;
+            other : foreign_scalar := foreign_base;
         END_CONSTANT;
     END_SCHEMA;
     SCHEMA third;
-        CONSTANT base : INTEGER := 3; END_CONSTANT;
+        CONSTANT base : scalar := 3; END_CONSTANT;
+        TYPE scalar = INTEGER; END_TYPE;
     END_SCHEMA;
 "
 );
