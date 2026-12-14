@@ -366,8 +366,8 @@ fn type_names(ty: &ast::Type) -> &[String] {
 
 struct Compiler<'a, 'st> {
     namespace: &'a Namespace<'st>,
-    active: HashSet<String>,
-    memo: HashMap<String, Value>,
+    active: HashSet<super::Path>,
+    memo: HashMap<super::Path, Value>,
 }
 
 impl<'a, 'st> Compiler<'a, 'st> {
@@ -395,37 +395,40 @@ impl<'a, 'st> Compiler<'a, 'st> {
         scope: &Scope,
         name: &str,
     ) -> Result<Option<Value>, SemanticError> {
-        let Some((constant_scope, constant)) =
+        let Some((constant_path, constant)) =
             self.namespace.constant(scope, name)?
         else {
             return Ok(None);
         };
-        if let Some(value) = self.memo.get(name) {
+        if let Some(value) = self.memo.get(&constant_path) {
             return Ok(Some(value.clone()));
         }
-        if !self.active.insert(name.to_owned()) {
-            return Err(SemanticError::CyclicConstant(name.to_owned()));
+        if !self.active.insert(constant_path.clone()) {
+            return Err(SemanticError::CyclicConstant(
+                constant_path.to_string(),
+            ));
         }
-        let ty = self.simple_type(&constant_scope, &constant.ty)?;
+        let constant_scope = &constant_path.scope;
+        let ty = self.simple_type(constant_scope, &constant.ty)?;
         let value = match ty {
             Some(ast::SimpleType::String_ { .. }) => self.sequence_derivation(
-                &constant_scope,
+                constant_scope,
                 &constant.expr,
                 SequenceKind::Text,
             )?,
             Some(ast::SimpleType::Binary { .. }) => self.sequence_derivation(
-                &constant_scope,
+                constant_scope,
                 &constant.expr,
                 SequenceKind::Bits,
             )?,
             Some(ast::SimpleType::Integer) => self
-                .compile(&constant_scope, &constant.expr)?
+                .compile(constant_scope, &constant.expr)?
                 .unary(NumericUnary::RequireInteger, &constant.expr)?,
             Some(ast::SimpleType::Real { .. }) => self
-                .compile(&constant_scope, &constant.expr)?
+                .compile(constant_scope, &constant.expr)?
                 .unary(NumericUnary::ToReal, &constant.expr)?,
             Some(ast::SimpleType::Number) => {
-                match self.compile(&constant_scope, &constant.expr)? {
+                match self.compile(constant_scope, &constant.expr)? {
                     value @ (Value::Known(ExpressionValue::Number(_))
                     | Value::Unsupported) => value,
                     _ => return Err(invalid(&constant.expr)),
@@ -436,8 +439,8 @@ impl<'a, 'st> Compiler<'a, 'st> {
         if matches!(value, Value::Program(_)) {
             return Err(invalid(&constant.expr));
         }
-        self.active.remove(name);
-        self.memo.insert(name.to_owned(), value.clone());
+        self.active.remove(&constant_path);
+        self.memo.insert(constant_path, value.clone());
         Ok(Some(value))
     }
 
@@ -447,14 +450,16 @@ impl<'a, 'st> Compiler<'a, 'st> {
         mut ty: &'st ast::Type,
     ) -> Result<Option<&'st ast::SimpleType>, SemanticError> {
         let mut seen = HashSet::new();
+        let mut scope = scope.clone();
         while let ast::Type::Named(name) = ty {
-            let (path, index) = self.namespace.resolve(scope, name)?;
+            let (path, index) = self.namespace.resolve(&scope, name)?;
             if !seen.insert(index) {
                 return Err(SemanticError::CyclicTypeAlias(path));
             }
             let Named::Type(declaration) = self.namespace.at(index)?.1 else {
                 return Ok(None);
             };
+            scope = path.scope;
             ty = &declaration.underlying_type;
         }
         if let ast::Type::Simple(ty) = ty {
@@ -517,6 +522,7 @@ impl<'a, 'st> Compiler<'a, 'st> {
                         .iter()
                         .map(|name| (path.scope.clone(), name.as_str())),
                 ),
+                _ => return Err(SemanticError::ExpectedNamedType(path)),
             }
         }
         Ok(entities)

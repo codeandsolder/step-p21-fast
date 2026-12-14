@@ -26,6 +26,7 @@ impl Legalize for Schema {
     ) -> Result<Self, SemanticError> {
         let name = schema.name.clone();
         let here = scope.pushed(ScopeType::Schema, &name);
+        ns.require_local_layout(&here)?;
         let mut entities = schema
             .entities
             .iter()
