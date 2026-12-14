@@ -2,7 +2,7 @@
 use step_p21::{
     ast::{EntityInstance, Parameter},
     graph::build_index,
-    source::StepSection,
+    source::{StepSection, StepValue},
 };
 
 step_p11_derive::inline_express_wire!(
@@ -77,12 +77,12 @@ fn inherited_slots_have_the_same_values_in_both_wire_mappings()
         assert_eq!(
             located
                 .attribute(&SCHEMA, left::LABEL)
-                .and_then(|value| value.string()),
+                .and_then(StepValue::string),
             Some("left")
         );
         let list = located
             .attribute(&SCHEMA, leaf::VALUES)
-            .and_then(|value| value.list())
+            .and_then(StepValue::list)
             .ok_or_else(|| anyhow::anyhow!("list missing"))?;
         assert_eq!(list.len(), 3);
     }
