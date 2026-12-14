@@ -1,12 +1,14 @@
+use super::nested_depth;
 use crate::{
     ast::{Anchor, AnchorItem},
     parser::{
         combinator::{
-            ParseResult, char_, many0_, parenthesized_list, tag_, tuple_,
+            ParseResult, char_, many0_with, parenthesized_list_with, tag_,
+            tuple_with,
         },
         token::{
-            anchor_name, binary, enumeration, number, resource,
-            rhs_occurrence_name, string, tag_name,
+            anchor_name, binary_with, enumeration, number, resource,
+            rhs_occurrence_name, string_with, tag_name,
         },
     },
 };
@@ -21,7 +23,7 @@ use nom::{
 /// Returns a parse error when the input does not satisfy the corresponding STEP
 /// grammar production.
 pub fn anchor_section(input: &str) -> ParseResult<'_, Vec<Anchor>> {
-    tuple_((tag_("ANCHOR;"), anchor_list, tag_("ENDSEC;")))
+    tuple_with::<false, _, _>((tag_("ANCHOR;"), anchor_list, tag_("ENDSEC;")))
         .map(|(_start, anchors, _end)| anchors)
         .parse(input)
 }
@@ -32,7 +34,7 @@ pub fn anchor_section(input: &str) -> ParseResult<'_, Vec<Anchor>> {
 /// Returns a parse error when the input does not satisfy the corresponding STEP
 /// grammar production.
 pub fn anchor_list(input: &str) -> ParseResult<'_, Vec<Anchor>> {
-    many0_(anchor).parse(input)
+    many0_with::<false, _>(anchor).parse(input)
 }
 
 /// anchor = [`anchor_name`] `=` [`anchor_item`] { [`anchor_tag`] } `;` .
@@ -41,11 +43,11 @@ pub fn anchor_list(input: &str) -> ParseResult<'_, Vec<Anchor>> {
 /// Returns a parse error when the input does not satisfy the corresponding STEP
 /// grammar production.
 pub fn anchor(input: &str) -> ParseResult<'_, Anchor> {
-    tuple_((
+    tuple_with::<false, _, _>((
         anchor_name,
         char_('='),
         anchor_item,
-        many0_(anchor_tag),
+        many0_with::<false, _>(anchor_tag),
         char_(';'),
     ))
     .map(|(name, _eq, item, tags, _semicolon)| Anchor { name, item, tags })
@@ -53,7 +55,8 @@ pub fn anchor(input: &str) -> ParseResult<'_, Anchor> {
 }
 
 /// `anchor_item` = `$` | [`integer`](crate::parser::token::integer) |
-/// [`real`](crate::parser::token::real) | [string] | [enumeration] | binary |
+/// [`real`](crate::parser::token::real) | [`string`](crate::parser::token::string) |
+/// [enumeration] | [`binary`](crate::parser::token::binary) |
 /// [`rhs_occurrence_name`] | [`crate::parser::token::resource`] |
 /// [`anchor_item_list`] .
 ///
@@ -61,24 +64,26 @@ pub fn anchor(input: &str) -> ParseResult<'_, Anchor> {
 /// Returns a parse error when the input does not satisfy the corresponding STEP
 /// grammar production.
 pub fn anchor_item(input: &str) -> ParseResult<'_, AnchorItem> {
+    anchor_item_at(input, 0)
+}
+
+fn anchor_item_at(input: &str, depth: usize) -> ParseResult<'_, AnchorItem> {
     match input.as_bytes() {
         [b'$', ..] => Ok((&input[1..], AnchorItem::NotProvided)),
         [b'0'..=b'9' | b'+' | b'-' | b' ' | b'\t' | b'\r' | b'\n', ..] => {
             number(input)
         }
-        [b'\'', ..] => {
-            string(input).map(|(rest, value)| (rest, AnchorItem::String(value)))
-        }
+        [b'\'', ..] => string_with::<false>(input)
+            .map(|(rest, value)| (rest, AnchorItem::String(value))),
         [b'#' | b'@', ..] => rhs_occurrence_name(input)
             .map(|(rest, value)| (rest, AnchorItem::Name(value))),
         [b'.', ..] => enumeration(input)
             .map(|(rest, value)| (rest, AnchorItem::Enumeration(value))),
         [b'<', ..] => resource(input)
             .map(|(rest, value)| (rest, AnchorItem::Resource(value))),
-        [b'(', ..] => anchor_item_list(input),
-        [b'"', ..] => {
-            binary(input).map(|(rest, value)| (rest, AnchorItem::Binary(value)))
-        }
+        [b'(', ..] => anchor_list_at(input, depth),
+        [b'"', ..] => binary_with::<false>(input)
+            .map(|(rest, value)| (rest, AnchorItem::Binary(value))),
         _ => Err(nom::Err::Error(ParseError::from_error_kind(
             input,
             ErrorKind::Alt,
@@ -92,9 +97,16 @@ pub fn anchor_item(input: &str) -> ParseResult<'_, AnchorItem> {
 /// Returns a parse error when the input does not satisfy the corresponding STEP
 /// grammar production.
 pub fn anchor_item_list(input: &str) -> ParseResult<'_, AnchorItem> {
-    parenthesized_list(anchor_item)
-        .map(AnchorItem::List)
-        .parse(input)
+    anchor_list_at(input, 0)
+}
+
+fn anchor_list_at(input: &str, depth: usize) -> ParseResult<'_, AnchorItem> {
+    let next = nested_depth(input, depth)?;
+    parenthesized_list_with::<false, _>(move |input| {
+        anchor_item_at(input, next)
+    })
+    .map(AnchorItem::List)
+    .parse(input)
 }
 
 /// `anchor_tag` = `{` [`tag_name`] `:` [`anchor_item`] `}` .
@@ -103,9 +115,15 @@ pub fn anchor_item_list(input: &str) -> ParseResult<'_, AnchorItem> {
 /// Returns a parse error when the input does not satisfy the corresponding STEP
 /// grammar production.
 pub fn anchor_tag(input: &str) -> ParseResult<'_, (String, AnchorItem)> {
-    tuple_((char_('{'), tag_name, char_(':'), anchor_item, char_('}')))
-        .map(|(_open, name, _colon, item, _close)| (name, item))
-        .parse(input)
+    tuple_with::<false, _, _>((
+        char_('{'),
+        tag_name,
+        char_(':'),
+        anchor_item,
+        char_('}'),
+    ))
+    .map(|(_open, name, _colon, item, _close)| (name, item))
+    .parse(input)
 }
 
 #[cfg(test)]

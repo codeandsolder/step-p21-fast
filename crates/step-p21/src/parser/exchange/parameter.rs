@@ -1,3 +1,4 @@
+use super::nested_depth;
 use crate::{
     ast::Parameter,
     parser::{
@@ -21,7 +22,12 @@ use nom::{
 /// Returns a parse error when the input does not satisfy the corresponding STEP
 /// grammar production.
 pub fn list(input: &str) -> ParseResult<'_, Parameter> {
-    parenthesized_list(parameter)
+    list_at(input, 0)
+}
+
+fn list_at(input: &str, depth: usize) -> ParseResult<'_, Parameter> {
+    let next = nested_depth(input, depth)?;
+    parenthesized_list(move |input| parameter_dispatch::<true>(input, next))
         .map(Parameter::List)
         .parse(input)
 }
@@ -33,7 +39,7 @@ pub fn list(input: &str) -> ParseResult<'_, Parameter> {
 /// Returns a parse error when the input does not satisfy the corresponding STEP
 /// grammar production.
 pub fn parameter(input: &str) -> ParseResult<'_, Parameter> {
-    parameter_dispatch::<true>(input)
+    parameter_dispatch::<true>(input, 0)
 }
 
 /// `typed_parameter` = [keyword] `(` [parameter] `)` .
@@ -42,12 +48,22 @@ pub fn parameter(input: &str) -> ParseResult<'_, Parameter> {
 /// Returns a parse error when the input does not satisfy the corresponding STEP
 /// grammar production.
 pub fn typed_parameter(input: &str) -> ParseResult<'_, Parameter> {
-    tuple_((keyword, char_('('), parameter, char_(')')))
-        .map(|(name, _open, ty, _close)| Parameter::Typed {
-            keyword: name.into_boxed_str(),
-            parameter: Box::new(ty),
-        })
-        .parse(input)
+    typed_at(input, 0)
+}
+
+fn typed_at(input: &str, depth: usize) -> ParseResult<'_, Parameter> {
+    let next = nested_depth(input, depth)?;
+    tuple_((
+        keyword,
+        char_('('),
+        move |input| parameter_dispatch::<true>(input, next),
+        char_(')'),
+    ))
+    .map(|(name, _open, ty, _close)| Parameter::Typed {
+        keyword: name.into_boxed_str(),
+        parameter: Box::new(ty),
+    })
+    .parse(input)
 }
 
 /// `untyped_parameter` = `$` | [`integer`](crate::parser::token::integer) |
@@ -58,16 +74,17 @@ pub fn typed_parameter(input: &str) -> ParseResult<'_, Parameter> {
 /// Returns a parse error when the input does not satisfy the corresponding STEP
 /// grammar production.
 pub fn untyped_parameter(input: &str) -> ParseResult<'_, Parameter> {
-    parameter_dispatch::<false>(input)
+    parameter_dispatch::<false>(input, 0)
 }
 
 /// Both grammar productions use the same token classification. Only the
 /// full parameter grammar admits typed or omitted values.
 fn parameter_dispatch<const FULL: bool>(
     input: &str,
+    depth: usize,
 ) -> ParseResult<'_, Parameter> {
     match input.as_bytes() {
-        [b'A'..=b'Z' | b'_' | b'!', ..] if FULL => typed_parameter(input),
+        [b'A'..=b'Z' | b'_' | b'!', ..] if FULL => typed_at(input, depth),
         [b'*', ..] if FULL => Ok((&input[1..], Parameter::Omitted)),
         [b'$', ..] => Ok((&input[1..], Parameter::NotProvided)),
         [b'0'..=b'9' | b'+' | b'-' | b' ' | b'\t' | b'\r' | b'\n', ..] => {
@@ -80,7 +97,7 @@ fn parameter_dispatch<const FULL: bool>(
             .map(|(rest, value)| (rest, Parameter::Ref(value))),
         [b'.', ..] => enumeration(input)
             .map(|(rest, value)| (rest, Parameter::Enumeration(value))),
-        [b'(', ..] => list(input),
+        [b'(', ..] => list_at(input, depth),
         [b'"', ..] => {
             binary(input).map(|(rest, value)| (rest, Parameter::Binary(value)))
         }

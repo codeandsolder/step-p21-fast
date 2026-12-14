@@ -10,6 +10,7 @@ use crate::ast;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Schema {
     pub name: String,
+    pub version: Option<String>,
     pub entities: Vec<Entity>,
     pub types: Vec<TypeDecl>,
 }
@@ -39,6 +40,7 @@ impl Legalize for Schema {
             .collect::<Result<Vec<TypeDecl>, _>>()?;
         Ok(Self {
             name,
+            version: schema.version.clone(),
             entities,
             types,
         })
@@ -49,6 +51,20 @@ impl Legalize for Schema {
 mod tests {
     use super::*;
     use crate::ast::SyntaxTree;
+
+    #[test]
+    fn schema_versions_survive_parsing_and_legalization() {
+        let tree = SyntaxTree::parse("SCHEMA MixedCase 'Version ''A'''; END_SCHEMA; SCHEMA unversioned; END_SCHEMA;").unwrap();
+        assert_eq!(tree.schemas[0].name, "mixedcase");
+        assert_eq!(tree.schemas[0].version.as_deref(), Some("Version 'A'"));
+        assert_eq!(tree.schemas[1].version, None);
+        let ir = crate::ir::IR::from_syntax_tree(&tree).unwrap();
+        assert_eq!(ir.schemas[0].version, tree.schemas[0].version);
+        assert_eq!(ir.schemas[1].version, None);
+        assert!(
+            SyntaxTree::parse("SCHEMA s 'unterminated; END_SCHEMA;").is_err()
+        );
+    }
 
     #[test]
     fn legalize() {

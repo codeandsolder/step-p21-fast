@@ -38,6 +38,12 @@ impl Schema {
     #[must_use = "the generated schema tokens must be emitted"]
     pub fn to_token_stream(&self, prefix: CratePrefix) -> TokenStream {
         let name = format_ident!("{}", self.name);
+        let version = self.version.as_ref().map(|version| {
+            quote! {
+                /// Version identifier authored in the EXPRESS schema declaration.
+                pub const SCHEMA_VERSION: &str = #version;
+            }
+        });
         let equality = Equality::new(self);
         let indirection = super::indirection::Indirection::new(self);
         let step_p21_path = prefix.as_path();
@@ -96,6 +102,7 @@ impl Schema {
 
         quote! {
             pub mod #name {
+                #version
                 use #step_p21_path::{as_holder, Holder, TableInit, primitive::*, derive_more::{AsMut, AsRef, Deref, DerefMut, From, Into}};
                 use std::collections::HashMap;
 
