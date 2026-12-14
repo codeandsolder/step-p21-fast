@@ -101,9 +101,6 @@ fn comment_body(content: &str) -> Option<(&str, &str)> {
 /// - This never matches to empty string.
 /// - Drop matched comments and spaces
 ///
-/// FIXME
-/// ------
-/// - support explicit print control directives
 ///
 /// # Errors
 /// Returns a parse error when the input does not satisfy the corresponding STEP
@@ -123,12 +120,19 @@ pub fn separator(input: &str) -> ParseResult<'_, ()> {
 pub fn many0_<'a, O>(
     f: impl ExchangeParser<'a, O>,
 ) -> impl ExchangeParser<'a, Vec<O>> {
+    many0_with::<true, _>(f)
+}
+
+pub(crate) fn many0_with<'a, const PRINT: bool, O>(
+    f: impl ExchangeParser<'a, O>,
+) -> impl ExchangeParser<'a, Vec<O>> {
     move |input| {
-        let (input, first) = match opt(f.clone()).parse(input)? {
-            (input, Some(first)) => (input, first),
-            (input, None) => return Ok((input, Vec::new())),
+        let (rest, first) = match opt(f.clone()).parse(input)? {
+            (rest, Some(first)) => (rest, first),
+            (rest, None) => return Ok((rest, Vec::new())),
         };
-        repeat_after(input, first, f.clone(), None)
+        ensure_progress(input, rest)?;
+        repeat_after::<PRINT, _>(rest, first, f.clone(), None)
     }
 }
 
@@ -136,14 +140,15 @@ pub fn many1_<'a, O>(
     f: impl ExchangeParser<'a, O>,
 ) -> impl ExchangeParser<'a, Vec<O>> {
     move |input| {
-        let (input, first) = f.clone().parse(input)?;
-        repeat_after(input, first, f.clone(), None)
+        let (rest, first) = f.clone().parse(input)?;
+        ensure_progress(input, rest)?;
+        repeat_after::<true, _>(rest, first, f.clone(), None)
     }
 }
 
 /// Collect one or more elements separated by optional STEP separators.
 /// A recoverable tail error leaves the entire speculative tail unconsumed.
-fn repeat_after<'a, O>(
+fn repeat_after<'a, const PRINT: bool, O>(
     mut input: &'a str,
     first: O,
     mut element: impl ExchangeParser<'a, O>,
@@ -151,7 +156,7 @@ fn repeat_after<'a, O>(
 ) -> ParseResult<'a, Vec<O>> {
     // Singleton separated lists need only one slot. Larger lists use the
     // normal Vec growth policy to avoid an immediate reallocation.
-    let Some(mut start) = following_start(input, delimiter) else {
+    let Some(mut start) = following_start::<PRINT>(input, delimiter) else {
         return Ok((input, vec![first]));
     };
     let mut values = Vec::new();
@@ -159,19 +164,14 @@ fn repeat_after<'a, O>(
     loop {
         match element.parse(start) {
             Ok((rest, value)) => {
-                if rest.len() == input.len() {
-                    return Err(nom::Err::Error(ParseError::from_error_kind(
-                        input,
-                        ErrorKind::Many0,
-                    )));
-                }
+                ensure_progress(start, rest)?;
                 values.push(value);
                 input = rest;
             }
             Err(nom::Err::Error(_)) => return Ok((input, values)),
             Err(error) => return Err(error),
         }
-        let Some(next) = following_start(input, delimiter) else {
+        let Some(next) = following_start::<PRINT>(input, delimiter) else {
             return Ok((input, values));
         };
         start = next;
@@ -179,11 +179,28 @@ fn repeat_after<'a, O>(
 }
 
 /// Locate the next element without allocating a speculative delimiter error.
-fn following_start(input: &str, delimiter: Option<char>) -> Option<&str> {
-    let start = ignorable(input);
+fn following_start<const PRINT: bool>(
+    input: &str,
+    delimiter: Option<char>,
+) -> Option<&str> {
+    let start = ignorable_with::<PRINT>(input);
     delimiter.map_or(Some(start), |delimiter| {
-        start.strip_prefix(delimiter).map(ignorable)
+        start.strip_prefix(delimiter).map(ignorable_with::<PRINT>)
     })
+}
+
+fn ensure_progress<'a>(
+    input: &'a str,
+    rest: &str,
+) -> Result<(), nom::Err<VerboseError<&'a str>>> {
+    if rest.len() < input.len() {
+        Ok(())
+    } else {
+        Err(nom::Err::Error(ParseError::from_error_kind(
+            input,
+            ErrorKind::Many0,
+        )))
+    }
 }
 
 /// Skip the ASCII whitespace recognized by STEP's existing grammar.
@@ -197,39 +214,84 @@ pub(super) fn skip_spaces(input: &str) -> &str {
     &input[skipped..]
 }
 
-/// Skip zero or more whitespace characters and complete comments.
-/// An unfinished comment remains for the following grammar production
-/// to report as invalid.
+/// Skip zero or more whitespace characters, complete comments and print
+/// directives. An unfinished comment remains for the following grammar
+/// production to report as invalid.
 #[must_use = "returns the remaining input after skipping separators"]
 #[inline]
 pub fn ignorable(input: &str) -> &str {
+    ignorable_with::<true>(input)
+}
+
+/// Print controls are permitted between tokens except in ANCHOR and REFERENCE.
+#[inline]
+fn ignorable_with<const PRINT: bool>(input: &str) -> &str {
     let rest = skip_spaces(input);
-    if rest.starts_with("/*") {
-        skip_comments(rest)
+    if rest.starts_with("/*") || (PRINT && rest.starts_with('\\')) {
+        skip_separators::<PRINT>(rest)
     } else {
         rest
     }
 }
 
-/// Called only after a comment opener was observed.
+pub(crate) fn print_directive(input: &str) -> Option<&str> {
+    input
+        .strip_prefix(r"\N\")
+        .or_else(|| input.strip_prefix(r"\F\"))
+}
+
+/// Remove print controls from a hexadecimal payload; leave all other bytes
+/// intact for the hex decoder to validate. Ordinary payloads stay borrowed.
+pub(crate) fn strip_print_directives(input: &str) -> std::borrow::Cow<'_, str> {
+    let Some(first) = input.find('\\') else {
+        return input.into();
+    };
+    let mut output = String::with_capacity(input.len());
+    output.push_str(&input[..first]);
+    let mut rest = &input[first..];
+    loop {
+        if let Some(after) = print_directive(rest) {
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix('\\') {
+            output.push('\\');
+            rest = after;
+        }
+        let next = rest.find('\\').unwrap_or(rest.len());
+        output.push_str(&rest[..next]);
+        rest = &rest[next..];
+        if rest.is_empty() {
+            return output.into();
+        }
+    }
+}
+
 #[cold]
-fn skip_comments(mut input: &str) -> &str {
-    while let Some(body) = input.strip_prefix("/*") {
-        let Some((rest, _)) = comment_body(body) else {
-            return input;
-        };
+fn skip_separators<const PRINT: bool>(mut input: &str) -> &str {
+    loop {
+        let rest = input.strip_prefix("/*").map_or_else(
+            || if PRINT { print_directive(input) } else { None },
+            |body| comment_body(body).map(|(rest, _)| rest),
+        );
+        let Some(rest) = rest else { return input };
         input = skip_spaces(rest);
     }
-    input
 }
 
 pub fn separated<'a, O>(
     c: char,
     f: impl ExchangeParser<'a, O>,
 ) -> impl ExchangeParser<'a, Vec<O>> {
+    separated_with::<true, _>(c, f)
+}
+
+fn separated_with<'a, const PRINT: bool, O>(
+    c: char,
+    f: impl ExchangeParser<'a, O>,
+) -> impl ExchangeParser<'a, Vec<O>> {
     move |input| {
-        let (input, first) = f.clone().parse(input)?;
-        repeat_after(input, first, f.clone(), Some(c))
+        let (rest, first) = f.clone().parse(input)?;
+        ensure_progress(input, rest)?;
+        repeat_after::<PRINT, _>(rest, first, f.clone(), Some(c))
     }
 }
 
@@ -244,27 +306,45 @@ pub fn comma_separated<'a, O>(
 pub(super) fn parenthesized_list<'a, O>(
     element: impl ExchangeParser<'a, O>,
 ) -> impl ExchangeParser<'a, Vec<O>> {
+    parenthesized_list_with::<true, _>(element)
+}
+
+pub(super) fn parenthesized_list_with<'a, const PRINT: bool, O>(
+    element: impl ExchangeParser<'a, O>,
+) -> impl ExchangeParser<'a, Vec<O>> {
     move |input| {
         let (rest, _) = match_char(input, '(')?;
-        let rest = ignorable(rest);
+        let rest = ignorable_with::<PRINT>(rest);
         if let Some(rest) = rest.strip_prefix(')') {
             return Ok((rest, Vec::new()));
         }
-        let (rest, values) = comma_separated(element.clone()).parse(rest)?;
-        let (rest, _) = match_char(ignorable(rest), ')')?;
+        let (rest, values) =
+            separated_with::<PRINT, _>(',', element.clone()).parse(rest)?;
+        let (rest, _) = match_char(ignorable_with::<PRINT>(rest), ')')?;
         Ok((rest, values))
     }
 }
 
 /// Sequence of separated tokens
 pub fn tuple_<'a, O, List: Tuple<'a, O>>(
+    l: List,
+) -> impl ExchangeParser<'a, O> {
+    tuple_with::<true, _, _>(l)
+}
+
+pub(super) fn tuple_with<
+    'a,
+    const PRINT: bool,
+    O,
+    List: Tuple<'a, O, PRINT>,
+>(
     mut l: List,
 ) -> impl ExchangeParser<'a, O> {
     move |input| l.parse(input)
 }
 
 /// helper for [tuple_]
-pub trait Tuple<'a, O>: Clone {
+pub trait Tuple<'a, O, const PRINT: bool = true>: Clone {
     ///
     /// # Errors
     /// Returns a parse error when the input does not satisfy the corresponding
@@ -277,7 +357,7 @@ macro_rules! parse_tuple {
     ($input:ident; $first:ident => $first_out:ident $(, $parser:ident => $output:ident)*) => {
         let ($input, $first_out) = $first.clone().parse($input)?;
         $(
-            let $input = ignorable($input);
+            let $input = ignorable_with::<PRINT>($input);
             let ($input, $output) = $parser.clone().parse($input)?;
         )*
     };
@@ -285,7 +365,7 @@ macro_rules! parse_tuple {
 
 macro_rules! impl_tuple {
     ($($F:ident),*; $($O:ident),*; $($f:ident),*; $($o:ident),*) => {
-        impl<'a, $($F),*, $($O),*> Tuple<'a, ($($O),*)> for ($($F),*)
+        impl<'a, const PRINT: bool, $($F),*, $($O),*> Tuple<'a, ($($O),*), PRINT> for ($($F),*)
         where
             $( $F: ExchangeParser<'a, $O> ),*
         {

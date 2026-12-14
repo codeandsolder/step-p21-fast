@@ -264,7 +264,7 @@ pub fn write_entity(entity: &EntityInstance, out: &mut String) -> Result<()> {
 }
 
 fn write_resource(value: &str, out: &mut String) -> Result<()> {
-    if value.contains('>') {
+    if value.contains('>') || value.contains(r"\N\") || value.contains(r"\F\") {
         return Err(TextError::Invalid("resource"));
     }
     write!(out, "<{value}>")?;
