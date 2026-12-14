@@ -31,12 +31,8 @@ struct UsePlan<'st> {
     explicit: HashMap<&'st str, Vec<(Scope, &'st str)>>,
 }
 
-const fn named_type(kind: ScopeType) -> bool {
-    matches!(kind, ScopeType::Type | ScopeType::Entity)
-}
-
 const fn resource(kind: ScopeType) -> bool {
-    named_type(kind)
+    kind.is_named_type()
         || matches!(
             kind,
             ScopeType::Constant | ScopeType::Function | ScopeType::Procedure
@@ -87,7 +83,7 @@ fn lookup_export(
     let binding = names[source].get(name).copied().filter(|binding| {
         binding.visibility != Visibility::Referenced
             && if use_only {
-                named_type(ast[binding.index].0.ty)
+                ast[binding.index].0.ty.is_named_type()
             } else {
                 resource(ast[binding.index].0.ty)
             }
@@ -147,7 +143,7 @@ fn propagate_uses<'st>(
     let mut queue = VecDeque::new();
     for (scope, plan) in plans {
         for (&name, binding) in &names[scope] {
-            if named_type(ast[binding.index].0.ty)
+            if ast[binding.index].0.ty.is_named_type()
                 && (!plan.wildcard.is_empty()
                     || plan.explicit.contains_key(name))
             {

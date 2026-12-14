@@ -193,60 +193,21 @@ impl TypeRef {
                 })
             }
             ScopeType::Type => {
-                let mut p = path.clone();
-                let mut visited = std::collections::HashSet::new();
-                let is_simple = loop {
-                    let (declaration, index) = ns.get(&p)?;
-                    match declaration {
-                        Named::Type(ast::TypeDecl {
-                            underlying_type, ..
-                        }) => match underlying_type {
-                            // Enumeration e.g.
-                            //
-                            // ```
-                            // TYPE null_style = ENUMERATION OF (null); END_TYPE;
-                            // ```
-                            //
-                            // should be simple because it will be expressed as
-                            // single integer.
-                            ast::Type::Simple(_)
-                            | ast::Type::Enumeration { .. } => break true,
-                            ast::Type::Named(name) => {
-                                if !visited.insert(index) {
-                                    return Err(
-                                        SemanticError::CyclicTypeAlias(p),
-                                    );
-                                }
-                                p = ns.resolve(&p.scope, name)?.0;
-                            }
-                            _ => break false,
-                        },
-                        Named::Entity(_) => break false,
-                        _ => return Err(SemanticError::ExpectedNamedType(p)),
-                    }
+                let Named::Type(declaration) = ns.get(path)?.0 else {
+                    return Err(SemanticError::ExpectedNamedType(path.clone()));
                 };
-                let is_enumerate = match ns.get(path)?.0 {
-                    Named::Type(ast::TypeDecl {
-                        underlying_type, ..
-                    }) => match underlying_type {
-                        // Enumeration e.g.
-                        //
-                        // ```
-                        // TYPE null_style = ENUMERATION OF (null); END_TYPE;
-                        // ```
-                        //
-                        // should be simple because it will be expressed as
-                        // single integer.
-                        ast::Type::Enumeration { .. } => true,
-                        _ => false,
-                    },
-                    Named::Entity(_) => false,
-                    _ => {
-                        return Err(SemanticError::ExpectedNamedType(
-                            path.clone(),
-                        ));
-                    }
-                };
+                let underlying = &declaration.underlying_type;
+                let terminal = super::wire_graph::alias_terminal(
+                    ns,
+                    &path.scope,
+                    underlying,
+                )?;
+                let is_simple = matches!(
+                    terminal,
+                    Some(ast::Type::Simple(_) | ast::Type::Enumeration { .. })
+                );
+                let is_enumerate =
+                    matches!(underlying, ast::Type::Enumeration { .. });
                 Ok(Self::Named {
                     scope: path.scope.clone(),
                     name: path.name.clone(),

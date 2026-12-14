@@ -181,6 +181,7 @@ mod scope;
 mod specialization;
 mod type_decl;
 mod type_ref;
+mod wire_graph;
 
 pub use complex_entity::*;
 pub use constraints::*;
@@ -195,6 +196,7 @@ pub use schema::*;
 pub use scope::*;
 pub use type_decl::*;
 pub use type_ref::*;
+pub use wire_graph::{WireChoice, WireEdge, WireEdgeKind, WirePlan, WireRoot};
 
 use crate::ast::SyntaxTree;
 use thiserror::Error;
