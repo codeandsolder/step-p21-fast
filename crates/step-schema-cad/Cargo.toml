@@ -1,0 +1,15 @@
+[package]
+name = "step-schema-cad"
+description = "Generated borrowed Part 21 CAD application schema layouts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+step-p21.workspace = true
+
+[build-dependencies]
+step-p11.workspace = true
