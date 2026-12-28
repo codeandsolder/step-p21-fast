@@ -34,7 +34,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ir = WireIR::from_syntax_tree(&syntax)?;
         fs::write(
             out.join(format!("{module}.rs")),
-            ir.to_token_stream(CratePrefix::External).to_string(),
+            ir.to_rust_source(CratePrefix::External),
         )?;
     }
     Ok(())
