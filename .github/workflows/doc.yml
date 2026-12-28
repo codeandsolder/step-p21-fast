@@ -9,10 +9,10 @@ on:
 permissions:
   contents: read
 
-# Ensure new commits to a PR supersede queued work, preserving main pushes.
+# Supersede obsolete pushes and PR runs independently.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
   markdown-link-check:
@@ -25,9 +25,9 @@ jobs:
 
   merge-gate:
     name: Documentation merge gate
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     needs: [markdown-link-check]
-    uses: codeandsolder/ci-workflows/.github/workflows/merge-gate.yml@536673a07e9049b6c541d19cd1687be5f5555cb3 # main
+    uses: codeandsolder/ci-workflows/.github/workflows/merge-gate.yml@a291af363865e4e6fb14c2f5f30761c29112ecf6 # main
     with:
       needs-json: ${{ toJSON(needs) }}
       expected-results: |
