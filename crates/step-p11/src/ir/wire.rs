@@ -53,6 +53,7 @@ impl WireIR {
             .iter()
             .map(|schema| {
                 let scope = Scope::root().schema(&schema.name);
+                namespace.require_local_layout(&scope)?;
                 let _ = namespace.attribute_layouts(&scope)?;
                 WireSchemaIR::from_schema(schema)
             })
@@ -159,5 +160,23 @@ impl WireSchemaIR {
             name: schema.name.clone(),
             entities,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wire_generation_rejects_an_incomplete_used_population() {
+        let syntax = SyntaxTree::parse(
+            "SCHEMA origin; ENTITY item; id : INTEGER; END_ENTITY; END_SCHEMA;
+             SCHEMA consumer; USE FROM origin (item); END_SCHEMA;",
+        )
+        .unwrap();
+        assert!(matches!(
+            WireIR::from_syntax_tree(&syntax),
+            Err(SemanticError::UnsupportedInterfacedLayout(_))
+        ));
     }
 }

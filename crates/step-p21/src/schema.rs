@@ -91,11 +91,16 @@ impl<'a> AuthoredComponent<'a> {
 // Select the actual source record once, then consider only the layouts of
 // that keyword. An incompatible arity does not participate in consensus;
 // a compatible layout lacking the requested component or slot vetoes it.
-fn locate<'a, T: ?Sized, I: Iterator<Item = &'static WireEntity>>(
+fn locate<
+    'a,
+    T: ?Sized,
+    K: PartialEq,
+    I: Iterator<Item = &'static WireEntity>,
+>(
     instance: &'a EntityInstance,
     declaration: &str,
     layouts: impl FnOnce(&str) -> I,
-    read: impl Fn(AuthoredComponent<'a>) -> Option<&'a T>,
+    read: impl Fn(AuthoredComponent<'a>) -> Option<(&'a T, K)>,
 ) -> Option<&'a T> {
     let (record, external) = match instance {
         EntityInstance::Simple { record, .. } => (record, false),
@@ -114,7 +119,7 @@ fn locate<'a, T: ?Sized, I: Iterator<Item = &'static WireEntity>>(
     let Parameter::List(values) = &record.parameter else {
         return None;
     };
-    let mut chosen: Option<&'a T> = None;
+    let mut chosen: Option<(&'a T, K)> = None;
     for layout in layouts(&record.name) {
         let component = if external {
             if values.len() != layout.attributes.len() {
@@ -140,13 +145,15 @@ fn locate<'a, T: ?Sized, I: Iterator<Item = &'static WireEntity>>(
                 attributes: part.attributes,
             }
         };
-        let candidate = read(component)?;
-        if chosen.is_some_and(|previous| !std::ptr::eq(previous, candidate)) {
+        let (candidate, identity) = read(component)?;
+        if let Some((previous, key)) = &chosen
+            && (!std::ptr::eq(*previous, candidate) || *key != identity)
+        {
             return None;
         }
-        chosen = Some(candidate);
+        chosen = Some((candidate, identity));
     }
-    chosen
+    chosen.map(|(value, _)| value)
 }
 
 impl WireSchema {
@@ -181,7 +188,7 @@ impl WireSchema {
             instance,
             declaring_entity,
             |name| self.entity(name).into_iter(),
-            |part| Some(part.values),
+            |part| Some((part.values, part.attributes)),
         )
     }
 
@@ -196,7 +203,7 @@ impl WireSchema {
             instance,
             attribute.entity,
             |name| self.entity(name).into_iter(),
-            |part| part.attribute(attribute.name),
+            |part| part.attribute(attribute.name).map(|value| (value, ())),
         )
     }
 }
@@ -259,7 +266,9 @@ impl WireSchemaSet {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// Borrow a component only if every matching wire layout agrees.
+    /// Borrow a component only if matching layouts agree on its source span
+    /// and on every local attribute name in wire order. Equal arities alone
+    /// do not make a positional decoder portable between editions.
     #[must_use = "Inspect the unambiguously located component."]
     pub fn component<'a>(
         &self,
@@ -270,7 +279,7 @@ impl WireSchemaSet {
             entity,
             declaration,
             |name| self.layouts(name).iter().copied(),
-            |part| Some(part.values),
+            |part| Some((part.values, part.attributes)),
         )
     }
 
@@ -286,7 +295,7 @@ impl WireSchemaSet {
             entity,
             attribute.entity,
             |name| self.layouts(name).iter().copied(),
-            |part| part.attribute(attribute.name),
+            |part| part.attribute(attribute.name).map(|value| (value, ())),
         )
     }
 }
