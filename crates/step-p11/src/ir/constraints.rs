@@ -307,7 +307,7 @@ fn gather_with_edges(
 /// Build the inheritance graph and validate it without recursive traversal.
 /// The namespace supplies stable declaration indices; type indices simply have
 /// no inheritance edges. Return the reversed graph used by default ANDOR.
-fn inheritance_edges(
+pub(super) fn inheritance_edges(
     ns: &Namespace,
     st: &SyntaxTree,
 ) -> Result<HashMap<Path, Vec<Path>>, SemanticError> {

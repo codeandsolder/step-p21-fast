@@ -5,6 +5,7 @@ members = [
   "crates/step-p11-derive",
   "crates/step-p21",
   "crates/step-p21-derive",
+  "crates/step-schema-cad",
 ]
 
 # Shared metadata, so the four crates cannot drift apart.

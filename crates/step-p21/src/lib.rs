@@ -115,6 +115,7 @@ pub mod graph;
 pub mod header;
 pub mod parser;
 pub mod primitive;
+pub mod schema;
 pub mod source;
 pub mod tables;
 pub mod text;

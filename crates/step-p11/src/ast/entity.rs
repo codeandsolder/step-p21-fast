@@ -28,6 +28,16 @@ pub struct Entity {
 crate::derive_ast_component!(Entity, entity_decl);
 
 impl Entity {
+    /// Locally declared original explicit wire attributes. Qualified
+    /// redeclarations constrain existing slots rather than adding new ones.
+    pub fn explicit_attributes(
+        &self,
+    ) -> impl Iterator<Item = &EntityAttribute> {
+        self.attributes.iter().filter(|attribute| {
+            matches!(attribute.name, AttributeDecl::Reference(_))
+        })
+    }
+
     #[must_use = "the declaration predicate must be checked before classifying the entity"]
     pub const fn has_supertype_decl(&self) -> bool {
         match &self.constraint {

@@ -28,9 +28,10 @@ impl<'de> de::Deserializer<'de> for &'de Parameter {
             Parameter::Binary(_) => {
                 Err(crate::error::Error::DomainShape("BINARY newtype"))
             }
-            Parameter::List(params) => {
-                SeqDeserializer::new(params).visit(visitor)
-            }
+            Parameter::List(params) => de::Deserializer::deserialize_any(
+                SeqDeserializer::new(params),
+                visitor,
+            ),
             Parameter::Ref(name) => visitor.visit_enum(name),
             Parameter::NotProvided => visitor.visit_none(),
             Parameter::Omitted => {
@@ -177,6 +178,33 @@ impl<'de> de::SeqAccess<'de> for BinaryAccess<'_> {
     }
 }
 
+// A borrowed AST parameter is already a Serde deserializer. Expose that
+// through the standard adapter so noncontiguous parameter slices can be
+// streamed directly into typed holders, without cloning nested aggregates.
+impl<'de> IntoDeserializer<'de, crate::error::Error> for &'de Parameter {
+    type Deserializer = Self;
+
+    fn into_deserializer(self) -> Self::Deserializer {
+        self
+    }
+}
+
+/// A Serde deserializer for a borrowed contiguous slice of STEP parameters.
+/// Use the standard Serde iterator adapter on `&Parameter` to decode
+/// noncontiguous slices without copying.
+///
+/// ```
+/// use serde::{Deserialize, de::SeqAccess};
+/// use step_p21::ast::{Parameter, de::SeqDeserializer};
+///
+/// const EMPTY: SeqDeserializer<'static> = SeqDeserializer::new(&[]);
+/// assert_eq!(EMPTY.size_hint(), Some(0));
+/// let values = [Parameter::Integer(3), Parameter::Integer(4)];
+/// let pair = <(i64, i64)>::deserialize(SeqDeserializer::new(&values))?;
+/// assert_eq!(pair, (3, 4));
+/// assert!(<(i64,)>::deserialize(SeqDeserializer::new(&values)).is_err());
+/// # Ok::<(), step_p21::error::Error>(())
+/// ```
 #[derive(Debug)]
 pub struct SeqDeserializer<'p> {
     remaining: &'p [Parameter],
@@ -187,22 +215,6 @@ impl<'de> SeqDeserializer<'de> {
     pub const fn new(parameters: &'de [Parameter]) -> Self {
         Self {
             remaining: parameters,
-        }
-    }
-
-    fn visit<V>(mut self, visitor: V) -> Result<V::Value, crate::error::Error>
-    where
-        V: de::Visitor<'de>,
-    {
-        let total = self.remaining.len();
-        let value = visitor.visit_seq(&mut self)?;
-        if self.remaining.is_empty() {
-            Ok(value)
-        } else {
-            Err(de::Error::invalid_length(
-                total,
-                &"all STEP aggregate elements to be consumed",
-            ))
         }
     }
 }
@@ -220,7 +232,12 @@ impl<'de> de::Deserializer<'de> for SeqDeserializer<'de> {
     where
         V: de::Visitor<'de>,
     {
-        self.visit(visitor)
+        de::Deserializer::deserialize_any(
+            de::value::SeqDeserializer::<_, Self::Error>::new(
+                self.remaining.iter(),
+            ),
+            visitor,
+        )
     }
 }
 
@@ -316,9 +333,38 @@ mod tests {
     }
 
     #[test]
+    fn disjoint_parameter_sequences_deserialize_without_copying()
+    -> anyhow::Result<()> {
+        use serde::Deserialize;
+        let first = [Parameter::String("original".into())];
+        let second = [Parameter::List(vec![
+            Parameter::Integer(1),
+            Parameter::Integer(2),
+        ])];
+        let third = [Parameter::Integer(3)];
+        let decode = || {
+            de::value::SeqDeserializer::<_, crate::error::Error>::new(
+                first.iter().chain(&second).chain(&third),
+            )
+        };
+        let (label, values, n): (&str, Vec<i64>, i64) =
+            Deserialize::deserialize(decode())?;
+        let Parameter::String(original) = &first[0] else {
+            return Err(anyhow::anyhow!("expected string"));
+        };
+        assert!(std::ptr::eq(label, original.as_str()));
+        assert_eq!((values, n), (vec![1, 2], 3));
+        assert!(<(&str, Vec<i64>)>::deserialize(decode()).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn size_hint_tracks_remaining_parameters() {
         let parameters = [Parameter::Integer(1), Parameter::Integer(2)];
-        let mut access = SeqDeserializer::new(&parameters);
+        let mut access =
+            de::value::SeqDeserializer::<_, crate::error::Error>::new(
+                parameters.iter(),
+            );
         assert_eq!(access.size_hint(), Some(2));
         assert_eq!(access.next_element::<i64>().unwrap(), Some(1));
         assert_eq!(access.size_hint(), Some(1));
