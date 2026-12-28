@@ -29,9 +29,7 @@ impl<'de> de::Deserializer<'de> for &'de Parameter {
                 Err(crate::error::Error::DomainShape("BINARY newtype"))
             }
             Parameter::List(params) => de::Deserializer::deserialize_any(
-                de::value::SeqDeserializer::<_, Self::Error>::new(
-                    params.iter(),
-                ),
+                SeqDeserializer::new(params),
                 visitor,
             ),
             Parameter::Ref(name) => visitor.visit_enum(name),
@@ -188,6 +186,81 @@ impl<'de> IntoDeserializer<'de, crate::error::Error> for &'de Parameter {
 
     fn into_deserializer(self) -> Self::Deserializer {
         self
+    }
+}
+
+/// A Serde deserializer for a borrowed contiguous slice of STEP parameters.
+/// Use the standard Serde iterator adapter on `&Parameter` to decode
+/// noncontiguous slices without copying.
+///
+/// ```
+/// use serde::{Deserialize, de::SeqAccess};
+/// use step_p21::ast::{Parameter, de::SeqDeserializer};
+///
+/// const EMPTY: SeqDeserializer<'static> = SeqDeserializer::new(&[]);
+/// assert_eq!(EMPTY.size_hint(), Some(0));
+/// let values = [Parameter::Integer(3), Parameter::Integer(4)];
+/// let pair = <(i64, i64)>::deserialize(SeqDeserializer::new(&values))?;
+/// assert_eq!(pair, (3, 4));
+/// assert!(<(i64,)>::deserialize(SeqDeserializer::new(&values)).is_err());
+/// # Ok::<(), step_p21::error::Error>(())
+/// ```
+#[derive(Debug)]
+pub struct SeqDeserializer<'p> {
+    remaining: &'p [Parameter],
+}
+
+impl<'de> SeqDeserializer<'de> {
+    #[must_use = "the constructed sequence deserializer must be used"]
+    pub const fn new(parameters: &'de [Parameter]) -> Self {
+        Self {
+            remaining: parameters,
+        }
+    }
+}
+
+impl<'de> de::Deserializer<'de> for SeqDeserializer<'de> {
+    type Error = crate::error::Error;
+
+    forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        struct tuple_struct map enum identifier ignored_any
+    }
+
+    fn deserialize_any<V>(self, visitor: V) -> Result<V::Value, Self::Error>
+    where
+        V: de::Visitor<'de>,
+    {
+        de::Deserializer::deserialize_any(
+            de::value::SeqDeserializer::<_, Self::Error>::new(
+                self.remaining.iter(),
+            ),
+            visitor,
+        )
+    }
+}
+
+impl<'de> de::SeqAccess<'de> for SeqDeserializer<'de> {
+    type Error = crate::error::Error;
+
+    fn size_hint(&self) -> Option<usize> {
+        Some(self.remaining.len())
+    }
+
+    fn next_element_seed<T>(
+        &mut self,
+        seed: T,
+    ) -> Result<Option<T::Value>, Self::Error>
+    where
+        T: de::DeserializeSeed<'de>,
+    {
+        let Some((parameter, remaining)) = self.remaining.split_first() else {
+            return Ok(None);
+        };
+        let value = seed.deserialize(parameter)?;
+        self.remaining = remaining;
+        Ok(Some(value))
     }
 }
 
