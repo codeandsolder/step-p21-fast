@@ -18,7 +18,7 @@ permissions:
 jobs:
   rust:
     name: Test, lint, docs, EXPRESS regression
-    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@866eddbb91c966042ad556bbe5d942e38422130a # main
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@ab842cf28b63be168bbb972604b0bc098b710884 # main
     with:
       rust-components: "clippy rustfmt"
       command: |
@@ -49,7 +49,7 @@ jobs:
 
   strict-rust:
     name: Strict Rust
-    uses: codeandsolder/rust-skills2/.github/workflows/strict-rust.yml@aa13c4ec8a3156cb65e47089ea28dbb596848782 # main
+    uses: codeandsolder/rust-skills2/.github/workflows/strict-rust.yml@080ea093dab23687e646809e9c63897bebf25fb9 # main
     with:
       allow-test-panics: true
       cargo-args: "--locked --workspace --all-targets --all-features"
@@ -58,7 +58,7 @@ jobs:
     name: Rust CI merge gate
     if: ${{ !cancelled() }}
     needs: [rust, strict-rust]
-    uses: codeandsolder/ci-workflows/.github/workflows/merge-gate.yml@866eddbb91c966042ad556bbe5d942e38422130a # main
+    uses: codeandsolder/ci-workflows/.github/workflows/merge-gate.yml@ab842cf28b63be168bbb972604b0bc098b710884 # main
     with:
       needs-json: ${{ toJSON(needs) }}
       expected-results: |
