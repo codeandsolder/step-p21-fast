@@ -27,7 +27,7 @@ jobs:
     name: Documentation merge gate
     if: ${{ !cancelled() }}
     needs: [markdown-link-check]
-    uses: codeandsolder/ci-workflows/.github/workflows/merge-gate.yml@58c8625c2f2b94537a1adc92e31505f4132bf5c2 # main
+    uses: codeandsolder/ci-workflows/.github/workflows/merge-gate.yml@2fca32a7e091fef463a85be07ee81d2a74568889 # main
     with:
       needs-json: ${{ toJSON(needs) }}
       expected-results: |
